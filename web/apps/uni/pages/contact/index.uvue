@@ -1,0 +1,268 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="联系我们" />
+    <view class="hero">
+      <text class="hero-title">{{ tr('联系我们') }}</text>
+      <text class="hero-sub">{{ siteName() }} {{ tr('客服团队将尽快回复你的问题') }}</text>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('客服信息') }}</text>
+      <view v-if="contacts.length === 0 && wechatQr == ''" class="empty">
+        <text class="empty-text">{{ tr('暂未配置联系方式') }}</text>
+      </view>
+      <view v-for="item in contacts" :key="item.key" :class="['contact', item.last ? 'contact-last' : '']" @click="onContact(item)">
+        <text class="contact-label">{{ tr(item.label) }}</text>
+        <text class="contact-value">{{ item.value }}</text>
+        <text v-if="item.copyable" class="copy">{{ tr('复制') }}</text>
+        <text v-else-if="item.dial === true" class="copy copy-dial">{{ tr('拨打') }}</text>
+      </view>
+    </view>
+
+    <view v-if="wechatQr != ''" class="card">
+      <text class="section-title">{{ tr('微信客服') }}</text>
+      <image class="qr" :src="wechatQr" mode="aspectFit" @click="previewQr" />
+      <text class="tip">{{ tr('长按或截图后扫码添加客服') }}</text>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('在线咨询') }}</text>
+      <text class="tip">{{ tr('描述你遇到的问题，我们会在工作时间内处理并回复。') }}</text>
+      <view class="actions">
+        <view class="action" @click="goFeedback"><text class="action-text">{{ tr('提交反馈') }}</text></view>
+        <view class="action ghost" @click="goPath('/pages/help/index')"><text class="action-text ghost-text">{{ tr('帮助中心') }}</text></view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { fetchSite } from '../../utils/api.uts'
+import { go, copyText, fileUrl } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+export default {
+  data() {
+    return {
+      site: null as any,
+      contacts: [] as any[],
+      wechatQr: '',
+      workTime: '',
+    }
+  },
+  onLoad() {
+    this.load()
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    siteName(): string {
+      if (this.site == null) return translate('崇胜AIGC')
+      const title = this.site.title || this.site.name
+      return title != null && '' + title != '' ? '' + title : translate('崇胜AIGC')
+    },
+    async load() {
+      try {
+        this.site = await fetchSite()
+      } catch (e) {
+        this.site = null
+      }
+      const support = this.site != null ? this.site.support : null
+      const phone = support != null && support.phone != null ? ('' + support.phone).trim() : ''
+      const email = support != null && support.email != null ? ('' + support.email).trim() : ''
+      const wechat = support != null && support.wechat != null ? ('' + support.wechat).trim() : ''
+      const qq = support != null && support.qq != null ? ('' + support.qq).trim() : ''
+      this.workTime = support != null && support.workTime != null ? ('' + support.workTime).trim() : ''
+
+      // 仅展示已配置的联系方式，空值不占位。
+      const list: any[] = []
+      if (phone != '') list.push({ key: 'phone', label: '客服电话', value: phone, copyable: false, dial: true })
+      if (email != '') list.push({ key: 'email', label: '客服邮箱', value: email, copyable: true })
+      if (wechat != '') list.push({ key: 'wechat', label: '客服微信', value: wechat, copyable: true })
+      if (qq != '') list.push({ key: 'qq', label: '客服 QQ', value: qq, copyable: true })
+      if (this.workTime != '') list.push({ key: 'workTime', label: '服务时间', value: this.workTime, copyable: false })
+      for (var i = 0; i < list.length; i++) list[i].last = i == list.length - 1
+      this.contacts = list
+
+      this.wechatQr = support != null && support.wechatQr != null ? fileUrl(('' + support.wechatQr).trim()) : ''
+    },
+    onContact(item: any) {
+      if (item.dial === true) {
+        this.dial(item.value)
+        return
+      }
+      this.copy(item)
+    },
+    // 电话直接拨打：H5 走 tel 协议唤起拨号，App / 小程序调用系统拨号。
+    dial(phone: string) {
+      if (phone == '') return
+      // #ifdef H5
+      window.location.href = 'tel:' + phone
+      // #endif
+      // #ifndef H5
+      uni.makePhoneCall({ phoneNumber: phone })
+      // #endif
+    },
+    copy(item: any) {
+      if (!item.copyable) return
+      copyText(item.value)
+    },
+    previewQr() {
+      if (this.wechatQr == '') return
+      uni.previewImage({ urls: [this.wechatQr], current: this.wechatQr })
+    },
+    goFeedback() {
+      go('/pages/feedback/index?page=' + encodeURIComponent(translate('联系我们')))
+    },
+    goPath(path: string) {
+      go(path)
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 32rpx 32rpx 64rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.hero {
+  padding: 44rpx 40rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.hero-title {
+  color: #ffffff;
+  font-size: 42rpx;
+  font-weight: bold;
+}
+
+.hero-sub {
+  margin-top: 16rpx;
+  color: #ffffff;
+  opacity: 0.8;
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.card {
+  margin-top: 24rpx;
+  padding: 32rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.contact {
+  padding: 24rpx 0;
+  flex-direction: row;
+  align-items: center;
+  border-bottom-width: 2rpx;
+  border-bottom-style: solid;
+  border-bottom-color: var(--cs-line, #e7ebf2);
+}
+
+.contact-last {
+  border-bottom-width: 0;
+}
+
+.contact-label {
+  color: var(--cs-muted, #7a8796);
+  font-size: 26rpx;
+}
+
+.contact-value {
+  flex: 1;
+  margin-left: 24rpx;
+  text-align: left;
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.copy {
+  margin-left: 20rpx;
+  padding: 12rpx 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+  color: var(--cs-accent, #2f6bff);
+  font-size: 20rpx;
+}
+
+.copy-dial {
+  background-color: var(--cs-accent, #2f6bff);
+  color: #ffffff;
+}
+
+.empty {
+  padding: 52rpx 0;
+  align-items: center;
+}
+
+.empty-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.section-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.qr {
+  margin-top: 24rpx;
+  width: 360rpx;
+  height: 360rpx;
+  padding: 12rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  align-self: center;
+}
+
+.tip {
+  margin-top: 18rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.actions {
+  margin-top: 24rpx;
+  flex-direction: row;
+}
+
+.action {
+  margin-right: 16rpx;
+  padding: 18rpx 36rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.ghost {
+  background-color: var(--cs-line, #e7ebf2);
+}
+
+.action-text {
+  color: #ffffff;
+  font-size: 22rpx;
+  font-weight: bold;
+}
+
+.ghost-text {
+  color: var(--cs-accent, #2f6bff);
+}
+</style>

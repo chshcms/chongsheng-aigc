@@ -1,0 +1,63 @@
+{
+	"id": "chongsheng-aigc-uni",
+	"name": "崇胜AIGC",
+	"appid": "__UNI__CS0001",
+	"description": "崇胜AIGC 用户端",
+	"versionName": "0.1.0",
+	"versionCode": "1",
+	"locale": "zh-Hans",
+	"uni-app-x": {},
+	"app": {
+		"distribute": {
+			"android": {
+				"minSdkVersion": 23,
+				"targetSdkVersion": 34
+			},
+			"ios": {
+				"deploymentTarget": "12.0"
+			}
+		}
+	},
+	"h5": {
+		"router": {
+			"mode": "hash",
+			"base": "/h5/"
+		},
+		"title": "崇胜AIGC",
+		"devServer": {
+			"port": 5176,
+			"proxy": {
+				"/api": {
+					"target": "http://127.0.0.1:8080",
+					"changeOrigin": true
+				},
+				"/storage": {
+					"target": "http://127.0.0.1:8080",
+					"changeOrigin": true
+				}
+			}
+		}
+	},
+	"mp-weixin": {
+		"appid": "wxa2846f7ce88122de"
+	},
+	"app-android": {
+		"distribute": {
+			"minSdkVersion": 23,
+			"targetSdkVersion": 34,
+			"modules": {},
+			"icons": {},
+			"splashScreens": {
+				"default": {}
+			}
+		}
+	},
+	"app-ios": {
+		"distribute": {
+			"deploymentTarget": "12.0",
+			"modules": {},
+			"icons": {},
+			"splashScreens": {}
+		}
+	}
+}

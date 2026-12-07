@@ -1,0 +1,144 @@
+// 小程序 / App 的本地附件选择与读取：独立应用组件共用。
+// 图片、视频从相册选择；音频在小程序从微信聊天记录选择（uni.chooseFile 底层为 chooseMessageFile），
+// App 走系统音频文件选择器。
+
+const AUDIO_EXTS: string[] = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'amr']
+
+export function extensionOf(name: string): string {
+  const lower = ('' + name).toLowerCase()
+  const dot = lower.lastIndexOf('.')
+  return dot >= 0 ? lower.substring(dot + 1) : ''
+}
+
+export function mimeOf(name: string, kind: string): string {
+  const ext = extensionOf(name)
+  if (ext == 'png') return 'image/png'
+  if (ext == 'gif') return 'image/gif'
+  if (ext == 'webp') return 'image/webp'
+  if (ext == 'heic') return 'image/heic'
+  if (ext == 'mov') return 'video/quicktime'
+  if (ext == 'webm') return 'video/webm'
+  if (ext == 'm4v') return 'video/x-m4v'
+  if (ext == 'wav') return 'audio/wav'
+  if (ext == 'm4a') return 'audio/mp4'
+  if (ext == 'aac') return 'audio/aac'
+  if (ext == 'ogg') return 'audio/ogg'
+  if (ext == 'flac') return 'audio/flac'
+  if (ext == 'amr') return 'audio/amr'
+  if (ext == 'mp3') return 'audio/mpeg'
+  if (kind == 'image') return 'image/jpeg'
+  if (kind == 'video') return 'video/mp4'
+  if (kind == 'audio') return 'audio/mpeg'
+  return 'application/octet-stream'
+}
+
+export function readLocalBase64(path: string): Promise<string> {
+  return new Promise<string>(function (resolve: any, reject: any) {
+    uni.getFileSystemManager().readFile({
+      filePath: path,
+      encoding: 'base64',
+      success: function (res: any) {
+        resolve('' + (res.data != null ? res.data : ''))
+      },
+      fail: function () {
+        reject(new Error('read failed'))
+      },
+    })
+  })
+}
+
+// 本地临时文件转 data URL，便于直接提交给后台。
+export function toDataUrl(path: string, name: string, kind: string): Promise<string> {
+  return new Promise<string>(function (resolve: any, reject: any) {
+    readLocalBase64(path).then(function (base64: string) {
+      if (base64 == '') {
+        reject(new Error('empty file'))
+        return
+      }
+      var mime = mimeOf(path, kind)
+      if (mime == 'application/octet-stream') mime = mimeOf(name, kind)
+      resolve('data:' + mime + ';base64,' + base64)
+    }).catch(function () {
+      reject(new Error('read failed'))
+    })
+  })
+}
+
+// 从相册选择图片或视频；done 回传 [{ kind, path, name, size, duration }]。
+export function chooseLocalMedia(kind: string, count: number, done: (files: any[]) => void) {
+  // #ifndef H5
+  var max = count > 0 ? count : 1
+  if (max > 9) max = 9
+  uni.chooseMedia({
+    count: max,
+    mediaType: [kind],
+    sourceType: ['album'],
+    // 图片默认取压缩图，避免聊天附件 data URL 过大（视频忽略该参数）。
+    sizeType: ['compressed'],
+    maxDuration: 60,
+    success: function (res: any) {
+      const files: any[] = res.tempFiles != null ? res.tempFiles as any[] : []
+      const out: any[] = []
+      for (var i = 0; i < files.length; i++) {
+        const f = files[i]
+        const fkind = f.fileType == 'video' ? 'video' : 'image'
+        out.push({
+          kind: fkind,
+          path: '' + f.tempFilePath,
+          name: fkind == 'video' ? '视频' : '图片',
+          size: f.size != null ? Number('' + f.size) : 0,
+          duration: f.duration != null ? Number('' + f.duration) : 0,
+        })
+      }
+      done(out)
+    },
+  })
+  // #endif
+}
+
+// 选择音频：小程序从聊天记录选文件，App 从系统文件选择器选音频。
+export function chooseLocalAudio(count: number, done: (files: any[]) => void) {
+  // #ifndef H5
+  var max = count > 0 ? count : 1
+  if (max > 9) max = 9
+  // #ifdef APP
+  // App 系统文件选择器只认 all/video/image/file，选完再按扩展名过滤音频。
+  uni.chooseFile({
+    count: max,
+    type: 'all',
+    success: function (res: any) {
+      done(buildAudioFiles(res))
+    },
+  })
+  return
+  // #endif
+  // #ifndef APP
+  uni.chooseFile({
+    count: max,
+    type: 'all',
+    extension: AUDIO_EXTS,
+    success: function (res: any) {
+      done(buildAudioFiles(res))
+    },
+  })
+  // #endif
+  // #endif
+}
+
+function buildAudioFiles(res: any): any[] {
+  const out: any[] = []
+  const files: any[] = res != null && res.tempFiles != null ? res.tempFiles as any[] : []
+  for (var i = 0; i < files.length; i++) {
+    const f = files[i]
+    const name = f.name != null ? '' + f.name : ''
+    if (AUDIO_EXTS.indexOf(extensionOf(name)) < 0) continue
+    out.push({
+      kind: 'audio',
+      path: '' + f.path,
+      name: name,
+      size: f.size != null ? Number('' + f.size) : 0,
+      duration: 0,
+    })
+  }
+  return out
+}

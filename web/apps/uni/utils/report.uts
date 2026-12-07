@@ -1,0 +1,90 @@
+// 通用内容举报：统一原因选项与提交格式，复用用户反馈接口。
+// 供 AI 应用生成结果、作品 / 资产详情页使用。
+import { createFeedback } from './api.uts'
+import { getToken } from './storage.uts'
+import { tr as translate } from './i18n.uts'
+import { toast } from './util.uts'
+
+const REASONS: string[] = ['内容不准确', '含有有害或违规内容', '侵犯隐私或版权', '其他问题']
+
+// 弹出原因选择并提交反馈；kind 为内容类型（如「AI图片」），detail 为可定位内容的说明。
+export function reportContent(kind: string, detail: string) {
+  if (getToken() == '') {
+    toast(translate('请先登录'))
+    return
+  }
+  const items: string[] = []
+  for (var i = 0; i < REASONS.length; i++) items.push(translate(REASONS[i]))
+  uni.showActionSheet({
+    itemList: items,
+    success: function (res: any) {
+      const index = res != null && res.tapIndex != null ? Number('' + res.tapIndex) : -1
+      if (index < 0 || index >= REASONS.length) return
+      // 选择「其他问题」时必须补充问题描述，未填写不提交。
+      if (index == REASONS.length - 1) {
+        askOtherDescription(function (desc: string) {
+          submitReport(kind, detail, index, desc)
+        })
+        return
+      }
+      submitReport(kind, detail, index, '')
+    },
+  })
+}
+
+// 「其他问题」补充描述：取消或留空时不提交，并提示补全。
+function askOtherDescription(done: (desc: string) => void) {
+  uni.showModal({
+    title: translate('问题描述'),
+    editable: true,
+    placeholderText: translate('请描述具体问题'),
+    success: function (res: any) {
+      if (res == null || !res.confirm) return
+      const desc = res.content != null ? ('' + res.content).trim() : ''
+      if (desc == '') {
+        toast(translate('请填写问题描述'))
+        return
+      }
+      done(desc)
+    },
+  })
+}
+
+// 拼接举报内容并提交用户反馈；reasonDesc 为「其他问题」的补充描述。
+function submitReport(kind: string, detail: string, index: number, reasonDesc: string) {
+  var page = ''
+  try {
+    const pages = getCurrentPages()
+    if (pages.length > 0) {
+      const cur: any = pages[pages.length - 1]
+      if (cur != null && cur.route != null && '' + cur.route != '') page = '/' + cur.route
+    }
+  } catch (e) {
+    page = ''
+  }
+  var text = detail != null ? '' + detail : ''
+  if (text.length > 500) text = text.substring(0, 500) + '…'
+  var reason = REASONS[index]
+  if (reasonDesc != '') reason = reason + '：' + reasonDesc
+  var content = kind + '举报｜原因：' + reason
+  if (page != '') content = content + '｜页面：' + page
+  content = content + '｜内容：' + text
+  createFeedback({ content: content, contact: '', page: page }).then(function () {
+    toast(translate('举报已提交'))
+  }).catch(function (err: any) {
+    const message = err != null && err.message != null ? '' + err.message : ''
+    toast(message != '' ? message : translate('提交失败，请稍后重试'))
+  })
+}
+
+// 拼接举报详情：提示词 + 结果链接，reportContent 会做长度截断。
+export function reportDetail(prompt: string, urls: string[]): string {
+  var text = prompt != null && '' + prompt != '' ? '提示词：' + prompt : ''
+  var links = ''
+  for (var i = 0; i < urls.length && i < 3; i++) {
+    if (urls[i] == null || '' + urls[i] == '') continue
+    links = links + (links != '' ? ' ' : '') + urls[i]
+  }
+  if (links != '') text = text + (text != '' ? '；' : '') + '结果：' + links
+  return text
+}

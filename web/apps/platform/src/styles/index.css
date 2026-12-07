@@ -1,0 +1,122 @@
+:root {
+  --cs-brand: #2f6bff;
+  --cs-brand-deep: #1d4ed8;
+  --cs-ink: #1f2d3d;
+  --cs-ink-2: #3c4a5c;
+  --cs-muted: #7a8796;
+  --cs-line: #e8ecf2;
+  --cs-bg: #f4f6fb;
+  --cs-sidebar: #0f1b2d;
+  --cs-sidebar-2: #15233a;
+  --cs-radius: 12px;
+  --el-color-primary: var(--cs-brand);
+  --el-border-radius-base: 8px;
+  --el-font-family:
+    'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--el-font-family);
+  color: var(--cs-ink);
+  background: var(--cs-bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c8d0dc;
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.2px;
+}
+
+.page-subtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--cs-muted);
+}
+
+.cs-card {
+  background: #fff;
+  border: 1px solid var(--cs-line);
+  border-radius: var(--cs-radius);
+  box-shadow: 0 8px 24px rgb(31 45 61 / 4%);
+}
+
+.el-button {
+  font-weight: 500;
+}
+
+.el-menu {
+  border-right: none;
+}
+
+/* 弹窗最大高度限制：内容超出屏幕时在弹窗内部滚动，避免弹窗顶出可视区域 */
+.el-overlay-dialog .el-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - var(--el-dialog-margin-top, 15vh) - 56px);
+  /* 固定宽度的弹窗在窄视口下会横向溢出，这里统一收敛到视口宽度 */
+  max-width: calc(100vw - 24px);
+}
+
+.el-overlay-dialog .el-dialog__header,
+.el-overlay-dialog .el-dialog__footer {
+  flex: none;
+}
+
+.el-overlay-dialog .el-dialog__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0 10px;
+}
+
+/* el-row 的 gutter 负边距会让弹窗内容超出 6px，这里抵消掉，避免内容被裁切 */
+.el-overlay-dialog .el-dialog__body .el-row {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+
+.el-tooltip {
+  max-width: 500px;
+}
+
+/* 小屏适配：消息框不超出视口宽度 */
+@media (max-width: 720px) {
+  .el-overlay-dialog .el-dialog,
+  .el-message-box {
+    max-width: calc(100vw - 24px);
+  }
+}

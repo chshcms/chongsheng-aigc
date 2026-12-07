@@ -1,0 +1,279 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="任务记录" />
+
+    <view class="tabs">
+      <view v-for="tab in tabs" :key="tab.value" :class="['tab', status === tab.value ? 'tab-active' : '']" @click="switchStatus(tab.value)">
+        <text class="tab-text">{{ tab.label }}</text>
+      </view>
+    </view>
+
+    <view v-if="loading && list.length === 0" class="empty">
+      <view class="deco-spinner"></view>
+      <text class="empty-text empty-gap">{{ tr('加载中…') }}</text>
+    </view>
+
+    <view v-else-if="list.length === 0" class="empty">
+      <text class="empty-text">{{ tr('暂无任务记录') }}</text>
+    </view>
+
+    <view v-else>
+      <view v-for="item in list" :key="item.id" class="row">
+        <view class="row-head">
+          <text class="title">{{ item.capabilityLabel }}</text>
+          <text :class="['status', item.statusClass]">{{ item.statusLabel }}</text>
+        </view>
+        <text v-if="item.promptText != ''" class="prompt">{{ item.promptText }}</text>
+        <text v-if="item.errorMsg != ''" class="error">{{ item.errorMsg }}</text>
+        <view class="row-foot">
+          <text class="meta">{{ item.model }} · {{ item.time }}</text>
+          <text v-if="item.canCancel" class="cancel" @click="onCancel(item.id)">{{ tr('取消任务') }}</text>
+        </view>
+      </view>
+
+      <view class="more" @click="loadMore">
+        <view v-if="loading" class="deco-spinner-sm"></view>
+        <text :class="['more-text', !loading && !hasMore ? 'more-text-done' : '']">{{ loading ? tr('加载中…') : (hasMore ? tr('上拉加载更多') : tr('没有更多了')) }}</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { tasks as fetchTasks, cancelTask } from '../../utils/api.uts'
+import { getToken } from '../../utils/storage.uts'
+import { fmtTime, toast } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+export default {
+  data() {
+    return {
+      page: 1,
+      pageSize: 20,
+      total: 0,
+      hasMore: false,
+      loading: false,
+      status: '',
+      list: [] as any[],
+      tabs: [
+        { value: '', label: '全部' },
+        { value: 'running', label: '进行中' },
+        { value: 'succeeded', label: '已完成' },
+        { value: 'failed', label: '失败' },
+      ],
+    }
+  },
+  onLoad() {
+    if (getToken() == '') {
+      toast(translate('请先登录'))
+      uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/tasks/index') })
+      return
+    }
+    this.load(true)
+  },
+  async onPullDownRefresh() {
+    try {
+      await this.load(true)
+    } finally {
+      uni.stopPullDownRefresh()
+    }
+  },
+  onReachBottom() {
+    if (!this.hasMore || this.loading) return
+    this.load(false)
+  },
+  methods: {
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    tr(text: string): string {
+      return translate(text)
+    },
+    capabilityLabel(capability: string): string {
+      var map: any = {
+        chat: 'AI 对话',
+        image: '图片生成',
+        video: '视频生成',
+        music: '音乐生成',
+        tts: '语音合成',
+        asr: '语音识别',
+        digital_human: '数字人视频',
+      }
+      var label = map[capability]
+      return label == null ? 'AI 任务' : label
+    },
+    statusInfo(status: string): any {
+      if (status == 'succeeded') return { label: '已完成', cls: 'status-ok' }
+      if (status == 'failed') return { label: '失败', cls: 'status-fail' }
+      if (status == 'canceled') return { label: '已取消', cls: 'status-muted' }
+      if (status == 'canceling') return { label: '取消中', cls: 'status-muted' }
+      if (status == 'running') return { label: '生成中', cls: 'status-run' }
+      return { label: '排队中', cls: 'status-run' }
+    },
+    mapItem(item: any): any {
+      var info = this.statusInfo('' + item.status)
+      var params: any = item.params == null ? {} : item.params
+      var prompt = params.prompt == null ? '' : '' + params.prompt
+      if (prompt == '' && params.text != null) prompt = '' + params.text
+      return {
+        id: '' + item.id,
+        capabilityLabel: this.capabilityLabel('' + item.capability),
+        model: item.model == null ? '' : '' + item.model,
+        statusLabel: info.label,
+        statusClass: info.cls,
+        promptText: prompt.length > 60 ? prompt.substring(0, 60) + '…' : prompt,
+        errorMsg: item.errorMsg == null ? '' : '' + item.errorMsg,
+        time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
+        canCancel: item.status == 'queued' || item.status == 'running',
+      }
+    },
+    async load(reset: boolean) {
+      if (this.loading) return
+      this.loading = true
+      if (reset) {
+        this.page = 1
+        this.hasMore = false
+        this.list = []
+      }
+      try {
+        // 进行中 = 排队中 + 生成中，用逗号分隔由后端做 IN 过滤。
+        var status = this.status == 'running' ? 'queued,running' : this.status
+        var res = await fetchTasks(this.page, this.pageSize, '', status)
+        var rows: any[] = res.list == null ? [] : res.list
+        var mapped: any[] = []
+        for (var i = 0; i < rows.length; i++) {
+          mapped.push(this.mapItem(rows[i]))
+        }
+        this.list = this.list.concat(mapped)
+        this.total = res.total == null ? 0 : res.total
+        this.hasMore = this.list.length < this.total
+        if (this.hasMore) this.page = this.page + 1
+      } catch (e) {
+        toast(e instanceof Error ? e.message : translate('加载失败'))
+      } finally {
+        this.loading = false
+      }
+    },
+    loadMore() {
+      if (!this.hasMore || this.loading) return
+      this.load(false)
+    },
+    switchStatus(value: string) {
+      if (this.status == value) return
+      this.status = value
+      this.load(true)
+    },
+    async onCancel(id: string) {
+      try {
+        await cancelTask(id)
+        toast(this.tr('已取消'))
+        await this.load(true)
+      } catch (e) {
+        toast(e instanceof Error ? e.message : this.tr('取消失败'))
+      }
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  background-color: var(--cs-bg, #f5f6fa);
+  padding-bottom: 40rpx;
+}
+.tabs {
+  display: flex;
+  flex-direction: row;
+  padding: 20rpx 24rpx;
+  background-color: var(--cs-card, #ffffff);
+  margin-bottom: 16rpx;
+}
+.tab {
+  flex: 1;
+  align-items: center;
+  padding: 16rpx 0;
+  border-radius: 999rpx;
+}
+.tab-active {
+  background-color: var(--cs-primary-soft, #eef2ff);
+}
+.tab-text {
+  font-size: 26rpx;
+  color: var(--cs-text, #1f2937);
+}
+.tab-active .tab-text {
+  color: var(--cs-primary, #4f46e5);
+  font-weight: 600;
+}
+.row {
+  margin: 0 24rpx 16rpx;
+  padding: 24rpx;
+  background-color: var(--cs-card, #ffffff);
+  border-radius: 20rpx;
+}
+.row-head {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+.title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: var(--cs-text, #111827);
+}
+.status {
+  font-size: 24rpx;
+}
+.status-ok { color: #16a34a; }
+.status-fail { color: #dc2626; }
+.status-run { color: #2563eb; }
+.status-muted { color: #9ca3af; }
+.prompt {
+  margin-top: 12rpx;
+  font-size: 26rpx;
+  color: var(--cs-text-secondary, #6b7280);
+}
+.error {
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #dc2626;
+}
+.row-foot {
+  margin-top: 14rpx;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+.meta {
+  font-size: 22rpx;
+  color: var(--cs-text-tertiary, #9ca3af);
+}
+.cancel {
+  font-size: 24rpx;
+  color: #dc2626;
+}
+.empty {
+  padding-top: 120rpx;
+  align-items: center;
+}
+.empty-text {
+  font-size: 26rpx;
+  color: var(--cs-text-tertiary, #9ca3af);
+}
+.empty-gap {
+  margin-top: 16rpx;
+}
+.more {
+  padding: 24rpx 0 48rpx;
+  align-items: center;
+}
+.more-text {
+  font-size: 24rpx;
+  color: var(--cs-text-tertiary, #9ca3af);
+}
+.more-text-done {
+  color: #d1d5db;
+}
+</style>

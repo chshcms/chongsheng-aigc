@@ -1,0 +1,857 @@
+<template>
+  <view class="app-detail" :style="pageStyleObj()">
+    <view v-if="!loaded" class="deco-loading">
+      <view class="deco-spinner"></view>
+      <text class="deco-loading-text">{{ tr('应用加载中…') }}</text>
+    </view>
+
+    <!-- H5 插件应用：manifest.entry 指向前端模块（mjs/js），与站点 AppModuleView 一样动态加载并全屏挂载 -->
+    <view v-else-if="isH5Module()" class="app-module-page">
+      <view v-if="!moduleReady" class="deco-loading">
+        <view class="deco-spinner"></view>
+        <text class="deco-loading-text">{{ tr('应用加载中…') }}</text>
+      </view>
+    </view>
+
+    <!-- 应用专属装修页：后台以 app-<编码> 为页面标识单独装修 -->
+    <view v-else-if="blocks.length > 0" class="deco">
+      <!-- 按装修顺序渲染：应用容器之前的物料 → 应用容器 → 之后的物料 -->
+      <cs-page-renderer :blocks="beforeBlocks" :page-style="pageStyle" :fill-prompt="true" @use-prompt="onUsePrompt" @scheme-change="onSchemeChange" />
+      <!-- 应用容器：有 UI JSON 时按 JSON 顺序渲染（composer 挂应用组件，其余交给渲染器） -->
+      <view v-if="appBlock != null" :style="appViewStyle()">
+        <view v-if="uiSegments.length > 0">
+          <view v-for="(seg, idx) in uiSegments" :key="idx">
+            <view v-if="seg.composer" class="app-ui-composer" :style="composerGapStyle(seg)">
+              <chat-view v-if="viewKey() == 'chat'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
+              <image-view v-else-if="viewKey() == 'image'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" :hide-works="!uiWorksEnabled()" :works-title="uiWorksTitle()" :works-limit="uiWorksLimit()" />
+              <video-view v-else-if="viewKey() == 'video'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" :hide-works="!uiWorksEnabled()" :works-title="uiWorksTitle()" :works-limit="uiWorksLimit()" />
+              <music-view v-else-if="viewKey() == 'music'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" :hide-works="!uiWorksEnabled()" :works-title="uiWorksTitle()" :works-limit="uiWorksLimit()" />
+              <speech-view v-else-if="viewKey() == 'speech'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" :hide-works="!uiWorksEnabled()" :works-title="uiWorksTitle()" :works-limit="uiWorksLimit()" />
+              <digital-view v-else-if="viewKey() == 'digital'" :title="appTitle()" :subtitle="appSubtitle()" :hide-works="!uiWorksEnabled()" :works-title="uiWorksTitle()" :works-limit="uiWorksLimit()" />
+              <web-view v-else-if="isWebviewOnly()" :src="webviewUrl()" @message="onWebviewMessage" />
+              <view v-else>
+                <cs-ai-creator :block="fallbackBlock()" :page-style="pageStyle" :scheme="pageScheme" />
+              </view>
+            </view>
+            <cs-page-renderer v-else :blocks="seg.blocks" :page-style="pageStyle" :inset="true" :fill-prompt="true" @use-prompt="onUsePrompt" @scheme-change="onSchemeChange" />
+          </view>
+        </view>
+        <!-- 历史页面：应用界面复用内置页面组件，容器样式与 PC 端保持一致 -->
+        <view v-else>
+          <chat-view v-if="viewKey() == 'chat'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
+          <image-view v-else-if="viewKey() == 'image'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
+          <video-view v-else-if="viewKey() == 'video'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
+          <music-view v-else-if="viewKey() == 'music'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
+          <speech-view v-else-if="viewKey() == 'speech'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
+          <digital-view v-else-if="viewKey() == 'digital'" :title="appTitle()" :subtitle="appSubtitle()" />
+          <web-view v-else-if="isWebviewOnly()" :src="webviewUrl()" />
+          <view v-else>
+            <cs-ai-creator :block="fallbackBlock()" :page-style="pageStyle" :scheme="pageScheme" />
+          </view>
+        </view>
+      </view>
+      <cs-page-renderer :blocks="afterBlocks" :page-style="pageStyle" :fill-prompt="true" @use-prompt="onUsePrompt" @scheme-change="onSchemeChange" />
+    </view>
+
+    <!-- 内置应用：直接渲染原页面组件，界面与交互和旧版保持一致 -->
+    <view v-else-if="viewKey() == 'chat' || viewKey() == 'image' || viewKey() == 'video' || viewKey() == 'music' || viewKey() == 'speech' || viewKey() == 'digital'" :style="appStyle()">
+      <!-- 应用组件不再自带标题栏，由页面统一提供一个，避免重复顶部导航。 -->
+      <chat-view v-if="viewKey() == 'chat'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
+      <image-view v-else-if="viewKey() == 'image'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
+      <video-view v-else-if="viewKey() == 'video'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
+      <music-view v-else-if="viewKey() == 'music'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
+      <speech-view v-else-if="viewKey() == 'speech'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
+      <digital-view v-else-if="viewKey() == 'digital'" :title="appTitle()" :subtitle="appSubtitle()" />
+    </view>
+
+    <!-- manifest.terminalHandlers 声明为 webview 的应用：直接打开 H5，新应用无需发版 -->
+    <web-view v-else-if="isWebviewOnly()" :src="webviewUrl()" @message="onWebviewMessage"></web-view>
+
+    <!-- 新安装应用没有旧页面时，用通用创作界面兜底 -->
+    <view v-else class="deco">
+      <cs-ai-creator :block="fallbackBlock()" :page-style="pageStyle" :scheme="pageScheme" />
+    </view>
+  </view>
+</template>
+
+<script>
+import { fetchPage, fetchProfile, listApps } from '../../utils/api.uts'
+import { getSchemeKey, schemeOf } from '../../utils/site-theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { setEmbedPreview } from '../../utils/preview.uts'
+import { getToken, getSiteCode, saveUser, setToken, setSiteCode } from '../../utils/storage.uts'
+import { WEB_BASE, WAP_BASE } from '../../utils/config.uts'
+import { notifyHostLoginRequired, setHostWebview } from '../../utils/host.uts'
+import { getSafeAreaBottom, getStatusBarHeight, hasStickyNavbar } from '../../utils/safe-area.uts'
+import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
+import { applyNavigationBarColor, withThemeVars } from '../../utils/theme.uts'
+import { enableShareMenu } from '../../utils/share.uts'
+import { emitReachBottom } from '../../utils/app-events.uts'
+
+// H5 插件模块的挂载句柄与容器：放模块作用域，避免 DOM 节点进入 uvue 响应式数据。
+let moduleHostEl: any = null
+let moduleDispose: any = null
+
+// 统一应用详情页：优先渲染 app-<编码> 装修页；未装修时内置应用复用原页面组件。
+export default {
+  data() {
+    return {
+      code: '',
+      prompt: '',
+      title: '',
+      blocks: [] as any[],
+      // 后台装修画布内嵌预览（?embed=1）：只渲染应用界面，不加载装修页，避免递归。
+      embed: false,
+      // 画布已绘制容器背景与内边距（?bare=1），应用区域不再重复应用样式。
+      bare: false,
+      // 应用交互区内嵌预览（?apponly=1）：只渲染应用真实界面，忽略装修页区块。
+      appOnly: false,
+      // 应用容器由页面自身渲染：按装修顺序拆成容器前、容器后两组物料，并保留容器区块用于取样式。
+      appBlock: null as any,
+      beforeBlocks: [] as any[],
+      afterBlocks: [] as any[],
+      // 应用 UI JSON 分段：composer 段挂应用组件，其余段交给装修渲染器，顺序与 JSON 一致。
+      uiSegments: [] as any[],
+      // 容器内「我的作品」区块配置：不再单独渲染，转交内置应用组件控制。
+      uiWorks: null as any,
+      pageStyle: {} as any,
+      pageScheme: schemeOf(getSchemeKey()) as any,
+      narrow: false,
+      loaded: false,
+      // H5 插件模块是否已挂载完成：挂载期间显示加载中，避免白屏。
+      moduleReady: false,
+      // 当前应用完整视图对象：含 manifest / h5Url / settingsSchema 等，由 listApps 接口返回。
+      currentApp: null as any,
+      // 登录事件是否已处理：避免 web-view 多次上报导致重复跳登录页。
+      loginHandled: false,
+      // 顶部状态栏 / 底部安全区：小程序、APP 取原生像素，H5 一般为 0（web-view 内由地址参数传入）。
+      safeTop: 0,
+      safeBottom: 0,
+      // 宿主（小程序 / APP）web-view 自带原生标题栏：本页不再渲染返回导航，也不额外让出顶部状态栏。
+      hostNav: false,
+    }
+  },
+  // 小程序转发 / 朋友圈分享
+  onShareAppMessage() {
+    const code = this.code != '' ? this.code : 'chat'
+    return {
+      title: this.title != '' ? this.title : '崇胜AIGC',
+      path: '/pages/apps/detail?code=' + encodeURIComponent(code),
+    }
+  },
+  onShareTimeline() {
+    const code = this.code != '' ? this.code : 'chat'
+    return {
+      title: this.title != '' ? this.title : '崇胜AIGC',
+      query: 'code=' + encodeURIComponent(code),
+    }
+  },
+  onLoad(options: any) {
+    if (options != null && options.code != null && '' + options.code != '') {
+      this.code = '' + options.code
+    }
+    enableShareMenu()
+    if (options != null && options.prompt != null && '' + options.prompt != '') {
+      this.prompt = '' + options.prompt
+    }
+    if (options != null && options.embed != null && '' + options.embed == '1') {
+      this.embed = true
+    }
+    if (options != null && options.bare != null && '' + options.bare == '1') {
+      this.bare = true
+    }
+    if (options != null && options.apponly != null && '' + options.apponly == '1') {
+      this.appOnly = true
+    }
+    // 宿主原生标题栏已存在（?nav=0）：隐藏页内返回导航，避免与 web-view 原生导航重复。
+    if (options != null && options.nav != null && '' + options.nav == '0') {
+      this.hostNav = true
+    }
+    // 后台装修内嵌预览：不校验登录、不跳登录页，接口失败只在界面内提示。
+    setEmbedPreview(this.embed)
+    // 安全区：小程序 / APP 取原生尺寸；被 web-view 加载的 H5 从地址参数拿到宿主传来的同样数值。
+    const querySbh = options != null && options.sbh != null ? '' + options.sbh : ''
+    if (querySbh != '') {
+      const top = parseInt(querySbh)
+      if (top >= 0) this.safeTop = top
+    } else {
+      this.safeTop = getStatusBarHeight()
+    }
+    const querySab = options != null && options.sab != null ? '' + options.sab : ''
+    if (querySab != '') {
+      const bottom = parseInt(querySab)
+      if (bottom >= 0) this.safeBottom = bottom
+    } else {
+      this.safeBottom = getSafeAreaBottom()
+    }
+    // #ifdef H5
+    // 小程序 / APP 通过 web-view 打开本页时会带上宿主登录态与站点标识，落到本地存储后从地址栏移除。
+    const queryToken = options != null && options.token != null ? '' + options.token : ''
+    setHostWebview(options != null && options.from != null && '' + options.from == 'webview')
+    if (queryToken != '') {
+      setToken(queryToken)
+      this.stripTokenFromUrl()
+      // 宿主只传了 token，本地缓存里可能没有用户资料，顺手补拉一次，避免后续页面缺少用户信息。
+      fetchProfile()
+        .then((user: any) => {
+          saveUser(user)
+        })
+        .catch(() => {})
+    }
+    const querySite = options != null && options.site != null ? '' + options.site : ''
+    if (querySite != '') setSiteCode(querySite)
+    // #endif
+    if (this.code == '') {
+      uni.redirectTo({ url: '/pages/apps/index' })
+      return
+    }
+    // #ifdef H5
+    this.detectWidth()
+    // #endif
+    // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
+    applyNavigationBarColor()
+    this.load()
+	  // 设置标题
+	  uni.setNavigationBarTitle({title: this.navTitle()})
+  },
+  onUnload() {
+    // #ifdef H5
+    this.unmountModule()
+    // #endif
+  },
+  // 小程序 / App 页面触底：转给装修渲染器自动加载列表下一页。
+  onReachBottom() {
+    emitReachBottom()
+  },
+  methods: {
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    // 应用清单声明的前端模块入口：只有 entry 指向 js/mjs 文件时才算插件应用。
+    moduleEntry(): string {
+      const app: any = this.currentApp
+      const manifest: any = app != null ? app.manifest : null
+      const entry: string = manifest != null && manifest.entry != null ? '' + manifest.entry : ''
+      if (entry == '') return ''
+      const path: string = entry.split('?')[0].toLowerCase()
+      if (path.endsWith('.mjs') || path.endsWith('.js')) return entry
+      return ''
+    },
+    // 当前是否走 H5 插件模块挂载：仅 H5 端支持，其它端继续走 webview / 内置页面。
+    isH5Module(): boolean {
+      let flag = false
+      // #ifdef H5
+      flag = this.moduleEntry() != ''
+      // #endif
+      return flag
+    },
+    // #ifdef H5
+    // H5 挂载插件模块：与站点 AppModuleView 一致，动态 import 清单入口并调用 mount。
+    // 页面只提供一块占满视口的容器，顶栏 / 工具栏等界面由插件自身的移动端布局负责。
+    mountModule() {
+      if (!this.isH5Module()) return
+      this.unmountModule()
+      this.moduleReady = false
+      // 入口是相对路径时按当前 H5 源拼接，保持与 /api 同源（生产同域，开发走 vite 代理）。
+      const entry: string = this.moduleEntry()
+      const lower: string = entry.toLowerCase()
+      let url = entry
+      if (lower.indexOf('http://') != 0 && lower.indexOf('https://') != 0) {
+        url = location.origin + (entry.indexOf('/') == 0 ? entry : '/' + entry)
+      }
+      url = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'v=' + Date.now()
+
+      // 顶部让出状态栏（H5 用 env 兜底）；宿主原生标题栏（hostNav）已占位时不再补状态栏。
+      // 底部只补宿主传来的原生安全区，插件自身的 env(safe-area-inset-bottom) 负责普通浏览器里的 Home 条。
+      const padTop: string = this.hostNav ? '0px' : (this.safeTop > 0 ? this.safeTop + 'px' : 'env(safe-area-inset-top)')
+      const padBottom: string = this.safeBottom > 0 ? this.safeBottom + 'px' : '0px'
+      const host: any = document.createElement('div')
+      host.setAttribute('data-cs-app-module', this.code)
+      host.style.cssText = 'position:fixed;inset:0;z-index:9999;box-sizing:border-box;display:flex;flex-direction:column;padding-top:' + padTop + ';padding-bottom:' + padBottom + ';background:var(--cs-bg,#f6f8fc);'
+      // 插件 mount 会把容器改成 position:relative，所以单独给一层挂载点，外层固定满屏。
+      // max-height:100% 用来兜住插件按视口自算的高度，避免把底部安全区撑掉。
+      const mountEl: any = document.createElement('div')
+      mountEl.style.cssText = 'flex:1;min-height:0;max-height:100%;display:flex;flex-direction:column;'
+      host.appendChild(mountEl)
+      document.body.appendChild(host)
+      moduleHostEl = host
+
+      const appAny: any = this.currentApp
+      const install: any = appAny != null ? appAny.install : null
+      const settings: any = install != null && install.settings != null ? install.settings : {}
+      // H5 登录态存在 uni storage（cs-token），直接随上下文下发给插件，避免再解析宿主本地存储格式。
+      const rawToken: any = uni.getStorageSync('cs-token')
+      const token: string = rawToken != null ? '' + rawToken : ''
+      const self: any = this
+      const ctx: any = {
+        app: {
+          code: this.code,
+          version: appAny != null && appAny.version != null ? '' + appAny.version : '',
+          settings: settings,
+        },
+        tenant: { id: '', code: '', name: '' },
+        token: token,
+        // 宿主是否已有原生标题栏：插件据此隐藏自带返回按钮，避免双重导航。
+        hostNav: this.hostNav,
+        // 插件接口鉴权失败时回调宿主：web-view 里由宿主跳登录，普通浏览器仍走 H5 登录页。
+        onAuthRequired: function () {
+          self.handleAuthRequired()
+        },
+      }
+
+      const win: any = window
+      win.__csCanvasMount = function (mod: any) {
+        // 容器已被替换或页面已卸载时丢弃回调，避免挂到游离节点。
+        if (moduleHostEl != host) return
+        const target: any = mod != null && mod.mount != null ? mod : (mod != null && mod.default != null ? mod.default : null)
+        if (target == null || target.mount == null) {
+          console.error('app module has no mount export')
+          return
+        }
+        const cleanup: any = target.mount(mountEl, ctx)
+        if (cleanup != null) {
+          moduleDispose = cleanup
+        } else {
+          moduleDispose = function () {
+            if (target.unmount != null) target.unmount()
+          }
+        }
+        self.moduleReady = true
+      }
+      // 用 module 脚本做动态加载，避免编译器改写入参形式的 import()。
+      const script: any = document.createElement('script')
+      script.type = 'module'
+      script.textContent = 'import("' + url + '").then(function(m){if(window.__csCanvasMount){window.__csCanvasMount(m)}}).catch(function(e){console.error("app module load failed",e)})'
+      document.head.appendChild(script)
+    },
+    unmountModule() {
+      if (moduleDispose != null) {
+        try {
+          moduleDispose()
+        } catch (e) {}
+      }
+      moduleDispose = null
+      if (moduleHostEl != null && moduleHostEl.parentNode != null) {
+        try {
+          moduleHostEl.parentNode.removeChild(moduleHostEl)
+        } catch (e2) {}
+      }
+      moduleHostEl = null
+    },
+    // #endif
+    onSchemeChange() {
+      this.pageScheme = schemeOf(getSchemeKey())
+      applyNavigationBarColor()
+    },
+    // 推荐文案点击：写入应用输入框（应用组件监听 initialPrompt 变化后回填）。
+    onUsePrompt(text: string) {
+      if (text == '') return
+      this.prompt = text
+    },
+    hasNavbar(): boolean {
+      for (var i = 0; i < this.blocks.length; i++) {
+        const b: any = this.blocks[i]
+        if (b != null && b.type == 'navbar') return true
+      }
+      return false
+    },
+    // 应用容器的装修标题/副标题：覆盖应用界面自带文案，PC / WAP 保持一致。
+    appTitle(): string {
+      const block: any = this.appBlock
+      const props: any = block != null ? block.props : null
+      return props != null && props.title != null ? '' + props.title : ''
+    },
+    appSubtitle(): string {
+      const block: any = this.appBlock
+      const props: any = block != null ? block.props : null
+      return props != null && props.subtitle != null ? '' + props.subtitle : ''
+    },
+    // 容器内容包含作品块时，应用界面不再显示自带作品区，避免出现两份作品列表。
+    // 是否为「我的作品」区块：应用容器内该区块交由内置组件渲染。
+    isWorksType(type: string): boolean {
+      if (type.indexOf('app:') != 0) return false
+      return type.indexOf(':works') == type.length - ':works'.length
+    },
+    // 图片 / 视频 / 音乐 / 配音 / 数字人组件均自带作品区，作品区块转交组件控制。
+    isComponentWorksType(type: string): boolean {
+      if (!this.isWorksType(type)) return false
+      const parts: string[] = type.split(':')
+      const app = parts.length >= 3 ? parts[1] : ''
+      return app == 'image' || app == 'video' || app == 'music' || app == 'speech' || app == 'digital' || app == 'digital-human'
+    },
+    // 组件内作品区开关：未配置作品区块时沿用组件默认（显示）。
+    uiWorksEnabled(): boolean {
+      if (this.uiWorks == null) return true
+      return this.uiWorks.show !== false
+    },
+    // 装修里配置的作品区标题，空串表示用组件默认标题。
+    uiWorksTitle(): string {
+      if (this.uiWorks == null || this.uiWorks.title == null) return ''
+      return '' + this.uiWorks.title
+    },
+    // 装修里配置的作品展示数量，0 表示用组件默认数量。
+    uiWorksLimit(): number {
+      if (this.uiWorks == null || this.uiWorks.limit == null) return 0
+      const value = Number('' + this.uiWorks.limit)
+      return isNaN(value) || value <= 0 ? 0 : value
+    },
+    // 页面顶部导航标题：优先应用容器标题，其次应用名称。
+    navTitle(): string {
+      const t = this.appTitle()
+      if (t != '') return t
+      return this.title != '' ? this.title : this.tr('应用')
+    },
+    // 按装修顺序拆分物料：应用容器之前的物料 → 应用容器 → 之后的物料。
+    // 多个应用容器只取第一个（与站点一致，避免同页重复挂载应用）。
+    splitBlocks() {
+      const before: any[] = []
+      const after: any[] = []
+      var appBlock: any = null
+      for (var i = 0; i < this.blocks.length; i++) {
+        const b: any = this.blocks[i]
+        if (b != null && b.type == 'appView') {
+          if (appBlock == null) appBlock = b
+          continue
+        }
+        // 内嵌预览只渲染应用容器，页面其他区块由后台画布自行绘制。
+        if (this.embed) continue
+        if (appBlock == null) before.push(b)
+        else after.push(b)
+      }
+      this.appBlock = appBlock
+      this.beforeBlocks = before
+      this.afterBlocks = after
+      this.buildUISegments()
+    },
+    // 应用容器是否携带 UI JSON：只有显式配置时进入 JSON 模式，历史页面保持原渲染。
+    isComposerType(type: string): boolean {
+      if (type.indexOf('app:') != 0) return false
+      return type.indexOf(':composer') == type.length - ':composer'.length
+    },
+    // 按 UI JSON 顺序切段：遇到 composer 就挂应用组件，其余块交给 cs-page-renderer。
+    buildUISegments() {
+      const block: any = this.appBlock
+      const ui: any = block != null && block.props != null ? block.props.ui : null
+      const list: any[] = ui != null && Array.isArray(ui.blocks) ? ui.blocks : []
+      this.uiWorks = null
+      if (list.length == 0) {
+        this.uiSegments = [] as any[]
+        return
+      }
+      const segments: any[] = []
+      var current: any[] = []
+      var hasComposer = false
+      for (var i = 0; i < list.length; i++) {
+        const item: any = list[i]
+        // 应用组件自带作品区：作品区块不再单独渲染，转交组件控制，避免重复加载。
+        if (item != null && item.type != null && this.isComponentWorksType('' + item.type)) {
+          if (this.uiWorks == null) this.uiWorks = item.props != null ? item.props : {}
+          continue
+        }
+        // 容器内容支持开关：关闭的区块不参与渲染。
+        if (item != null && item.props != null && item.props.show === false) continue
+        if (item != null && this.isComposerType('' + item.type)) {
+          if (current.length > 0) {
+            segments.push({ composer: false, blocks: current })
+            current = []
+          }
+          segments.push({ composer: true, blocks: [] as any[], block: item })
+          hasComposer = true
+        } else if (item != null) {
+          current.push(item)
+        }
+      }
+      if (current.length > 0) segments.push({ composer: false, blocks: current })
+      // 应用必须保留可交互区域：JSON 里删掉 composer 时补一段应用界面。
+      if (!hasComposer) segments.unshift({ composer: true, blocks: [] as any[], block: null })
+      this.uiSegments = segments
+    },
+    // 容器内容区块的上下间距：与 PC / 装修端读取同一份配置（上默认 0、下默认 12）。
+    appBlockSpacing(block: any): any {
+      const props: any = block != null ? block.props : null
+      var top = 0
+      var bottom = 12
+      if (props != null && props.gapTop != null) {
+        const tv = Number(props.gapTop)
+        if (!isNaN(tv)) top = tv
+      }
+      if (props != null && props.gapBottom != null) {
+        const bv = Number(props.gapBottom)
+        if (!isNaN(bv)) bottom = bv
+      }
+      return { top: top, bottom: bottom }
+    },
+    // 交互区段的上下间距：交互区作为容器内容之一，与推荐文案 / 作品共享间距配置。
+    composerGapStyle(seg: any): any {
+      const block: any = seg != null ? seg.block : null
+      if (block == null) return { marginBottom: '12px' } as any
+      const spacing = this.appBlockSpacing(block)
+      return { marginTop: spacing.top + 'px', marginBottom: spacing.bottom + 'px' }
+    },
+    // 应用容器样式：与 PC 端 blockWrapStyle(block, true) 保持一致，应用界面不读取区块样式，需外层生效。
+    // 应用界面自带的页面留白已迁移到容器，未设置时使用真机默认值：上 14、右 16、下 32、左 16。
+    appViewStyle(): any {
+      const block: any = this.appBlock
+      if (block == null) return {} as any
+      // 画布内嵌预览已由后台绘制容器样式，避免重复叠加导致与用户端不一致。
+      if (this.bare) return {} as any
+      const s: any = block.props != null ? block.props.style : null
+      const style: any = s != null && typeof s === 'object' ? s : {}
+      const has = (key: string): boolean => style[key] != null && '' + style[key] !== ''
+      const num = (key: string): number => {
+        const n = Number(style[key])
+        return isNaN(n) ? 0 : n
+      }
+      const padX = has('paddingX') ? num('paddingX') : 16
+      const padY = has('paddingY') ? num('paddingY') : -1
+      const mx = has('marginX') ? num('marginX') : 0
+      const my = has('marginY') ? num('marginY') : 0
+      const out: any = {
+        paddingTop: (has('paddingTop') ? num('paddingTop') : (padY >= 0 ? padY : 14)) + 'px',
+        paddingRight: (has('paddingRight') ? num('paddingRight') : padX) + 'px',
+        paddingBottom: (has('paddingBottom') ? num('paddingBottom') : (padY >= 0 ? padY : 32)) + 'px',
+        paddingLeft: (has('paddingLeft') ? num('paddingLeft') : padX) + 'px',
+        marginTop: (has('marginTop') ? num('marginTop') : my) + 'px',
+        marginRight: (has('marginRight') ? num('marginRight') : mx) + 'px',
+        marginBottom: (has('marginBottom') ? num('marginBottom') : my) + 'px',
+        marginLeft: (has('marginLeft') ? num('marginLeft') : mx) + 'px',
+      }
+      const radius = has('radius') ? num('radius') : 0
+      if (radius > 0) {
+        out['borderRadius'] = radius + 'px'
+        out['overflow'] = 'hidden'
+      }
+      const maxWidth = has('maxWidth') ? num('maxWidth') : 0
+      if (maxWidth > 0) {
+        out['maxWidth'] = maxWidth + 'px'
+        out['marginLeft'] = 'auto'
+        out['marginRight'] = 'auto'
+      }
+      const bgRaw = style['background'] == null ? '' : '' + style['background']
+      if (bgRaw != '') {
+        if (bgRaw.indexOf('gradient') >= 0) out['backgroundImage'] = bgRaw
+        else out['backgroundColor'] = bgRaw
+      }
+      const image = style['backgroundImage'] == null ? '' : '' + style['backgroundImage']
+      if (image != '') {
+        out['backgroundImage'] = 'url(' + image + ')'
+        if (out['backgroundColor'] == null) out['backgroundColor'] = 'transparent'
+      }
+      return out
+    },
+    appStyle(): any {
+      const block: any = this.appBlock
+      if (block != null && !this.bare) {
+        const s: any = block.props != null ? block.props.style : null
+        const style: any = s != null && typeof s === 'object' ? s : {}
+        const has = (key: string): boolean => style[key] != null && '' + style[key] !== ''
+        const num = (key: string): number => {
+          const n = Number(style[key])
+          return isNaN(n) ? 0 : n
+        }
+        const padX = has('paddingX') ? num('paddingX') : 16
+        return {
+          paddingLeft: (has('paddingLeft') ? num('paddingLeft') : padX) + 'px',
+          paddingRight: (has('paddingRight') ? num('paddingRight') : padX) + 'px',
+        }
+      } else {
+        const code = this.viewKey()
+        if(code != 'chat' && code != 'ai-chat') {
+          return {
+            paddingTop: '16px',
+            paddingLeft: '16px',
+            paddingRight: '16px',
+          }
+        }
+      }
+    },
+    // 当前运行的终端标识：用于查找 manifest.terminalHandlers 里的配置。
+    platformKey(): string {
+      try {
+        const info = uni.getSystemInfoSync() as any
+        const p = info != null && info.uniPlatform != null ? '' + info.uniPlatform : ''
+        if (p != '') return p
+      } catch (e) {}
+      // fallback：用 platform 字段
+      try {
+        const info = uni.getSystemInfoSync() as any
+        const p = info != null && info.platform != null ? '' + info.platform : ''
+        if (p == 'devtools' || p == 'mp-weixin') return 'mp-weixin'
+        if (p == 'android' || p == 'ios') return 'app'
+        if (p == 'h5') return 'h5'
+      } catch (e2) {}
+      return 'h5'
+    },
+    // 从当前应用 manifest 里取终端渲染配置；未声明返回 null。
+    terminalHandler(): any {
+      const app: any = this.currentApp
+      if (app == null) return null
+      const manifest: any = app.manifest
+      if (manifest == null) return null
+      const handlers: any = manifest.terminalHandlers
+      if (handlers == null) return null
+      const key = this.platformKey()
+      if (handlers[key] != null) return handlers[key]
+      // 兜底：app 端也可以用 mp-weixin 的配置（很多客户共用一套 webview）
+      if (key == 'app' && handlers['mp-weixin'] != null) return handlers['mp-weixin']
+      return null
+    },
+    // 小程序 / APP 的 web-view 地址：加载 wap（uni H5）端同名应用页，保证移动端界面与 H5 一致。
+    // 客户自填的第三方绝对地址保持原样，且不向第三方传递登录态。
+    webviewUrl(): string {
+      const app: any = this.currentApp
+      if (app == null) return ''
+      const siteHost = WEB_BASE.split('://')[1].split('/')[0]
+      // 后端拼出的 H5Url 若指向外部域名（客户自己的网页），直接使用原地址。
+      const h5Url = app.h5Url != null ? '' + app.h5Url : ''
+      if (h5Url != '') {
+        const parts = h5Url.split('://')
+        const urlHost = parts.length > 1 ? parts[1].split('/')[0] : ''
+        if (urlHost != '' && urlHost != siteHost) return h5Url
+      } else {
+        // fallback：manifest 里 terminalHandlers.url，绝对地址同样判断是否为第三方。
+        const handler: any = this.terminalHandler()
+        if (handler != null) {
+          const raw = handler.url != null ? '' + handler.url : ''
+          const lowerRaw = raw.toLowerCase()
+          if (lowerRaw.indexOf('http://') == 0 || lowerRaw.indexOf('https://') == 0) {
+            const parts = raw.split('://')
+            const rawHost = parts.length > 1 ? parts[1].split('/')[0] : ''
+            if (rawHost != '' && rawHost != siteHost) return raw
+          }
+        }
+      }
+      // 本站应用统一走 wap 端同名页面；宿主与 web-view 不共享登录态，需要带上 token 与站点标识。
+      // from=webview 声明来源，H5 鉴权失败时回传登录事件而不是在 web-view 内跳 H5 登录页。
+      let url = WAP_BASE + '#/pages/apps/detail?code=' + encodeURIComponent(this.code) + '&from=webview'
+      const token = getToken()
+      if (token != '') url = url + '&token=' + encodeURIComponent(token)
+      const site = getSiteCode()
+      if (site != '') url = url + '&site=' + encodeURIComponent(site)
+      // web-view 内的 H5 拿不到宿主的状态栏尺寸，把原生安全区高度一并带过去。
+      url = url + '&sbh=' + this.safeTop + '&sab=' + this.safeBottom
+      // 非 H5 宿主的 web-view 自带原生标题栏（无法隐藏），H5 页内不再渲染返回导航与顶部安全距离。
+      // #ifndef H5
+      url = url + '&nav=0'
+      // #endif
+      return url
+    },
+    // web-view 应用未登录时先回宿主登录页，登录成功后跳回本页再用 token 打开 H5。
+    redirectLogin() {
+      const target = '/pages/apps/detail?code=' + this.code
+      uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(target) })
+    },
+    // 接收 web-view 内 H5 上报的事件（目前只有「需要登录」）。
+    onWebviewMessage(e: any) {
+      const detail: any = e != null ? e.detail : null
+      if (detail == null || detail.data == null) return
+      const data: any = detail.data
+      let list: any[] = []
+      if (data.length != null) {
+        list = data as any[]
+      } else {
+        list = [data]
+      }
+      for (let i = 0; i < list.length; i++) {
+        const item: any = list[i]
+        if (item != null && '' + item.type == 'login-required') {
+          this.handleHostAuthRequired()
+          return
+        }
+      }
+    },
+    // 宿主收到 H5 的登录事件：跳宿主登录页，登录回来后重新打开带 token 的 web-view。
+    handleHostAuthRequired() {
+      if (this.loginHandled) return
+      this.loginHandled = true
+      this.redirectLogin()
+    },
+    // H5 侧鉴权失败：web-view 内通知宿主登录；普通浏览器回退到 H5 登录页。
+    // 不做进入前的登录拦截，是否要登录由应用真实接口的 401 决定。
+    handleAuthRequired() {
+      if (this.loginHandled || this.embed) return
+      this.loginHandled = true
+      if (notifyHostLoginRequired(this.code)) return
+      const target = '/pages/apps/detail?code=' + this.code
+      uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(target) })
+    },
+    // 地址里带过来的 token 落到本地存储后立刻从 URL 移除，避免被复制或留在浏览历史。
+    stripTokenFromUrl() {
+      // #ifdef H5
+      let href = location.href
+      href = href.replace(/[?&]token=[^&#]*/g, '')
+      href = href.replace(/[?&](?=#)/, '').replace(/[?&]$/, '')
+      window.history.replaceState({}, '', href)
+      // #endif
+    },
+    // 应用编码/历史别名映射到内置页面组件；优先取 terminalHandlers.native 的 entry，其次才是硬编码。
+    viewKey(): string {
+      // 阶段 1：manifest.terminalHandlers 里声明了 renderer=native 且有 entry → 直接映射
+      const handler: any = this.terminalHandler()
+      if (handler != null && handler.renderer == 'native') {
+        const entry = handler.entry != null ? '' + handler.entry : ''
+        if (entry != '') return entry
+      }
+      // 阶段 2：硬编码 if-else（历史内置应用）
+      var code = this.code
+      const block: any = this.appBlock
+      if (block != null && block.props != null && block.props.code != null && '' + block.props.code != '') {
+        code = '' + block.props.code
+      }
+      if (code == 'chat' || code == 'agent' || code == 'ai-chat') return 'chat'
+      if (code == 'image' || code == 'ai-drawing') return 'image'
+      if (code == 'video' || code == 'short-video') return 'video'
+      if (code == 'music' || code == 'music-studio') return 'music'
+      if (code == 'speech' || code == 'audio' || code == 'voice-studio') return 'speech'
+      if (code == 'digital' || code == 'digital-human') return 'digital'
+      return ''
+    },
+    // 是否应该直接用 webview 打开（有 terminalHandlers.webview 且 viewKey 没匹配到内置组件）。
+    isWebviewOnly(): boolean {
+      if (this.viewKey() != '') return false
+      const handler: any = this.terminalHandler()
+      if (handler == null) return false
+      return handler.renderer == 'webview'
+    },
+    // 未装修应用的默认创作模式：按应用编码收敛到对应能力。
+    appModes(): string[] {
+      const key = this.viewKey()
+      if (key == 'chat') return ['AI 对话']
+      if (key == 'image') return ['图片创作']
+      if (key == 'video') return ['视频创作']
+      if (key == 'music') return ['音乐创作']
+      if (key == 'speech') return ['语音配音']
+      if (key == 'digital') return ['数字人']
+      return [] as string[]
+    },
+    fallbackBlock(): any {
+      return {
+        id: 'app-fallback',
+        type: 'aiCreator',
+        props: {
+          title: this.title,
+          modes: this.appModes(),
+        },
+      }
+    },
+    detectWidth() {
+      var width = 0
+      try {
+        const info = uni.getWindowInfo()
+        width = info.windowWidth
+      } catch (e) {
+        try {
+          width = uni.getSystemInfoSync().windowWidth
+        } catch (e2) {
+          width = 0
+        }
+      }
+      this.narrow = width > 480
+    },
+    pageStyleObj(): any {
+      const out: any = {}
+      const sc: any = this.pageScheme
+      if (sc != null && sc.background != null && '' + sc.background != '') {
+        out['backgroundColor'] = '' + sc.background
+      } else if (this.pageStyle != null) {
+        const bg = this.pageStyle['background']
+        if (bg != null && '' + bg != '') out['backgroundColor'] = '' + bg
+      }
+      if (this.narrow) {
+        out['maxWidth'] = '480px'
+        out['marginLeft'] = 'auto'
+        out['marginRight'] = 'auto'
+      }
+      // 装修内容自带 navbar 时页面不渲染 cs-navbar，需要页面级让出状态栏；
+      // 宿主原生标题栏（hostNav）已占用该区域，无需再补顶部间距。
+      // 吸顶导航会用自身背景填充状态栏区域，此时页面不再重复让出间距。
+      if (!this.embed && !this.hostNav && this.safeTop > 0 && this.hasNavbar() && !hasStickyNavbar(this.blocks)) {
+        out['paddingTop'] = this.safeTop + 'px'
+      }
+      return withThemeVars(out)
+    },
+    async load() {
+      // 底部导航切换会重建页面：先用缓存立即渲染上次内容，再后台刷新。
+      const cacheKey = 'app-' + this.code + (this.appOnly ? '-only' : '')
+      const cached: any = readPageCache(cacheKey)
+      if (cached != null) {
+        this.blocks = cached.blocks
+        if (cached.style != null) this.pageStyle = cached.style
+        if (cached.appTitle != null && '' + cached.appTitle != '') {
+          this.title = '' + cached.appTitle
+          uni.setNavigationBarTitle({ title: this.title })
+        }
+        this.splitBlocks()
+        this.loaded = true
+      } else {
+        this.loaded = false
+      }
+      this.moduleReady = false
+      // 应用名称用于标题栏，失败不影响装修内容渲染。
+      try {
+        const data = await listApps()
+        var list: any[] = []
+        if (Array.isArray(data)) list = data
+        else if (data != null && data.list != null) list = data.list
+        for (var i = 0; i < list.length; i++) {
+          if (list[i] != null && '' + list[i].code == this.code) {
+            this.title = list[i].name != null ? '' + list[i].name : ''
+            this.currentApp = list[i]
+            break
+          }
+        }
+        if (this.title != '') uni.setNavigationBarTitle({ title: this.title })
+      } catch (e) {
+        this.title = ''
+      }
+      // 应用交互内嵌预览：只渲染应用真实界面，不加载装修页区块。
+      if (this.embed && this.appOnly) {
+        this.blocks = [] as any[]
+        this.splitBlocks()
+        // #ifdef H5
+        this.mountModule()
+        // #endif
+        this.loaded = true
+        return
+      }
+      // 内嵌预览同样加载装修页，但只渲染应用容器，保证与用户端使用同一份装修数据。
+      try {
+        const page = await fetchPage('app-' + this.code)
+        if (page != null) {
+          const blocks = page.blocks
+          this.blocks = blocks == null ? [] : blocks
+          if (page.style != null) this.pageStyle = page.style
+          writePageCache(cacheKey, this.blocks, this.pageStyle, this.title)
+        } else if (this.blocks.length == 0) {
+          this.blocks = [] as any[]
+        }
+      } catch (e) {
+        // 刷新失败时保留缓存内容，避免已展示的页面突然变成错误页。
+        if (this.blocks.length == 0) this.blocks = [] as any[]
+      }
+      this.splitBlocks()
+      // #ifdef H5
+      this.mountModule()
+      // #endif
+      this.loaded = true
+    },
+  },
+}
+</script>
+
+<style>
+.app-detail {
+  width: 100%;
+  min-height: 100vh;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.deco {
+  padding-bottom: 40rpx;
+}
+
+.deco-loading {
+  padding: 160rpx 0;
+}
+</style>

@@ -1,0 +1,296 @@
+import { get, post, put, del, postLong, postText, streamSse, upload } from './request.uts'
+import { TERMINAL } from './config.uts'
+
+// ---------- 站点 / 装修 ----------
+export function fetchSite(): Promise<any> {
+  return get('/client/site')
+}
+
+export function fetchPage(key: string): Promise<any> {
+  return get('/client/site/pages/' + encodeURIComponent(key) + '?terminal=' + TERMINAL)
+}
+
+export function fetchPageList(): Promise<any> {
+  return get('/client/site/pages?terminal=' + TERMINAL)
+}
+
+export function fetchPublicWorks(kind: string, limit: number, page: number): Promise<any> {
+  var url = '/client/site/works?limit=' + limit
+  if (kind != '') url += '&kind=' + encodeURIComponent(kind)
+  // page 从 1 开始：作品列表上拉加载时按页追加。
+  if (page > 1) url += '&page=' + page
+  return get(url)
+}
+
+// ---------- 鉴权 ----------
+export function login(identifier: string, password: string): Promise<any> {
+  return post('/client/auth/login', { identifier: identifier, password: password })
+}
+
+export function register(payload: any): Promise<any> {
+  return post('/client/auth/register', payload)
+}
+
+// 小程序手机号快捷登录：code 来自 button open-type="getPhoneNumber"。
+export function wxPhoneLogin(code: string): Promise<any> {
+  return post('/client/auth/wx-phone-login', { code: code })
+}
+
+export function sendVerifyCode(account: string): Promise<any> {
+  return post('/client/auth/verify-code', { account: account })
+}
+
+export function sendResetCode(account: string): Promise<any> {
+  return post('/client/auth/reset-code', { account: account })
+}
+
+export function resetPassword(account: string, code: string, password: string): Promise<any> {
+  return post('/client/auth/reset-password', { account: account, code: code, password: password })
+}
+
+export function fetchProfile(): Promise<any> {
+  return get('/client/auth/profile')
+}
+
+export function updateProfile(payload: any): Promise<any> {
+  return put('/client/auth/profile', payload)
+}
+
+export function changePassword(oldPassword: string, newPassword: string): Promise<any> {
+  return post('/client/auth/password', { oldPassword: oldPassword, newPassword: newPassword })
+}
+
+export function logoutApi(): Promise<any> {
+  return post('/client/auth/logout', null)
+}
+
+export function inviteSummary(): Promise<any> {
+  return get('/client/invite/summary')
+}
+
+export function uploadAvatar(filePath: string): Promise<any> {
+  return upload('/client/site/avatar', filePath, null)
+}
+
+// ---------- AI 创作 ----------
+// 模型目录：按能力返回厂商与模型、参数定义、价目，用于装修区模型选择与参数配置。
+export function aiCatalog(capability: string): Promise<any> {
+  var url = '/client/ai/catalog'
+  if (capability != '') url += '?capability=' + encodeURIComponent(capability)
+  return get(url)
+}
+
+export function conversations(page: number, pageSize: number): Promise<any> {
+  return get('/client/ai/conversations?page=' + page + '&pageSize=' + pageSize)
+}
+
+export function conversationMessages(id: string): Promise<any> {
+  return get('/client/ai/conversations/' + encodeURIComponent(id) + '/messages?page=1&pageSize=100')
+}
+
+export function deleteConversation(id: string): Promise<any> {
+  return del('/client/ai/conversations/' + encodeURIComponent(id))
+}
+
+export function tasks(page: number, pageSize: number, capability: string, status: string): Promise<any> {
+  var url = '/client/ai/tasks?page=' + page + '&pageSize=' + pageSize
+  if (capability != '') url += '&capability=' + encodeURIComponent(capability)
+  if (status != '') url += '&status=' + encodeURIComponent(status)
+  return get(url)
+}
+
+export function assets(page: number, pageSize: number, kind: string): Promise<any> {
+  var url = '/client/ai/assets?page=' + page + '&pageSize=' + pageSize
+  if (kind != '') url += '&kind=' + encodeURIComponent(kind)
+  return get(url)
+}
+
+export function deleteAsset(id: string): Promise<any> {
+  return del('/client/ai/assets/' + encodeURIComponent(id))
+}
+
+export function taskDetail(id: string): Promise<any> {
+  return get('/client/ai/tasks/' + encodeURIComponent(id))
+}
+
+export function cancelTask(id: string): Promise<any> {
+  return post('/client/ai/tasks/' + encodeURIComponent(id) + '/cancel', null)
+}
+
+export function generateImage(payload: any): Promise<any> {
+  return post('/client/ai/images/generations', payload)
+}
+
+export function generateVideo(payload: any): Promise<any> {
+  return post('/client/ai/videos/generations', payload)
+}
+
+export function generateMusic(payload: any): Promise<any> {
+  return postLong('/client/ai/music/generations', payload, 180000)
+}
+
+export function generateSpeech(payload: any): Promise<any> {
+  return post('/client/ai/audio/speech', payload)
+}
+
+// 音色试听：服务端按租户全局缓存音频文件，所有 C 端用户共用，不创建用户资产。
+export function previewSpeech(payload: any): Promise<any> {
+  return post('/client/ai/audio/speech/preview', payload)
+}
+
+export function transcribe(filePath: string, language: string): Promise<any> {
+  var form: any = { scene: 'site.asr' }
+  if (language != '') form.language = language
+  return upload('/client/ai/audio/transcriptions', filePath, form)
+}
+
+export function generateDigitalHuman(payload: any): Promise<any> {
+  return post('/client/ai/digital-human/generations', payload)
+}
+
+export function autoCreate(payload: any): Promise<any> {
+  return postLong('/client/ai/auto', payload, 180000)
+}
+
+export function chatStream(payload: any): any {
+  return postText('/client/ai/chat/completions', payload, 180000)
+}
+
+export function autoStream(payload: any): any {
+  return postText('/client/ai/auto/stream', payload, 240000)
+}
+
+// 流式对话：每收到一个 SSE 帧就回调 onFrame，用于逐字渲染。
+export function chatStreamLive(payload: any, onFrame: any): any {
+  return streamSse('/client/ai/chat/completions', payload, 180000, onFrame)
+}
+
+// 流式智能创作：先返回能力决策，对话类随后逐帧回调内容。
+export function autoStreamLive(payload: any, onFrame: any): any {
+  return streamSse('/client/ai/auto/stream', payload, 240000, onFrame)
+}
+
+// 站点装修文案翻译：服务端按「租户 + 语言 + 原文」缓存，全站共享译文。
+export function translateSiteTexts(texts: string[], locale: string): Promise<any> {
+  return post('/client/site/translate', { texts: texts, locale: locale })
+}
+
+// ---------- 智能体 ----------
+export function listAgents(): Promise<any> {
+  return get('/client/agents')
+}
+
+export function getAgent(id: string): Promise<any> {
+  return get('/client/agents/' + encodeURIComponent(id))
+}
+
+export function runAgent(id: string, input: string): Promise<any> {
+  return postLong('/client/agents/' + encodeURIComponent(id) + '/run', { input: input }, 300000)
+}
+
+// ---------- 应用 ----------
+export function listApps(): Promise<any> {
+  return get('/client/site/apps')
+}
+
+// ---------- 计费 ----------
+export function billingSummary(): Promise<any> {
+  return get('/client/billing/summary')
+}
+
+export function billingUsage(page: number, pageSize: number): Promise<any> {
+  return get('/client/billing/usage?page=' + page + '&pageSize=' + pageSize)
+}
+
+export function billingConfig(): Promise<any> {
+  return get('/client/billing/client/config')
+}
+
+export function billingPlans(): Promise<any> {
+  return get('/client/billing/client/plans')
+}
+
+export function createOrder(payload: any): Promise<any> {
+  return post('/client/billing/client/orders', payload)
+}
+
+export function payIntent(orderId: string): Promise<any> {
+  return post('/client/billing/client/orders/' + encodeURIComponent(orderId) + '/pay-intent', null)
+}
+
+export function orders(page: number, pageSize: number, status: string): Promise<any> {
+  var url = '/client/billing/client/orders?page=' + page + '&pageSize=' + pageSize
+  if (status != '') url += '&status=' + encodeURIComponent(status)
+  return get(url)
+}
+
+export function wallet(): Promise<any> {
+  return get('/client/billing/client/wallet')
+}
+
+export function ledger(page: number, pageSize: number): Promise<any> {
+  return get('/client/billing/client/ledger?page=' + page + '&pageSize=' + pageSize)
+}
+
+export function redeem(code: string): Promise<any> {
+  return post('/client/billing/client/redeem', { code: code })
+}
+
+// ---------- 通知 ----------
+export function notices(page: number, pageSize: number): Promise<any> {
+  return get('/client/notices?page=' + page + '&pageSize=' + pageSize)
+}
+
+export function noticePopup(): Promise<any> {
+  return get('/client/notices/popup')
+}
+
+export function readNotice(id: string): Promise<any> {
+  return post('/client/notices/' + encodeURIComponent(id) + '/read', null)
+}
+
+export function readAllNotices(): Promise<any> {
+  return post('/client/notices/read-all', null)
+}
+
+export function unreadCount(): Promise<any> {
+  return get('/client/notices/unread')
+}
+
+// ---------- 用户 ----------
+export function favorites(targetType: string = ''): Promise<any> {
+  var url = '/client/favorites'
+  if (targetType != '') url += '?targetType=' + encodeURIComponent(targetType)
+  return get(url)
+}
+
+export function addFavorite(payload: any): Promise<any> {
+  return post('/client/favorites', payload)
+}
+
+export function deleteFavorite(id: string): Promise<any> {
+  return del('/client/favorites/' + encodeURIComponent(id))
+}
+
+// 与 site clientUserApi.removeFavorite 同名，便于页面按习惯调用。
+export function removeFavorite(id: string): Promise<any> {
+  return deleteFavorite(id)
+}
+
+export function feedbacks(): Promise<any> {
+  return get('/client/feedback')
+}
+
+export function createFeedback(payload: any): Promise<any> {
+  return post('/client/feedback', payload)
+}
+
+// 埋点：失败不影响主流程，与 site 的 track 行为一致。
+export function track(name: string, page: string = '', meta: any = null): Promise<any> {
+  const payload: any = { name: name }
+  if (page != '') payload['page'] = page
+  if (meta != null) payload['meta'] = meta
+  return post('/client/events', payload).catch(function () {
+    return null as any
+  })
+}

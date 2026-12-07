@@ -1,0 +1,97 @@
+import {
+  STORAGE_TOKEN,
+  STORAGE_REFRESH,
+  STORAGE_USER,
+  STORAGE_SITE,
+  STORAGE_INVITE,
+  DEFAULT_SITE_CODE,
+} from './config.uts'
+import { emitAuthChanged } from './app-events.uts'
+
+export function readString(key: string): string {
+  const value = uni.getStorageSync(key)
+  if (value == null) return ''
+  return '' + value
+}
+
+export function writeString(key: string, value: string) {
+  uni.setStorageSync(key, value)
+}
+
+export function removeKey(key: string) {
+  uni.removeStorageSync(key)
+}
+
+export function getToken(): string {
+  return readString(STORAGE_TOKEN)
+}
+
+export function setToken(token: string) {
+  if (token == '') return
+  writeString(STORAGE_TOKEN, token)
+}
+
+export function getRefreshToken(): string {
+  return readString(STORAGE_REFRESH)
+}
+
+export function getStoredUser(): any {
+  const raw = readString(STORAGE_USER)
+  if (raw == '') return null
+  try {
+    return JSON.parse(raw)
+  } catch (e) {
+    return null
+  }
+}
+
+export function saveAuth(token: string, refreshToken: string, user: any) {
+  writeString(STORAGE_TOKEN, token)
+  writeString(STORAGE_REFRESH, refreshToken)
+  if (user != null) {
+    try {
+      writeString(STORAGE_USER, JSON.stringify(user))
+    } catch (e) {
+      // 忽略序列化失败
+    }
+  }
+  // 通知仍在页面栈中的页面 / 组件刷新登录后才有的数据。
+  emitAuthChanged()
+}
+
+export function saveUser(user: any) {
+  if (user == null) return
+  try {
+    writeString(STORAGE_USER, JSON.stringify(user))
+  } catch (e) {
+    // 忽略序列化失败
+  }
+}
+
+export function clearAuth() {
+  removeKey(STORAGE_TOKEN)
+  removeKey(STORAGE_REFRESH)
+  removeKey(STORAGE_USER)
+  // 登出后同样通知页面清空登录态数据。
+  emitAuthChanged()
+}
+
+export function getSiteCode(): string {
+  const value = readString(STORAGE_SITE)
+  if (value != '') return value
+  return DEFAULT_SITE_CODE
+}
+
+export function setSiteCode(code: string) {
+  if (code == '') return
+  writeString(STORAGE_SITE, code)
+}
+
+export function getInviteCode(): string {
+  return readString(STORAGE_INVITE)
+}
+
+export function setInviteCode(code: string) {
+  if (code == '') return
+  writeString(STORAGE_INVITE, code)
+}

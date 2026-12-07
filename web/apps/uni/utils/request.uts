@@ -1,0 +1,630 @@
+import { API_BASE, TERMINAL } from './config.uts'
+import { getToken, getRefreshToken, clearAuth, getSiteCode } from './storage.uts'
+import { isEmbedPreview } from './preview.uts'
+import { notifyHostLoginRequired } from './host.uts'
+
+// 401 跳转登录页期间的标记，避免并发请求重复打开登录页。
+var redirectingLogin = false
+
+// 当前页面路径（含查询参数），登录成功后回跳。
+function currentFullPath(): string {
+  const pages: any[] = getCurrentPages()
+  if (pages == null || pages.length == 0) return ''
+  const page: any = pages[pages.length - 1]
+  const route = page.route != null ? '' + page.route : ''
+  if (route == '') return ''
+  var path = route.startsWith('/') ? route : '/' + route
+  const options: any = page.options != null ? page.options : null
+  if (options != null) {
+    var first = true
+    const keys = Object.keys(options)
+    for (var i = 0; i < keys.length; i++) {
+      const key = keys[i]
+      const value = options[key]
+      if (value == null) continue
+      path += (first ? '?' : '&') + key + '=' + encodeURIComponent('' + value)
+      first = false
+    }
+  }
+  return path
+}
+
+// 登录态失效统一处理：清理本地登录信息并自动跳转登录页，登录后回到当前页。
+function handleUnauthorized(): void {
+  // 后台装修内嵌预览不做登录跳转，也不清理会话，避免预览 iframe 跳到登录页。
+  if (isEmbedPreview()) return
+  // 已有登录态才清空并广播；未登录时的 401 只引导登录，
+  // 否则监听者会重新请求未登录接口，再拿 401 又广播，形成死循环。
+  if (getToken() != '' || getRefreshToken() != '') clearAuth()
+  // web-view 内嵌时把「需要登录」回传给小程序 / APP，由宿主跳自己的登录页。
+  if (notifyHostLoginRequired('')) return
+  const target = currentFullPath()
+  // 已经在登录页时不再重复跳转。
+  if (target.indexOf('/pages/login/index') == 0) return
+  if (redirectingLogin) return
+  redirectingLogin = true
+  var url = '/pages/login/index'
+  if (target != '') url += '?redirect=' + encodeURIComponent(target)
+  const done = function (): void {
+    setTimeout(() => {
+      redirectingLogin = false
+    }, 600)
+  }
+  uni.navigateTo({
+    url: url,
+    success: done,
+    fail: () => {
+      // 页面栈已满时用 redirectTo 兜底，保证一定进入登录页。
+      uni.redirectTo({ url: url, complete: done })
+    },
+  })
+}
+
+function authValue(): string {
+  const token = getToken()
+  if (token == '') return ''
+  return 'Bearer ' + token
+}
+
+function baseHeader(): any {
+  return {
+    'Content-Type': 'application/json',
+    'X-Client': 'client',
+    'X-Site-Code': getSiteCode(),
+    'X-Terminal': TERMINAL,
+    'Authorization': authValue(),
+  }
+}
+
+// 统一请求：失败时抛出 Error，401 清理登录态。
+export function request(method: string, path: string, data: any, timeout: number): Promise<any> {
+  return new Promise<any>((resolve, reject) => {
+    const options: any = {
+      url: API_BASE + path,
+      data: data,
+      timeout: timeout,
+      header: baseHeader(),
+      success: (res: any) => {
+        const status: number = res.statusCode
+        if (status == 401) {
+          handleUnauthorized()
+          reject(new Error('登录状态已失效，请重新登录'))
+          return
+        }
+        const body: any = res.data
+        if (body == null) {
+          resolve(null)
+          return
+        }
+        if (typeof body == 'string') {
+          resolve(body)
+          return
+        }
+        if (status != 200) {
+          const msg = body.message != null ? '' + body.message : ('请求失败（' + status + '）')
+          reject(new Error(msg))
+          return
+        }
+        const code: number = body.code
+        if (code == 0) {
+          resolve(body.data)
+          return
+        }
+        const message = body.message != null ? '' + body.message : '请求失败'
+        reject(new Error(message))
+      },
+      fail: (err: any) => {
+        const msg = err.errMsg != null ? '' + err.errMsg : '网络异常，请稍后重试'
+        reject(new Error(msg))
+      },
+    }
+    if (method == 'POST') {
+      options.method = 'POST'
+    } else if (method == 'PUT') {
+      options.method = 'PUT'
+    } else if (method == 'DELETE') {
+      options.method = 'DELETE'
+    } else {
+      options.method = 'GET'
+    }
+    uni.request(options)
+  })
+}
+
+export function get(path: string): Promise<any> {
+  return request('GET', path, null, 60000)
+}
+
+export function post(path: string, data: any): Promise<any> {
+  return request('POST', path, data, 60000)
+}
+
+export function postLong(path: string, data: any, timeout: number): Promise<any> {
+  return request('POST', path, data, timeout)
+}
+
+export function put(path: string, data: any): Promise<any> {
+  return request('PUT', path, data, 60000)
+}
+
+export function del(path: string): Promise<any> {
+  return request('DELETE', path, null, 60000)
+}
+
+// 文本 / SSE 响应：返回原始文本，兼容 uni 直接解析成字符串或对象。
+export function postText(path: string, data: any, timeout: number): any {
+  const holder: any = { task: null, stopped: false }
+  holder.promise = new Promise<any>((resolve, reject) => {
+    const options: any = {
+      url: API_BASE + path,
+      method: 'POST',
+      data: data,
+      timeout: timeout,
+      responseType: 'text',
+      dataType: 'text',
+      header: baseHeader(),
+      success: (res: any) => {
+        const status: number = res.statusCode
+        if (status == 401) {
+          handleUnauthorized()
+          reject(new Error('登录状态已失效，请重新登录'))
+          return
+        }
+        const body: any = res.data
+        if (body == null) {
+          resolve('')
+          return
+        }
+        if (typeof body == 'string') {
+          // 非 200 时后端可能返回 JSON 错误包（如余额不足），直接透出可读提示。
+          if (status != 200) {
+            reject(new Error(errorMessageOf('' + body, status)))
+            return
+          }
+          resolve(body)
+          return
+        }
+        // 后端返回 JSON（多半是错误包）
+        const msg = body.message != null ? '' + body.message : '请求失败'
+        reject(new Error(msg))
+      },
+      fail: (err: any) => {
+        if (holder.stopped) {
+          resolve('')
+          return
+        }
+        const msg = err.errMsg != null ? '' + err.errMsg : '网络异常，请稍后重试'
+        reject(new Error(msg))
+      },
+    }
+    holder.task = uni.request(options)
+  })
+  return holder
+}
+
+// 上传文件（头像、语音识别等），multipart/form-data。
+export function upload(path: string, filePath: string, formData: any): Promise<any> {
+  return new Promise<any>((resolve, reject) => {
+    const options: any = {
+      url: API_BASE + path,
+      filePath: filePath,
+      name: 'file',
+      formData: formData != null ? formData : {},
+      header: {
+        'X-Client': 'client',
+        'X-Site-Code': getSiteCode(),
+        'X-Terminal': TERMINAL,
+        'Authorization': authValue(),
+      },
+      success: (res: any) => {
+        const status: number = res.statusCode
+        if (status == 401) {
+          handleUnauthorized()
+          reject(new Error('登录状态已失效，请重新登录'))
+          return
+        }
+        let body: any = res.data
+        if (typeof body == 'string') {
+          try {
+            body = JSON.parse(body)
+          } catch (e) {
+            reject(new Error('上传失败'))
+            return
+          }
+        }
+        if (body != null && body.code == 0) {
+          resolve(body.data)
+          return
+        }
+        const msg = (body != null && body.message != null) ? '' + body.message : '上传失败'
+        reject(new Error(msg))
+      },
+      fail: (err: any) => {
+        const msg = err.errMsg != null ? '' + err.errMsg : '上传失败'
+        reject(new Error(msg))
+      },
+    }
+    uni.uploadFile(options)
+  })
+}
+
+export interface SseResult {
+  conversationId: string
+  content: string
+  reasoning: string
+  error: string
+  kind: string
+  result: any
+  done: boolean
+}
+
+// 流式请求句柄：promise 在流结束后返回聚合结果，stop 可主动中断。
+export interface SseStream {
+  promise: Promise<SseResult>
+  stop: () => void
+}
+
+function emptySseResult(): SseResult {
+  return {
+    conversationId: '',
+    content: '',
+    reasoning: '',
+    error: '',
+    kind: '',
+    result: null,
+    done: false,
+  }
+}
+
+// 解析单帧 SSE 并写入聚合结果，同时把增量事件回调给调用方。
+function applySseFrame(out: SseResult, frame: string, onFrame: any): void {
+  if (frame.trim() == '' || frame.startsWith(':')) return
+  const lines = frame.split('\n')
+  var event = 'message'
+  var data = ''
+  for (var j = 0; j < lines.length; j++) {
+    const line = lines[j]
+    if (line.startsWith('event:')) {
+      event = line.substring(6).trim()
+    } else if (line.startsWith('data:')) {
+      data += line.substring(5).trim()
+    }
+  }
+  if (data == '') return
+  var parsed: any = null
+  try {
+    parsed = JSON.parse(data)
+  } catch (e) {
+    return
+  }
+  if (parsed == null) return
+  if (event == 'message.start') {
+    if (parsed.conversationId != null) out.conversationId = '' + parsed.conversationId
+  } else if (event == 'message.delta') {
+    if (parsed.delta != null) out.content += '' + parsed.delta
+  } else if (event == 'reasoning.delta') {
+    if (parsed.delta != null) out.reasoning += '' + parsed.delta
+  } else if (event == 'agent.decision') {
+    if (parsed.kind != null) out.kind = '' + parsed.kind
+  } else if (event == 'agent.result') {
+    out.result = parsed
+  } else if (event == 'done') {
+    out.done = true
+  } else if (event == 'error') {
+    out.error = parsed.message != null ? '' + parsed.message : 'AI 服务异常'
+  }
+  if (onFrame != null) onFrame(event, parsed)
+}
+
+// 将完整 SSE 文本按帧解析，聚合增量内容（用于非流式兜底）。
+export function parseSse(text: string): SseResult {
+  const out = emptySseResult()
+  if (text == '') return out
+  const frames = text.split('\n\n')
+  for (var i = 0; i < frames.length; i++) {
+    applySseFrame(out, frames[i], null)
+  }
+  // 兜底：后端偶尔会以 200 + JSON 错误包返回，直接提取 message，避免提示被吞掉。
+  if (out.content == '' && out.error == '' && out.conversationId == '') {
+    try {
+      const body: any = JSON.parse(text)
+      if (body != null && body.message != null && '' + body.message != '') out.error = '' + body.message
+    } catch (e) {}
+  }
+  return out
+}
+
+// 从错误响应文本中提取可读提示。
+function errorMessageOf(text: string, status: number): string {
+  if (text != '') {
+    try {
+      const body: any = JSON.parse(text)
+      if (body != null && body.message != null && '' + body.message != '') return '' + body.message
+    } catch (e) {}
+    const parsed = parseSse(text)
+    if (parsed.error != '') return parsed.error
+  }
+  return '请求失败（' + status + '）'
+}
+
+// 流式 SSE 请求：H5 用 fetch 读取响应流并逐帧回调；
+// 其他平台退化为整包请求，收到后按事件顺序回放一次。
+export function streamSse(path: string, data: any, timeout: number, onFrame: any): SseStream {
+  const holder: any = { stopped: false, task: null, controller: null, timer: null }
+  const out = emptySseResult()
+  const finish = function (): void {
+    if (holder.timer != null) {
+      clearTimeout(holder.timer)
+      holder.timer = null
+    }
+  }
+  const stop = function (): void {
+    holder.stopped = true
+    finish()
+    // #ifdef H5
+    if (holder.controller != null) holder.controller.abort()
+    // #endif
+    // #ifndef H5
+    if (holder.task != null) holder.task.abort()
+    // #endif
+  }
+  const promise = new Promise<SseResult>((resolve, reject) => {
+    // #ifdef H5
+    const controller: any = new AbortController()
+    holder.controller = controller
+    holder.timer = setTimeout(() => {
+      holder.timer = null
+      controller.abort()
+      reject(new Error('请求超时，请稍后重试'))
+    }, timeout)
+    fetch(API_BASE + path, {
+      method: 'POST',
+      headers: baseHeader(),
+      body: JSON.stringify(data),
+      signal: controller.signal,
+    })
+      .then((res: any) => {
+        if (res.status == 401) {
+          handleUnauthorized()
+          finish()
+          reject(new Error('登录状态已失效，请重新登录'))
+          return
+        }
+        if (!res.ok || res.body == null) {
+          res
+            .text()
+            .then((txt: string) => {
+              finish()
+              reject(new Error(errorMessageOf(txt, res.status)))
+            })
+            .catch(() => {
+              finish()
+              reject(new Error('请求失败（' + res.status + '）'))
+            })
+          return
+        }
+        const reader: any = res.body.getReader()
+        const decoder: any = new TextDecoder('utf-8')
+        var buffer = ''
+        const pump = function (): void {
+          reader
+            .read()
+            .then((r: any) => {
+              if (r.done) {
+                finish()
+                resolve(out)
+                return
+              }
+              buffer += decoder.decode(r.value, { stream: true })
+              buffer = buffer.split('\r').join('')
+              var idx = buffer.indexOf('\n\n')
+              while (idx >= 0) {
+                applySseFrame(out, buffer.substring(0, idx), onFrame)
+                buffer = buffer.substring(idx + 2)
+                idx = buffer.indexOf('\n\n')
+              }
+              pump()
+            })
+            .catch((e: any) => {
+              finish()
+              if (holder.stopped) {
+                resolve(out)
+                return
+              }
+              const msg = e != null && e.message != null ? '' + e.message : '网络异常，请稍后重试'
+              reject(new Error(msg))
+            })
+        }
+        pump()
+      })
+      .catch((e: any) => {
+        finish()
+        if (holder.stopped) {
+          resolve(out)
+          return
+        }
+        const msg = e != null && e.message != null ? '' + e.message : '网络异常，请稍后重试'
+        reject(new Error(msg))
+      })
+    // #endif
+
+    // #ifndef H5
+    let chunked = false
+    let bufferText = ''
+    // 仅用于错误兜底：保留原始分块文本，便于解析 403 等非 SSE 错误包。
+    let rawText = ''
+    let pending: number[] = []
+
+    // 增量 UTF-8 解码：chunk 可能把中文拆开，先缓存不完整字节，避免乱码。
+    const decodeChunk = (buffer: ArrayBuffer): string => {
+      const bytes = new Uint8Array(buffer)
+      const all: number[] = pending
+      for (let i = 0; i < bytes.length; i++) all.push(bytes[i])
+      let cut = all.length
+      while (cut > 0 && (all[cut - 1] & 0xC0) == 0x80) cut--
+      if (cut > 0) {
+        const lead = all[cut - 1]
+        const need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : (lead >= 0xC0 ? 2 : 1)
+        const start = cut - 1
+        // 尾部序列完整则全部解码，不完整则留到下一个 chunk。
+        cut = all.length - start >= need ? all.length : start
+      }
+      let text = ''
+      let i = 0
+      while (i < cut) {
+        const b = all[i]
+        if (b < 0x80) {
+          text += String.fromCharCode(b)
+          i += 1
+        } else if (b < 0xE0 && i + 1 < cut) {
+          text += String.fromCharCode(((b & 0x1F) << 6) | (all[i + 1] & 0x3F))
+          i += 2
+        } else if (b < 0xF0 && i + 2 < cut) {
+          text += String.fromCharCode(((b & 0x0F) << 12) | ((all[i + 1] & 0x3F) << 6) | (all[i + 2] & 0x3F))
+          i += 3
+        } else if (i + 3 < cut) {
+          const cp = ((b & 0x07) << 18) | ((all[i + 1] & 0x3F) << 12) | ((all[i + 2] & 0x3F) << 6) | (all[i + 3] & 0x3F)
+          if (cp > 0xFFFF) {
+            const v = cp - 0x10000
+            text += String.fromCharCode(0xD800 + (v >> 10))
+            text += String.fromCharCode(0xDC00 + (v & 0x3FF))
+          } else {
+            text += String.fromCharCode(cp)
+          }
+          i += 4
+        } else {
+          break
+        }
+      }
+      pending = all.slice(i)
+      return text
+    }
+
+    // 按空行切分 SSE 帧，不完整的尾部留到下一个 chunk。
+    const feed = (text: string) => {
+      bufferText += text
+      const frames = bufferText.split('\n\n')
+      const rest = frames.pop()
+      bufferText = rest != null ? '' + rest : ''
+      for (let i = 0; i < frames.length; i++) applySseFrame(out, frames[i], onFrame)
+    }
+
+    const task: any = uni.request({
+      url: API_BASE + path,
+      method: 'POST',
+      data: data,
+      timeout: timeout,
+      responseType: 'text',
+      dataType: 'text',
+      enableChunked: true,
+      header: baseHeader(),
+      success: (res: any) => {
+        finish()
+        const status: number = res.statusCode
+        if (status == 401) {
+          handleUnauthorized()
+          reject(new Error('登录状态已失效，请重新登录'))
+          return
+        }
+        // 分块/明文响应都拿不到错误文本时，用普通请求再取一次后端错误包，避免只显示状态码。
+        const failWithBody = function (): void {
+          postText(path, data, timeout).then((_: any) => {
+            reject(new Error(errorMessageOf('', status)))
+          }).catch((e: any) => {
+            reject(new Error(e != null && e.message != null ? '' + e.message : errorMessageOf('', status)))
+          })
+        }
+        // 已通过 chunk 实时消费：处理最后的残留帧即可，避免重复回放。
+        // 注意分块模式下 res.data 可能是 ArrayBuffer，不能再按字符串错误包解析。
+        if (chunked) {
+          if (bufferText != '') {
+            applySseFrame(out, bufferText, onFrame)
+            bufferText = ''
+          }
+          if (out.error != '') {
+            resolve(out)
+            return
+          }
+          if (status != 200) {
+            // 错误响应不是 SSE 帧，用原始文本解析后端 message（如余额不足）。
+            if (rawText.trim() == '') {
+              failWithBody()
+              return
+            }
+            reject(new Error(errorMessageOf(rawText, status)))
+            return
+          }
+          // 200 但整段是 JSON 错误包时同样提取 message。
+          if (out.content == '' && rawText.trim() != '') {
+            const parsed = parseSse(rawText)
+            if (parsed.error != '') {
+              onFrame('error', { message: parsed.error })
+              resolve(parsed)
+              return
+            }
+          }
+          resolve(out)
+          return
+        }
+        const body: any = res.data
+        if (body == null) {
+          if (status != 200) {
+            failWithBody()
+            return
+          }
+          resolve(out)
+          return
+        }
+        if (typeof body != 'string') {
+          if (status != 200) {
+            failWithBody()
+            return
+          }
+          reject(new Error('请求失败'))
+          return
+        }
+        // 非 200 的文本响应按错误包解析，避免把「余额不足」等提示吞成空内容。
+        if (status != 200) {
+          if (('' + body).trim() == '') {
+            failWithBody()
+            return
+          }
+          reject(new Error(errorMessageOf('' + body, status)))
+          return
+        }
+        const parsed = parseSse('' + body)
+        // 回放事件，保证上层的增量渲染逻辑在其他平台同样生效。
+        if (parsed.conversationId != '') onFrame('message.start', { conversationId: parsed.conversationId })
+        if (parsed.kind != '') onFrame('agent.decision', { kind: parsed.kind })
+        if (parsed.reasoning != '') onFrame('reasoning.delta', { delta: parsed.reasoning })
+        if (parsed.content != '') onFrame('message.delta', { delta: parsed.content })
+        if (parsed.result != null) onFrame('agent.result', parsed.result)
+        if (parsed.error != '') onFrame('error', { message: parsed.error })
+        resolve(parsed)
+      },
+      fail: (err: any) => {
+        finish()
+        if (holder.stopped) {
+          resolve(out)
+          return
+        }
+        const msg = err != null && err.errMsg != null ? '' + err.errMsg : '网络异常，请稍后重试'
+        reject(new Error(msg))
+      },
+    })
+    holder.task = task
+    // 微信小程序等平台：监听分块数据，实现真正的逐字流式输出。
+    task.onChunkReceived((res: any) => {
+      if (holder.stopped) return
+      chunked = true
+      const text = decodeChunk(res.data)
+      if (text != '') {
+        if (rawText.length < 32768) rawText += text
+        feed(text)
+      }
+    })
+    // #endif
+  })
+  holder.promise = promise
+  return { promise: promise, stop: stop }
+}

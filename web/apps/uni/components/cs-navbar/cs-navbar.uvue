@@ -1,0 +1,207 @@
+<template>
+  <view v-if="!inBottomNav" class="navbar-wrap">
+    <view class="navbar" :style="navbarStyle()">
+      <view class="navbar-side">
+        <view v-if="showBack" class="navbar-back" hover-class="navbar-back-hover" @click="goBack">
+          <text v-if="backGlyph != ''" class="navbar-back-icon cs-icon" :style="backIconStyle()">{{ backGlyph }}</text>
+        </view>
+      </view>
+      <view class="navbar-main" :style="mainStyle()">
+        <text class="navbar-title" :style="titleStyle()">{{ titleText() }}</text>
+        <text v-if="subtitle != ''" class="navbar-sub">{{ subtitle }}</text>
+      </view>
+      <view class="navbar-side navbar-side-right">
+        <slot></slot>
+      </view>
+    </view>
+    <view class="navbar-placeholder" :style="placeholderStyle()"></view>
+  </view>
+</template>
+
+<script>
+import { iconGlyph } from '../../utils/icon-font.uts'
+import { tr } from '../../utils/i18n.uts'
+import { getCapsuleRightInset } from '../../utils/safe-area.uts'
+import { getSchemeKey, schemeOf, isDarkColor } from '../../utils/site-theme.uts'
+import { applyNavigationBarColor } from '../../utils/theme.uts'
+import { isBottomNavPage, currentRoute } from '../../utils/bottom-nav.uts'
+
+// 全局自定义标题栏：所有页面统一使用 navigationStyle: custom，
+// 由该组件提供返回、标题与右侧操作区，样式集中在这里统一控制。
+export default {
+  props: {
+    title: { type: String, default: '' },
+    subtitle: { type: String, default: '' },
+    // 首页/底部标签栏页面可关闭返回按钮。
+    showBack: { type: Boolean, default: true },
+    // 深色页面可传入 true，标题与返回图标转为浅色。
+    dark: { type: Boolean, default: false },
+    // 当前页面装修物料：用于判断页面是否属于底部导航（底部导航页面不显示顶部导航）。
+    blocks: {
+      type: Array,
+      default: function () {
+        return [] as any[]
+      },
+    },
+  },
+  data() {
+    return {
+      statusBarHeight: 0,
+      // 微信小程序胶囊占用的右侧宽度，右侧操作区需要让开。
+      capsuleInset: 0,
+      // 返回图标用图标字体的字形渲染：小程序 / App 不支持内联 SVG。
+      backGlyph: '',
+      // 暗色配色风格：标题栏底色与文字跟随风格切换。
+      schemeDark: false,
+      // 标题栏底色：小程序 / App 不执行 CSS 变量，需内联成与配色风格一致的底色。
+      navBg: '#ffffff',
+    }
+  },
+  created() {
+    try {
+      const info = uni.getWindowInfo()
+      if (info.statusBarHeight != null) this.statusBarHeight = info.statusBarHeight
+    } catch (e) {
+      this.statusBarHeight = 0
+    }
+    const sc: any = schemeOf(getSchemeKey())
+    this.schemeDark = sc != null && sc.background != null && ('' + sc.background) != '' && isDarkColor('' + sc.background)
+    this.navBg = this.schemeDark ? '#141d2e' : '#ffffff'
+    // 同步原生状态栏底色与前景色，避免暗色风格下状态栏仍为白底黑字。
+    applyNavigationBarColor(this.navBg)
+    this.capsuleInset = getCapsuleRightInset()
+    this.backGlyph = iconGlyph('ArrowLeft')
+  },
+  computed: {
+    // 页面开启了底部导航且处于底部导航入口内时，隐藏顶部导航：
+    // 底部导航由后台装修动态配置，这里统一判断，页面无需再自行控制显隐。
+    inBottomNav(): boolean {
+      return isBottomNavPage(this.blocks as any[], currentRoute())
+    },
+  },
+  methods: {
+    // 返回图标颜色跟随标题栏深浅。
+    backIconStyle(): any {
+      return { color: this.isDarkNav() ? '#e8eefc' : '#1c2837' }
+    },
+    // 标题栏是否按深色渲染：页面显式指定或当前风格为暗色。
+    isDarkNav(): boolean {
+      return this.dark || this.schemeDark
+    },
+    // 标题跟随语言设置；装修自定义标题未收录时原样展示。
+    titleText(): string {
+      return tr(this.title)
+    },
+    navbarStyle(): any {
+      // 小程序右上角胶囊无法隐藏，右侧标题栏内容需要额外让位。
+      const right = this.capsuleInset > 0 ? this.capsuleInset + 4 : 8
+      return {
+        height: (44 + this.statusBarHeight) + 'px',
+        paddingTop: this.statusBarHeight + 'px',
+        paddingRight: right + 'px',
+        backgroundColor: this.navBg,
+        borderBottomColor: this.schemeDark ? 'rgba(255, 255, 255, 0.14)' : '#e7ebf2',
+      }
+    },
+    placeholderStyle(): any {
+      return { height: (44 + this.statusBarHeight) + 'px' }
+    },
+    // 标题区绝对定位在整条导航中间：左右各让出 56px，标题相对屏幕居中，
+    // 不与返回按钮抢宽度，也不会把右侧操作区挤进胶囊。
+    mainStyle(): any {
+      return { top: this.statusBarHeight + 'px', height: '44px' }
+    },
+    titleStyle(): any {
+      return { color: this.isDarkNav() ? '#e8eefc' : 'var(--cs-text, #1c2837)' }
+    },
+    goBack() {
+      const pages = getCurrentPages()
+      if (pages.length > 1) {
+        uni.navigateBack()
+      } else {
+        uni.reLaunch({ url: '/pages/index/index' })
+      }
+    },
+  },
+}
+</script>
+
+<style>
+/* 标题栏固定在顶部，滚动时保持可见；页面用同高占位避免内容被遮挡。 */
+.navbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 90;
+  flex-direction: row;
+  align-items: center;
+  padding-left: 16rpx;
+  padding-right: 16rpx;
+  background-color: var(--cs-surface, #ffffff);
+  border-bottom-width: 2rpx;
+  border-bottom-style: solid;
+  border-bottom-color: var(--cs-line, #eef1f6);
+  box-sizing: border-box;
+}
+
+.navbar-side {
+  width: 112rpx;
+  flex-shrink: 0;
+  flex-direction: row;
+  align-items: center;
+  overflow: hidden;
+}
+
+/* 标题区是绝对定位、不占流，右侧操作区需要用 auto 外边距推到最右。 */
+.navbar-side-right {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.navbar-back {
+  width: 72rpx;
+  height: 72rpx;
+  align-items: center;
+  justify-content: center;
+  border-radius: 36rpx;
+}
+
+.navbar-back-hover {
+  background-color: #f2f5fa;
+}
+
+.navbar-back-icon {
+  width: 36rpx;
+  height: 36rpx;
+  font-size: 36rpx;
+  line-height: 36rpx;
+  text-align: center;
+}
+
+.navbar-main {
+  position: absolute;
+  left: 112rpx;
+  right: 112rpx;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.navbar-title {
+  max-width: 100%;
+  font-size: 32rpx;
+  font-weight: 600;
+  color: var(--cs-text, #1c2837);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.navbar-sub {
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: var(--cs-muted, #7a8796);
+}
+</style>

@@ -1,0 +1,140 @@
+:root {
+  --site-brand: #2f6bff;
+  --site-ink: #1c2837;
+  --site-muted: #7a8796;
+  --site-line: #e7ebf2;
+  --site-bg: #f6f8fc;
+  /* 卡片/输入框等表面色：浅色主题接近白色，深色主题为略亮的页面底色。 */
+  --site-surface: #ffffff;
+  --site-surface-soft: #f7f9fc;
+  --el-color-primary: var(--site-brand);
+  --el-border-radius-base: 10px;
+  --el-font-family:
+    'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  font-family: var(--el-font-family);
+  color: var(--site-ink);
+  background: var(--site-bg);
+  -webkit-font-smoothing: antialiased;
+  /* PC 版最小宽度：窗口过窄时出现横向滚动，避免装修布局被挤压错乱。 */
+  min-width: 1024px;
+}
+
+/* 后台装修内嵌预览（?embed=1）：宽度跟随画布容器自适应，取消 PC 最小宽度，
+   否则 iframe 内会出现横向滚动条。 */
+body.is-embed {
+  min-width: 0;
+  overflow-x: hidden;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* 滚动条：统一为细长圆角样式，颜色跟随站点文字色与主色，
+   切换明暗/配色风格时由 root 上的 --site-ink、--site-brand 自动更新。 */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--site-ink) 26%, transparent);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--site-brand) 55%, transparent);
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in srgb, var(--site-brand) 72%, transparent);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Firefox 不支持 ::-webkit-scrollbar，用标准属性兜底。 */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--site-ink) 30%, transparent) transparent;
+  }
+}
+
+/* Element Plus 模拟滚动条（el-scrollbar）沿用同一套视觉。 */
+.el-scrollbar {
+  --el-scrollbar-bg-color: color-mix(in srgb, var(--site-ink) 30%, transparent);
+  --el-scrollbar-hover-bg-color: color-mix(in srgb, var(--site-brand) 60%, transparent);
+  --el-scrollbar-opacity: 1;
+  --el-scrollbar-hover-opacity: 1;
+}
+
+.el-scrollbar__bar {
+  border-radius: 999px;
+}
+
+.el-scrollbar__bar.is-vertical {
+  width: 8px;
+}
+
+.el-scrollbar__bar.is-horizontal {
+  height: 8px;
+}
+
+.el-scrollbar__thumb {
+  border-radius: 999px;
+}
+
+.el-tooltip {
+  max-width: 500px;
+}
+
+/* 装修页面数据返回前的占位：只显示加载态，避免先闪出默认组件或深色顶栏。 */
+.deco-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 60vh;
+  color: var(--site-muted);
+}
+
+.card {
+  background: var(--site-surface);
+  border: 1px solid var(--site-line);
+  border-radius: 16px;
+  padding: 22px;
+}
+
+.page-title {
+  margin: 0 0 6px;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.page-sub {
+  margin: 0 0 20px;
+  color: var(--site-muted);
+  font-size: 13px;
+}

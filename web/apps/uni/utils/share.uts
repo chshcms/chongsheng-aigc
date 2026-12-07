@@ -1,0 +1,15 @@
+// 小程序分享工具：统一开启转发与朋友圈菜单。
+// 页面仍需定义 onShareAppMessage / onShareTimeline 才能自定义分享内容。
+
+export function enableShareMenu() {
+  // #ifdef MP-WEIXIN
+  try {
+    uni.showShareMenu({
+      withShareTicket: true,
+      menus: ['shareAppMessage', 'shareTimeline'],
+    })
+  } catch (e) {
+    // 低版本基础库不支持朋友圈分享时忽略。
+  }
+  // #endif
+}

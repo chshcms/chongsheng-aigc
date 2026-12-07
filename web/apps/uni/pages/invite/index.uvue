@@ -1,0 +1,480 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="邀请有礼" />
+    <view class="head">
+      <text class="title">{{ tr('邀请有礼') }}</text>
+      <text class="sub">{{ tr('分享邀请码，好友注册成功后双方得奖励') }}</text>
+    </view>
+
+    <view v-if="!logged" class="card login-card">
+      <text class="login-title">{{ tr('登录后查看你的邀请数据') }}</text>
+      <view class="login-btn" @click="goLogin"><text class="login-btn-text">{{ tr('去登录') }}</text></view>
+    </view>
+
+    <view v-else>
+      <view v-if="disabled" class="banner">
+        <text class="banner-text">{{ tr('邀请活动暂未开启，奖励以站点公告为准') }}</text>
+      </view>
+
+      <view class="hero">
+        <text class="hero-title">{{ tr('邀请好友，双方得奖励') }}</text>
+        <text class="hero-sub">{{ tr('好友注册成功后奖励自动到账') }}</text>
+        <view class="code-box" @click="copyCode">
+          <view class="code-main">
+            <text class="code-label">{{ tr('我的邀请码') }}</text>
+            <text class="code-value">{{ codeText() }}</text>
+          </view>
+          <text class="copy-btn">{{ tr('复制') }}</text>
+        </view>
+      </view>
+
+      <view class="stats">
+        <view class="stat">
+          <text class="stat-label">{{ tr('已邀请好友') }}</text>
+          <view class="stat-value-row">
+            <text class="stat-value">{{ invitedCount() }}</text>
+            <text class="stat-unit">{{ tr('人') }}</text>
+          </view>
+        </view>
+        <view class="stat stat-last">
+          <text class="stat-label">{{ tr('累计奖励') }}</text>
+          <view class="stat-value-row">
+            <text class="stat-value">{{ rewardText() }}</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="card">
+        <text class="section-title">{{ tr('奖励规则') }}</text>
+        <view class="reward-row">
+          <text class="reward-label">{{ tr('邀请人奖励') }}</text>
+          <text class="reward-value">{{ inviterRewardText() }}</text>
+        </view>
+        <view class="reward-row">
+          <text class="reward-label">{{ tr('被邀请人奖励') }}</text>
+          <text class="reward-value">{{ inviteeRewardText() }}</text>
+        </view>
+        <text class="rule-desc">{{ tr('好友注册成功后奖励自动到账，可在账单流水中查看明细。') }}</text>
+        <view v-if="ruleLines.length > 0" class="rule-block">
+          <text class="rule-title">{{ tr('活动说明') }}</text>
+          <text v-for="(line, index) in ruleLines" :key="index" class="rule-line">{{ line }}</text>
+        </view>
+      </view>
+
+      <view class="card">
+        <text class="section-title">{{ tr('邀请链接') }}</text>
+        <text class="link-text">{{ linkText() }}</text>
+        <view class="actions">
+          <view :class="['action-btn', linkText() == '' ? 'btn-disabled' : '']" @click="copyLink">
+            <text class="action-text">{{ tr('复制链接') }}</text>
+          </view>
+          <view :class="['action-btn', 'ghost', codeOk() ? '' : 'btn-disabled']" @click="copyCode">
+            <text class="action-text ghost-text">{{ tr('复制邀请码') }}</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="card">
+        <text class="section-title">{{ tr('邀请步骤') }}</text>
+        <text class="step">{{ tr('1. 复制邀请码或邀请链接分享给好友') }}</text>
+        <text class="step">{{ tr('2. 好友通过链接注册并填写邀请码') }}</text>
+        <text class="step">{{ tr('3. 好友完成注册后，奖励自动发放到账户') }}</text>
+        <view class="actions">
+          <view class="action-btn ghost" @click="goPath('/pages/ledger/index')">
+            <text class="action-text ghost-text">{{ tr('查看奖励明细') }}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { inviteSummary } from '../../utils/api.uts'
+import { getToken } from '../../utils/storage.uts'
+import { WEB_BASE } from '../../utils/config.uts'
+import { go, money, toast } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+export default {
+  data() {
+    return {
+      logged: false,
+      disabled: false,
+      summary: null as any,
+      ruleLines: [] as string[],
+    }
+  },
+  onShow() {
+    this.logged = getToken() != ''
+    if (!this.logged) {
+      this.summary = null
+      this.ruleLines = []
+      return
+    }
+    this.load()
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    async load() {
+      try {
+        this.summary = await inviteSummary()
+      } catch (e) {
+        this.summary = null
+      }
+      this.disabled = this.summary != null && this.summary.enabled === false
+      this.syncRuleLines()
+    },
+    syncRuleLines() {
+      const rule = this.ruleText()
+      if (rule == '') {
+        this.ruleLines = []
+        return
+      }
+      const parts = rule.split('\n')
+      const result: string[] = []
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].trim() != '') result.push(parts[i])
+      }
+      this.ruleLines = result
+    },
+    codeText(): string {
+      if (this.summary == null || this.summary.code == null) return '------'
+      return '' + this.summary.code
+    },
+    codeOk(): boolean {
+      return this.codeText() != '------' && this.codeText() != ''
+    },
+    invitedCount(): string {
+      if (this.summary == null || this.summary.invitedCount == null) return '0'
+      return '' + this.summary.invitedCount
+    },
+    rewardText(): string {
+      if (this.summary == null) return '¥0.00'
+      if (this.summary.totalReward != null) return '¥' + money(this.summary.totalReward)
+      return '¥0.00'
+    },
+    inviterRewardText(): string {
+      if (this.summary == null || this.summary.inviterReward == null) return translate('以活动规则为准')
+      return '¥' + money(this.summary.inviterReward) + ' / ' + translate('每人')
+    },
+    inviteeRewardText(): string {
+      if (this.summary == null || this.summary.inviteeReward == null) return translate('以活动规则为准')
+      return '¥' + money(this.summary.inviteeReward) + ' / ' + translate('每人')
+    },
+    ruleText(): string {
+      if (this.summary == null || this.summary.rule == null) return ''
+      return '' + this.summary.rule
+    },
+    linkText(): string {
+      if (!this.codeOk()) return translate('暂无邀请码，请稍后刷新')
+      return WEB_BASE + '/?invite=' + this.codeText()
+    },
+    copyCode() {
+      if (!this.codeOk()) {
+        toast(translate('暂无邀请码'))
+        return
+      }
+      uni.setClipboardData({ data: this.codeText() })
+      toast(translate('邀请码已复制'))
+    },
+    copyLink() {
+      if (!this.codeOk()) {
+        toast(translate('暂无邀请码'))
+        return
+      }
+      uni.setClipboardData({ data: this.linkText() })
+      toast(translate('邀请链接已复制'))
+    },
+    goLogin() {
+      uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/invite/index') })
+    },
+    goPath(path: string) {
+      go(path)
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 32rpx 32rpx 64rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.head {
+  padding: 8rpx 4rpx 28rpx;
+}
+
+.title {
+  color: var(--cs-text, #1c2837);
+  font-size: 44rpx;
+  font-weight: bold;
+}
+
+.sub {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.card {
+  margin-bottom: 24rpx;
+  padding: 32rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.login-card {
+  align-items: center;
+  padding: 80rpx 32rpx;
+}
+
+.login-title {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.login-btn {
+  margin-top: 28rpx;
+  padding: 18rpx 44rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.login-btn-text {
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: bold;
+}
+
+.banner {
+  margin-bottom: 24rpx;
+  padding: 20rpx 28rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.banner-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.hero {
+  padding: 44rpx 40rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.hero-title {
+  color: #ffffff;
+  font-size: 40rpx;
+  font-weight: bold;
+}
+
+.hero-sub {
+  margin-top: 16rpx;
+  color: #ffffff;
+  opacity: 0.8;
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.code-box {
+  margin-top: 36rpx;
+  padding: 28rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.code-main {
+  flex: 1;
+}
+
+.code-label {
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.code-value {
+  margin-top: 12rpx;
+  color: var(--cs-text, #1c2837);
+  font-size: 44rpx;
+  font-weight: bold;
+}
+
+.copy-btn {
+  padding: 14rpx 28rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  color: #ffffff;
+  font-size: 22rpx;
+  font-weight: bold;
+}
+
+.stats {
+  margin-top: 24rpx;
+  margin-bottom: 24rpx;
+  flex-direction: row;
+}
+
+.stat {
+  flex: 1;
+  margin-right: 16rpx;
+  padding: 32rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.stat-last {
+  margin-right: 0;
+}
+
+.stat-label {
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.stat-value-row {
+  margin-top: 12rpx;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.stat-value {
+  color: var(--cs-text, #1c2837);
+  font-size: 40rpx;
+  font-weight: bold;
+}
+
+.stat-unit {
+  margin-left: 8rpx;
+  margin-bottom: 6rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.section-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.reward-row {
+  margin-top: 20rpx;
+  padding: 22rpx 26rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.reward-label {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.reward-value {
+  color: var(--cs-text, #1c2837);
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+.rule-desc {
+  margin-top: 20rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.rule-block {
+  margin-top: 24rpx;
+  padding-top: 24rpx;
+  border-top-width: 2rpx;
+  border-top-style: solid;
+  border-top-color: var(--cs-line, #e7ebf2);
+}
+
+.rule-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  font-weight: bold;
+}
+
+.rule-line {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.link-text {
+  margin-top: 20rpx;
+  padding: 22rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.actions {
+  margin-top: 24rpx;
+  flex-direction: row;
+}
+
+.action-btn {
+  margin-right: 16rpx;
+  padding: 16rpx 28rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.ghost {
+  background-color: var(--cs-line, #e7ebf2);
+}
+
+.btn-disabled {
+  opacity: 0.5;
+}
+
+.action-text {
+  color: #ffffff;
+  font-size: 22rpx;
+  font-weight: bold;
+}
+
+.ghost-text {
+  color: var(--cs-accent, #2f6bff);
+}
+
+.step {
+  margin-top: 18rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+  line-height: 38rpx;
+}
+</style>

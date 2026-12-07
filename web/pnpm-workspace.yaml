@@ -1,0 +1,10 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+onlyBuiltDependencies:
+  - esbuild
+
+# Windows 下软链接/目录联接在部分环境不可用，统一使用扁平 node_modules，
+# 避免 workspace 依赖解析失败。
+nodeLinker: hoisted

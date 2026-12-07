@@ -1,0 +1,13 @@
+env: prod
+auto_migrate: false
+http:
+  cors_origins: []
+db:
+  driver: postgres
+  dsn: ""
+redis:
+  addr: ""
+storage:
+  driver: minio
+log:
+  level: info

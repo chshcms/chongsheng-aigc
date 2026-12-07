@@ -1,0 +1,196 @@
+import { getToken } from './storage.uts'
+import { API_ORIGIN } from './config.uts'
+import { isEmbedPreview } from './preview.uts'
+
+// 接口返回的文件地址是 /storage/... 相对路径，H5/App 展示前需要补齐服务端域名。
+export function fileUrl(value: any): string {
+  if (value == null) return ''
+  const text = '' + value
+  if (text == '') return ''
+  if (text.startsWith('http://') || text.startsWith('https://') || text.startsWith('data:') || text.startsWith('blob:') || text.startsWith('//')) return text
+  if (text.startsWith('/storage/')) return API_ORIGIN + text
+  return text
+}
+
+const TAB_PAGES: string[] = [
+  '/pages/index/index',
+  '/pages/mine/index',
+]
+
+export function toast(title: string) {
+  uni.showToast({ title: title, icon: 'none', duration: 2200 })
+}
+
+export function isTabPage(url: string): boolean {
+  const pure = url.split('?')[0]
+  for (var i = 0; i < TAB_PAGES.length; i++) {
+    if (TAB_PAGES[i] == pure) return true
+  }
+  return false
+}
+
+// 统一跳转：底部标签页用 reLaunch，其余用 navigateTo。
+export function go(url: string) {
+  if (url == '') return
+  if (isTabPage(url)) {
+    uni.reLaunch({ url: url })
+    return
+  }
+  uni.navigateTo({ url: url })
+}
+
+// 登录拦截：未登录时跳转登录页，并把当前页作为回跳目标。
+export function requireLogin(redirect: string): boolean {
+  // 后台装修内嵌预览不做登录判断，交互失败交给接口提示。
+  if (isEmbedPreview()) return true
+  if (getToken() != '') return true
+  toast('请先登录')
+  var url = '/pages/login/index'
+  if (redirect != '') url += '?redirect=' + encodeURIComponent(redirect)
+  uni.navigateTo({ url: url })
+  return false
+}
+
+export function backOrHome() {
+  const pages = getCurrentPages()
+  if (pages.length > 1) {
+    uni.navigateBack()
+    return
+  }
+  uni.reLaunch({ url: '/pages/index/index' })
+}
+
+export function fmtTime(value: string): string {
+  if (value == null || value == '') return ''
+  var text = '' + value
+  const idx = text.indexOf('T')
+  if (idx > 0) {
+    text = text.substring(0, idx) + ' ' + text.substring(idx + 1, text.length)
+  }
+  if (text.endsWith('Z')) text = text.substring(0, text.length - 1)
+  if (text.length > 16) text = text.substring(0, 16)
+  return text
+}
+
+export function money(value: any): string {
+  var n = parseFloat('' + value)
+  if (isNaN(n)) n = 0
+  return n.toFixed(2)
+}
+
+export function intOf(value: any): number {
+  var n = parseInt('' + value)
+  if (isNaN(n)) return 0
+  return n
+}
+
+export function statusText(status: string): string {
+  if (status == 'queued') return '排队中'
+  if (status == 'running') return '生成中'
+  if (status == 'succeeded') return '已完成'
+  if (status == 'failed') return '失败'
+  if (status == 'canceled') return '已取消'
+  if (status == 'paid') return '已支付'
+  if (status == 'pending') return '待支付'
+  if (status == 'closed') return '已关闭'
+  if (status == 'refunded') return '已退款'
+  return status
+}
+
+export function kindText(kind: string): string {
+  if (kind == 'image') return '图片'
+  if (kind == 'video') return '视频'
+  if (kind == 'music') return '音乐'
+  if (kind == 'tts') return '语音'
+  if (kind == 'chat') return '对话'
+  if (kind == 'speech') return '语音'
+  if (kind == 'digital_human') return '数字人'
+  return kind
+}
+
+export function copyText(text: string) {
+  if (text == '') return
+  uni.setClipboardData({
+    data: text,
+    success: () => {
+      toast('已复制')
+    },
+  })
+}
+
+// 从对象安全读取字符串字段。
+export function str(obj: any, key: string): string {
+  if (obj == null) return ''
+  const value = obj[key]
+  if (value == null) return ''
+  return '' + value
+}
+
+export function arr(obj: any, key: string): any[] {
+  if (obj == null) return []
+  const value = obj[key]
+  if (value == null) return []
+  if (Array.isArray(value)) return value
+  return []
+}
+
+// H5 桌面端鼠标拖动横向滚动：按住标签条左右拖动即可滑动，移动端手势仍走原生滚动。
+var h5DragBound: boolean = false
+
+export function bindHorizontalDrag(): void {
+  // #ifdef H5
+  if (h5DragBound) return
+  h5DragBound = true
+  var scroller: any = null
+  var startX: number = 0
+  var startLeft: number = 0
+  // 拖动过程中产生的位移超过阈值时，吞掉随后的点击，避免误触发标签切换。
+  var dragged: boolean = false
+  // 找到真正发生横向滚动的节点：优先选 overflow-x 为 auto/scroll 且内容溢出的元素。
+  const findScroller = function (host: any): any {
+    if (host == null) return null
+    const nodes: any = host.querySelectorAll('*')
+    for (var i = 0; i < nodes.length; i++) {
+      const el: any = nodes[i]
+      const style: any = getComputedStyle(el)
+      if ((style.overflowX == 'auto' || style.overflowX == 'scroll') && el.scrollWidth > el.clientWidth + 1) return el
+    }
+    const hostStyle: any = getComputedStyle(host)
+    if (hostStyle.overflowX != 'visible' && host.scrollWidth > host.clientWidth + 1) return host
+    return null
+  }
+  const stop = function () {
+    scroller = null
+    // 点击事件在 mouseup 之后同步触发，等它处理完再复位拖动标记。
+    setTimeout(function () {
+      dragged = false
+    }, 0)
+  }
+  document.addEventListener('mousedown', function (e: any) {
+    const target: any = e.target
+    if (target == null || target.closest == null) return
+    const host: any = target.closest('.filters-scroll, .ai-modes')
+    if (host == null) return
+    scroller = findScroller(host)
+    if (scroller == null) return
+    dragged = false
+    startX = e.clientX
+    startLeft = scroller.scrollLeft
+    if (e.preventDefault != null) e.preventDefault()
+  })
+  document.addEventListener('mousemove', function (e: any) {
+    if (scroller == null) return
+    const dx: number = e.clientX - startX
+    if (dx > 4 || dx < -4) dragged = true
+    scroller.scrollLeft = startLeft - dx
+  })
+  // 拖动后松手落在标签上时阻止点击，避免误切换筛选。
+  document.addEventListener('click', function (e: any) {
+    if (!dragged) return
+    if (e.stopPropagation != null) e.stopPropagation()
+    if (e.preventDefault != null) e.preventDefault()
+  }, true)
+  document.addEventListener('mouseup', stop)
+  document.addEventListener('mouseleave', stop)
+  // #endif
+}

@@ -1,0 +1,90 @@
+// 底部导航判定：底部导航由后台装修动态配置，页面不再自行写死，
+// 统一按装修物料（tabbar）与当前路由判断页面是否属于底部导航页面。
+
+// 底部导航入口 link 对应的 uni 页面路由；无法识别时返回空串。
+export function routeOfLink(link: string): string {
+  if (link == null) return ''
+  var pure = '' + link
+  const q = pure.indexOf('?')
+  if (q >= 0) pure = pure.substring(0, q)
+  if (pure == '/') return 'pages/index/index'
+  if (pure == '/account' || pure == '/me' || pure == '/profile') return 'pages/mine/index'
+  if (pure == '/works' || pure == '/my/works') return 'pages/page/index'
+  if (pure == '/create') return 'pages/apps/index'
+  if (pure == '/assets' || pure == '/p/assets') return 'pages/assets/index'
+  if (pure == '/p' || pure.indexOf('/p/') == 0) return 'pages/page/index'
+  if (pure == '/chat' || pure == '/ai') return 'pages/apps/detail'
+  if (pure == '/apps' || pure == '/templates') return 'pages/apps/index'
+  if (pure == '/agents') return 'pages/agents/index'
+  // 直接配置的 uni 页面路径。
+  if (pure.indexOf('/pages/') == 0) return pure
+  return ''
+}
+
+// 当前页面路由。
+export function currentRoute(): string {
+  try {
+    const pages: any[] = getCurrentPages()
+    if (pages != null && pages.length > 0) {
+      const cur = pages[pages.length - 1]
+      if (cur != null && cur.route != null) return '' + cur.route
+    }
+  } catch (e) {
+    // 忽略：非页面环境
+  }
+  return ''
+}
+
+// 装修物料里是否包含底部导航（页面开关打开且全局标签栏启用时由服务端注入）。
+export function hasTabbarBlock(blocks: any[]): boolean {
+  if (blocks == null) return false
+  for (var i = 0; i < blocks.length; i++) {
+    const b: any = blocks[i]
+    if (b != null && b.type == 'tabbar') return true
+  }
+  return false
+}
+
+// 页面是否属于底部导航页面：装修物料开启了底部导航，且当前路由在底部导航入口内。
+export function isBottomNavPage(blocks: any[], route: string): boolean {
+  if (route == '' || !hasTabbarBlock(blocks)) return false
+  for (var i = 0; i < blocks.length; i++) {
+    const b: any = blocks[i]
+    if (b == null || b.type != 'tabbar' || b.props == null) continue
+    const items: any = b.props['items']
+    if (items == null) continue
+    for (var j = 0; j < items.length; j++) {
+      const item: any = items[j]
+      if (item == null) continue
+      const link: string = item['link'] == null ? '' : '' + item['link']
+      if (routeOfLink(link) == route) return true
+    }
+  }
+  return false
+}
+
+// 目标路由是否属于当前装修页底部导航的入口。
+// 底部导航页之间切换用 reLaunch：替换页面栈，避免小程序默认的右进右出转场动画，也不叠加返回栈。
+export function isTabbarRoute(blocks: any[], route: string): boolean {
+  if (route == null || '' + route == '' || !hasTabbarBlock(blocks)) return false
+  var target = '' + route
+  const q = target.indexOf('?')
+  if (q >= 0) target = target.substring(0, q)
+  if (target.startsWith('/')) target = target.substring(1)
+  if (target == '') return false
+  for (var i = 0; i < blocks.length; i++) {
+    const b: any = blocks[i]
+    if (b == null || b.type != 'tabbar' || b.props == null) continue
+    const items: any = b.props['items']
+    if (items == null) continue
+    for (var j = 0; j < items.length; j++) {
+      const item: any = items[j]
+      if (item == null) continue
+      const link: string = item['link'] == null ? '' : '' + item['link']
+      var page = routeOfLink(link)
+      if (page.startsWith('/')) page = page.substring(1)
+      if (page != '' && page == target) return true
+    }
+  }
+  return false
+}

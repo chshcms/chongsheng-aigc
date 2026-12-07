@@ -1,0 +1,287 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="智能体" />
+    <view class="head">
+      <view class="head-main">
+        <text class="title">{{ tr('智能体') }}</text>
+        <text class="sub">{{ tr('选择站点已发布的智能体，直接对话完成任务。') }}</text>
+      </view>
+      <text class="count">{{ agents.length }} {{ tr('个智能体') }}</text>
+    </view>
+
+    <view v-if="loading" class="empty"><text class="empty-text">{{ tr('加载中…') }}</text></view>
+
+    <view v-else-if="error != ''" class="empty"><text class="empty-text">{{ error }}</text></view>
+
+    <view v-else-if="agents.length === 0" class="empty">
+      <text class="empty-text">{{ tr('站点还没有发布智能体，请联系站点管理员。') }}</text>
+    </view>
+
+    <view v-else class="list">
+      <view v-for="item in agents" :key="item.id" class="agent" hover-class="row-hover" @click="openAgent(item)">
+        <view class="avatar">
+          <text class="avatar-glyph">{{ item.glyph }}</text>
+        </view>
+        <view class="body">
+          <text class="name">{{ item.name }}</text>
+          <text class="desc">{{ item.description }}</text>
+          <view class="foot">
+            <text class="kind">{{ item.kind === 'workflow' ? tr('工作流') : tr('对话') }}</text>
+            <view class="action">
+              <text class="action-text">{{ tr('开始对话') }}</text>
+              <text class="action-icon cs-icon" :style="arrowStyle()">{{ arrowGlyph }}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('什么是智能体？') }}</text>
+      <text class="tip">{{ tr('智能体由管理员配置提示词与工作流，适合固定场景的批量化创作。你只需要描述输入，智能体会按预设流程返回结果。') }}</text>
+    </view>
+  </view>
+</template>
+
+<script>
+import { listAgents } from '../../utils/api.uts'
+import { requireLogin } from '../../utils/util.uts'
+import { iconGlyph } from '../../utils/icon-font.uts'
+import { getAccent, withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+export default {
+  data() {
+    return {
+      agents: [] as any[],
+      loading: false,
+      error: '',
+      arrowGlyph: iconGlyph('ArrowRight'),
+    }
+  },
+  onLoad() {
+    this.load()
+  },
+  async onPullDownRefresh() {
+    try {
+      await this.load()
+    } finally {
+      uni.stopPullDownRefresh()
+    }
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    // 箭头图标颜色跟随主题强调色。
+    arrowStyle(): any {
+      return { color: getAccent() }
+    },
+    async load() {
+      this.loading = true
+      this.error = ''
+      try {
+        const data = await listAgents()
+        const list: any[] = Array.isArray(data) ? data : []
+        const mapped: any[] = []
+        for (var i = 0; i < list.length; i++) {
+          const item = list[i]
+          const name = item.name != null ? '' + item.name : translate('智能体')
+          mapped.push({
+            id: '' + item.id,
+            name: name,
+            glyph: name.length > 0 ? name.substring(0, 1) : '智',
+            description: item.description != null && '' + item.description != '' ? '' + item.description : translate('暂无介绍'),
+            kind: item.kind != null ? '' + item.kind : 'chat',
+          })
+        }
+        this.agents = mapped
+      } catch (e) {
+        this.agents = []
+        this.error = translate('智能体加载失败，请稍后重试')
+      } finally {
+        this.loading = false
+      }
+    },
+    openAgent(item: any) {
+      if (!requireLogin('/pages/agents/index')) return
+      uni.navigateTo({
+        url: '/pages/agents/detail?id=' + encodeURIComponent(item.id) + '&name=' + encodeURIComponent(item.name),
+      })
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 32rpx 32rpx 64rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.head {
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 8rpx 4rpx 32rpx;
+}
+
+.head-main {
+  flex: 1;
+  padding-right: 20rpx;
+}
+
+.title {
+  color: var(--cs-text, #1c2837);
+  font-size: 44rpx;
+  font-weight: bold;
+}
+
+.sub {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 34rpx;
+}
+
+.count {
+  padding: 8rpx 20rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+  color: var(--cs-accent, #2f6bff);
+  font-size: 20rpx;
+}
+
+.empty {
+  padding: 100rpx 0;
+  align-items: center;
+}
+
+.empty-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+  text-align: center;
+}
+
+.list {
+  flex-direction: column;
+}
+
+.agent {
+  margin-bottom: 24rpx;
+  padding: 28rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+  flex-direction: row;
+  align-items: flex-start;
+}
+
+.row-hover {
+  opacity: 0.6;
+}
+
+.avatar {
+  width: 92rpx;
+  height: 92rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+  align-items: center;
+  justify-content: center;
+}
+
+.avatar-glyph {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 36rpx;
+  font-weight: bold;
+}
+
+.body {
+  flex: 1;
+  margin-left: 28rpx;
+}
+
+.name {
+  color: var(--cs-text, #1c2837);
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+.desc {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 34rpx;
+}
+
+.foot {
+  margin-top: 20rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.kind {
+  padding: 4rpx 16rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-bg, #f6f8fc);
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.action {
+  flex-direction: row;
+  align-items: center;
+}
+
+.action-text {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+}
+
+.action-icon {
+  width: 20rpx;
+  height: 20rpx;
+  margin-left: 4rpx;
+  font-size: 20rpx;
+  line-height: 20rpx;
+  text-align: center;
+}
+
+.card {
+  margin-top: 8rpx;
+  padding: 32rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.section-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.tip {
+  margin-top: 16rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+</style>

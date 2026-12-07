@@ -1,0 +1,39 @@
+# env
+.env
+.env.local
+*.local
+
+# go
+server/bin/
+server/tmp/
+*.test
+*.out
+
+# node
+node_modules/
+web/**/dist/
+web/**/.turbo/
+web/**/.vite/
+.pnpm-store/
+
+# runtime data
+data/
+logs/
+.run/
+.screenshots/.tmp/
+
+# editor / os
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+
+# builds
+dist/
+coverage/
+web/test-results/
+web/playwright-report/
+web/apps/uni/unpackage/
+docs/.vitepress/cache/
+.gotmp/

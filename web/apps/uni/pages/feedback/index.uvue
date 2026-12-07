@@ -1,0 +1,392 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="在线反馈" />
+    <view class="head">
+      <text class="title">{{ tr('在线反馈') }}</text>
+      <text class="sub">{{ tr('描述你遇到的问题或建议，我们会在工作时间内处理并回复') }}</text>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('提交反馈') }}</text>
+      <text class="label">{{ tr('问题或建议') }}</text>
+      <textarea class="textarea" v-model="content" :maxlength="500" :placeholder="tr('请描述你遇到的问题或建议，越具体越有助于我们处理')" />
+      <text class="counter">{{ content.length }}/500</text>
+
+      <text class="label">{{ tr('联系方式') }}</text>
+      <input class="input" v-model="contact" :maxlength="64" :placeholder="tr('手机号 / 邮箱 / 微信号（选填）')" />
+
+      <text class="label">{{ tr('相关页面') }}</text>
+      <input class="input" v-model="page" :placeholder="tr('例如：AI 绘画 / 充值中心（选填）')" />
+
+      <view :class="['submit', submitting ? 'submit-disabled' : '']" hover-class="row-hover" @click="submit">
+        <text class="submit-text">{{ submitting ? tr('提交中…') : tr('提交反馈') }}</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row-between">
+        <text class="section-title">{{ tr('我的反馈') }}</text>
+        <text class="refresh" @click="load">{{ tr('刷新') }}</text>
+      </view>
+
+      <view v-if="loading" class="empty">
+        <view class="deco-spinner"></view>
+        <text class="empty-text empty-gap">{{ tr('加载中…') }}</text>
+      </view>
+      <view v-else-if="list.length === 0" class="empty">
+        <text class="empty-text">{{ tr('暂无反馈记录') }}</text>
+      </view>
+
+      <view v-for="item in list" :key="item.id" class="item">
+        <view class="item-head">
+          <text class="item-time">{{ item.time }}</text>
+          <text :class="['item-status', item.statusClass]">{{ item.statusLabel }}</text>
+        </view>
+        <view class="item-content">
+          <text v-for="(line, index) in item.lines" :key="index" class="item-line">{{ line }}</text>
+        </view>
+        <text v-if="item.contactText != ''" class="item-contact">{{ item.contactText }}</text>
+        <view v-if="item.reply != ''" class="reply">
+          <text class="reply-label">{{ tr('官方回复') }}</text>
+          <text v-for="(line, index) in item.replyLines" :key="index" class="reply-line">{{ line }}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { feedbacks, createFeedback } from '../../utils/api.uts'
+import { getToken } from '../../utils/storage.uts'
+import { fmtTime, toast } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+export default {
+  data() {
+    return {
+      content: '',
+      contact: '',
+      page: '',
+      submitting: false,
+      // 列表加载状态：加载完成前不展示空态。
+      loading: false,
+      list: [] as any[],
+    }
+  },
+  onLoad(options: any) {
+    if (options != null && options.page != null && '' + options.page != '') {
+      this.page = decodeURIComponent('' + options.page)
+    }
+    if (getToken() != '') this.load()
+  },
+  // 手机端下拉刷新：重新拉取反馈记录。
+  async onPullDownRefresh() {
+    try {
+      if (getToken() != '') await this.load()
+    } finally {
+      uni.stopPullDownRefresh()
+    }
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    async load() {
+      if (getToken() == '') return
+      this.loading = true
+      try {
+        const data = await feedbacks()
+        const source: any[] = Array.isArray(data) ? data : (data != null && data.list != null ? data.list : [])
+        const mapped: any[] = []
+        for (var i = 0; i < source.length; i++) {
+          const item = source[i]
+          const status = item.status != null ? '' + item.status : ''
+          const content = item.content != null ? '' + item.content : ''
+          const reply = item.reply != null ? '' + item.reply : ''
+          const contact = item.contact != null ? '' + item.contact : ''
+          mapped.push({
+            id: '' + item.id,
+            content: content,
+            lines: this.splitLines(content),
+            page: item.page != null && '' + item.page != '' ? '' + item.page : translate('未标注页面'),
+            contactText: contact != '' ? translate('联系方式：') + contact : '',
+            reply: reply,
+            replyLines: this.splitLines(reply),
+            status: status,
+            statusLabel: this.statusLabel(status),
+            statusClass: this.statusClass(status),
+            time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
+          })
+        }
+        this.list = mapped
+      } catch (e) {
+        this.list = []
+      }
+      this.loading = false
+    },
+    // 正文按换行拆行渲染（uvue 不支持 v-html / 多行文本）。
+    splitLines(text: string): string[] {
+      if (text == '') return [''] as string[]
+      const parts = text.split('\n')
+      const result: string[] = []
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].trim() != '') result.push(parts[i])
+      }
+      if (result.length == 0) result.push('')
+      return result
+    },
+    statusLabel(status: string): string {
+      if (status == 'open') return translate('处理中')
+      if (status == 'replied') return translate('已回复')
+      if (status == 'closed') return translate('已关闭')
+      return status == '' ? translate('处理中') : status
+    },
+    statusClass(status: string): string {
+      if (status == 'replied') return 'status-replied'
+      if (status == 'closed') return 'status-closed'
+      return 'status-open'
+    },
+    async submit() {
+      if (this.submitting) return
+      const content = this.content.trim()
+      if (content == '') {
+        toast(translate('请填写反馈内容'))
+        return
+      }
+      if (content.length > 500) {
+        toast(translate('反馈内容不能超过 500 字'))
+        return
+      }
+      if (getToken() == '') {
+        toast(translate('请先登录'))
+        uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/feedback/index') })
+        return
+      }
+      this.submitting = true
+      try {
+        await createFeedback({
+          content: content,
+          contact: this.contact.trim(),
+          page: this.page.trim(),
+        })
+        toast(translate('反馈已提交'))
+        this.content = ''
+        this.contact = ''
+        this.load()
+      } catch (err) {
+        toast((err as Error).message)
+      } finally {
+        this.submitting = false
+      }
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 32rpx 32rpx 64rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.head {
+  padding: 8rpx 4rpx 28rpx;
+}
+
+.title {
+  color: var(--cs-text, #1c2837);
+  font-size: 44rpx;
+  font-weight: bold;
+}
+
+.sub {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.card {
+  margin-bottom: 24rpx;
+  padding: 32rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.section-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+.label {
+  margin-top: 28rpx;
+  margin-bottom: 14rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.textarea {
+  width: 100%;
+  height: 240rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  line-height: 40rpx;
+}
+
+.counter {
+  margin-top: 8rpx;
+  align-self: flex-end;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.input {
+  height: 88rpx;
+  padding: 0 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.submit {
+  margin-top: 36rpx;
+  height: 88rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+  justify-content: center;
+}
+
+.submit-disabled {
+  opacity: 0.6;
+}
+
+.submit-text {
+  color: #ffffff;
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.row-between {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.refresh {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+}
+
+.empty {
+  padding: 52rpx 0;
+  align-items: center;
+}
+
+.empty-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+/* 空态容器内的转圈与文案间距。 */
+.empty-gap {
+  margin-top: 16rpx;
+}
+
+.item {
+  margin-top: 24rpx;
+  padding: 26rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.item-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.item-time {
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.item-status {
+  padding: 4rpx 16rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+  font-size: 20rpx;
+}
+
+.status-open {
+  color: var(--cs-muted, #7a8796);
+}
+
+.status-replied {
+  color: var(--cs-accent, #2f6bff);
+}
+
+.status-closed {
+  color: var(--cs-text, #1c2837);
+}
+
+.item-content {
+  margin-top: 16rpx;
+}
+
+.item-line {
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  line-height: 40rpx;
+}
+
+.item-contact {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.reply {
+  margin-top: 20rpx;
+  padding: 20rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.reply-label {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 20rpx;
+}
+
+.reply-line {
+  margin-top: 8rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.row-hover {
+  opacity: 0.6;
+}
+</style>

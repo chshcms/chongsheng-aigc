@@ -1,0 +1,3340 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import type { DecoBlock } from '@cs/api-sdk'
+import { AI_CREATOR_MODES, itemString, propBoolean, propItems, propNumber, propString, shadowStyle } from '@cs/page-schema'
+import { iconOf } from './icons'
+
+const props = defineProps<{ block: DecoBlock; editing?: boolean }>()
+const emit = defineEmits<{ 'update:collapsed': [value: boolean] }>()
+
+// 侧边栏收起状态，收起后仅保留图标，宽度由「收起后宽度」控制。
+const collapsed = ref(false)
+
+function toggleSidebar() {
+  collapsed.value = !collapsed.value
+  emit('update:collapsed', collapsed.value)
+}
+
+function sidebarWidth(): number {
+  if (collapsed.value) return Math.max(propNumber(props.block, 'collapsedWidth', 64), 40)
+  return propNumber(props.block, 'width', 200)
+}
+
+// 吸顶导航滚动后切换背景色：监听所有滚动容器（预览区、站端页面）。
+const rootEl = ref<HTMLElement | null>(null)
+const scrolled = ref(false)
+const scrollable = computed(
+  () => props.block.type === 'navbar' && propBoolean(props.block, 'sticky'),
+)
+
+function scrollParentOf(el: HTMLElement | null): HTMLElement | null {
+  let node = el?.parentElement || null
+  while (node) {
+    const overflow = getComputedStyle(node).overflowY
+    if (overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay') return node
+    node = node.parentElement
+  }
+  return null
+}
+
+// 吸顶偏移：导航自身或外层吸顶容器的 top（如 WAP 画布让出的状态栏高度）。
+function stickyOffsetOf(el: HTMLElement): number {
+  let node: HTMLElement | null = el
+  for (let i = 0; i < 4 && node; i += 1) {
+    const style = getComputedStyle(node)
+    if (style.position === 'sticky' || style.position === '-webkit-sticky') {
+      const top = Number.parseFloat(style.top)
+      if (Number.isFinite(top)) return Math.max(top, 0)
+    }
+    node = node.parentElement
+  }
+  return 0
+}
+
+function updateScrolled() {
+  const nav = rootEl.value?.querySelector('.pv-navbar') as HTMLElement | null
+  if (!nav) {
+    scrolled.value = false
+    return
+  }
+  const container = scrollParentOf(nav)
+  const containerTop = container ? container.getBoundingClientRect().top : 0
+  const scrollTop = container ? container.scrollTop : window.scrollY
+  const offset = stickyOffsetOf(nav)
+  scrolled.value = scrollTop > 0 && nav.getBoundingClientRect().top <= containerTop + offset + 1
+}
+
+onMounted(() => {
+  // 装修画布滚动时也要切换背景，保证后台预览与站端一致。
+  if (!scrollable.value) return
+  document.addEventListener('scroll', updateScrolled, true)
+  window.addEventListener('resize', updateScrolled)
+  updateScrolled()
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('scroll', updateScrolled, true)
+  window.removeEventListener('resize', updateScrolled)
+})
+
+// 组件文字颜色与字号以 CSS 变量的形式下发，避免各物料内置样式覆盖。
+const rootStyle = computed<Record<string, string>>(() => {
+  const style = props.block.props.style
+  if (!style || typeof style !== 'object' || Array.isArray(style)) return {}
+  const raw = style as Record<string, unknown>
+  const vars: Record<string, string> = {}
+  const color = String(raw.color ?? '').trim()
+  if (color && !/gradient/i.test(color)) {
+    vars['--pv-ink'] = color
+    vars['--pv-muted'] = `color-mix(in srgb, ${color} 68%, transparent)`
+  }
+  const titleSize = Number(raw.titleSize)
+  if (Number.isFinite(titleSize) && titleSize > 0) vars['--pv-title-size'] = `${titleSize}px`
+  const textSize = Number(raw.textSize)
+  if (Number.isFinite(textSize) && textSize > 0) vars['--pv-text-size'] = `${textSize}px`
+  const background = String(raw.background ?? '').trim()
+  if (background) {
+    vars['--pv-bg'] = background
+    // 背景同时画在组件根节点上，否则全屏浏览时只有物料内置背景生效，自定义背景会丢失。
+    if (/gradient/i.test(background)) vars.backgroundImage = background
+    else vars.backgroundColor = background
+  }
+  const backgroundImage = String(raw.backgroundImage ?? '').trim()
+  if (backgroundImage) {
+    const layer = `url(${backgroundImage})`
+    vars.backgroundImage = vars.backgroundImage ? `${layer}, ${vars.backgroundImage}` : layer
+    const fit = String(raw.imageFit ?? '').trim()
+    vars.backgroundSize = fit === 'fill' ? '100% 100%' : fit === 'none' ? 'auto' : fit || 'cover'
+    vars.backgroundPosition = 'center'
+    vars.backgroundRepeat = 'no-repeat'
+  }
+  // 内外边距以变量下发，未设置时由各物料内置默认值兜底。
+  const spacing = (key: string, name: string) => {
+    if (raw[key] === undefined || raw[key] === null || raw[key] === '') return
+    const value = Number(raw[key])
+    if (Number.isFinite(value)) vars[name] = `${value}px`
+  }
+  spacing('paddingX', '--pv-pad-x')
+  spacing('paddingY', '--pv-pad-y')
+  // 四向内边距：单边优先，未设置时回退到上下 / 左右成对值。
+  spacing('paddingTop', '--pv-pad-t')
+  spacing('paddingRight', '--pv-pad-r')
+  spacing('paddingBottom', '--pv-pad-b')
+  spacing('paddingLeft', '--pv-pad-l')
+  // 列表/按钮间距：配置后由样式表统一覆盖各列表容器。
+  spacing('gap', '--pv-gap')
+  // 外间距由外层容器（画布块 / 预览块）承担，组件内部置 0 避免重复留白。
+  const hasValue = (key: string) => raw[key] !== undefined && raw[key] !== null && raw[key] !== ''
+  if (hasValue('marginX')) vars['--pv-mar-x'] = '0px'
+  if (hasValue('marginY')) vars['--pv-mar-y'] = '0px'
+  if (hasValue('marginTop')) vars['--pv-mar-t'] = '0px'
+  if (hasValue('marginRight')) vars['--pv-mar-r'] = '0px'
+  if (hasValue('marginBottom')) vars['--pv-mar-b'] = '0px'
+  if (hasValue('marginLeft')) vars['--pv-mar-l'] = '0px'
+  const height = styleHeight()
+  if (height > 0) vars['--pv-height'] = `${height}px`
+  // 组件最大宽度：收窄组件自身并居中，0 表示铺满页面内容区。
+  const maxWidth = Number(raw.maxWidth)
+  if (Number.isFinite(maxWidth) && maxWidth > 0) vars['--pv-max-width'] = `${maxWidth}px`
+  // 圆角需要组件自身裁剪，否则内部背景与图片会溢出直角。
+  const radius = Number(raw.radius)
+  if (Number.isFinite(radius) && radius > 0) {
+    vars['--pv-radius'] = `${radius}px`
+    vars.overflow = 'hidden'
+  }
+  return vars
+})
+
+// 列表/按钮间距是否已配置（0 或未设置时沿用物料默认间距）。
+const gapSet = computed(() => {
+  const style = props.block.props.style
+  if (!style || typeof style !== 'object' || Array.isArray(style)) return false
+  const value = Number((style as Record<string, unknown>).gap)
+  return Number.isFinite(value) && value > 0
+})
+
+// 组件高度（0 表示自适应内容）。
+function styleHeight(): number {
+  const style = props.block.props.style
+  if (!style || typeof style !== 'object' || Array.isArray(style)) return 0
+  const value = Number((style as Record<string, unknown>).height)
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
+
+// 装修态禁止组件内的链接跳转（阻止默认行为，不影响选中与冒泡）。
+function onCaptureClick(event: MouseEvent) {
+  if (!props.editing) return
+  const target = event.target as Element | null
+  if (target?.closest?.('a')) event.preventDefault()
+}
+
+function s(key: string) {
+  return propString(props.block, key)
+}
+
+// 点击事件以 event: 前缀存储，不生成链接地址，由站点执行对应交互。
+function hrefOf(value: string) {
+  return value && !value.startsWith('event:') ? value : undefined
+}
+
+function items(key: string) {
+  return propItems(props.block, key)
+}
+
+// AI 创作模式：兼容字符串数组与对象数组；老数据没有保存模式时回退到固定模式。
+function aiModes() {
+  const raw = props.block.props.modes
+  const list = Array.isArray(raw)
+    ? raw
+        .map((item) => (typeof item === 'string' ? { label: item } : (item as Record<string, unknown>)))
+        .filter((item) => Boolean(text(item, 'label')))
+    : []
+  if (list.length) return list
+  return AI_CREATOR_MODES.map((label) => ({ label }))
+}
+
+// 顶部导航右侧按钮列表：每项可为文字、图标或图片。
+function navbarActions(): Array<Record<string, unknown>> {
+  const list = items('actions')
+  if (list.length) return list
+  // 兼容旧版保存的单个登录按钮配置。
+  if (s('actionText')) {
+    return [{ content: 'text', label: s('actionText'), variant: 'primary', link: s('actionLink') }]
+  }
+  return []
+}
+
+// 右侧按钮的内容组成：文字、图标、图片，或图标+文字、图片+文字。
+function actionParts(item: Record<string, unknown>) {
+  const content = text(item, 'content') || 'text'
+  return {
+    icon: content === 'icon' || content === 'iconText',
+    image: content === 'image' || content === 'imageText',
+    text: content === 'text' || content === 'iconText' || content === 'imageText',
+  }
+}
+
+// 侧边栏标题支持文字 / 图标 / 图片及组合，与按钮项规则一致。
+function sidebarTitleParts() {
+  const content = s('titleContent') || 'text'
+  return {
+    icon: content === 'icon' || content === 'iconText',
+    image: content === 'image' || content === 'imageText',
+    text: content === 'text' || content === 'iconText' || content === 'imageText',
+  }
+}
+
+function hasSidebarTitle(): boolean {
+  const parts = sidebarTitleParts()
+  if (parts.text && s('title')) return true
+  if (parts.icon && s('titleIcon')) return true
+  if (parts.image && s('titleImage')) return true
+  return false
+}
+
+// 单张图片的显示方式（裁剪/完整/拉伸/原始）。
+function fitStyle(value: string): Record<string, string> {
+  const fit = String(value ?? '').trim()
+  return fit ? { objectFit: fit } : {}
+}
+
+// 图片组件：多图列表，兼容旧的单图 url 配置。
+function imageList(): Array<Record<string, unknown>> {
+  const list = items('items').filter((item) => text(item, 'url'))
+  if (list.length) return list
+  if (s('url')) return [{ url: s('url'), title: s('title'), urlFit: s('urlFit') }]
+  return []
+}
+
+function imageLayout() {
+  return s('layout') || 'single'
+}
+
+function imageBoxStyle(item: Record<string, unknown>): Record<string, string> {
+  return fitStyle(text(item, 'urlFit'))
+}
+
+// 顶部导航、AI 创作区、快捷入口、作品列表、页脚。
+// 作品列表自动获取时用占位块演示，站端渲染时按数据源与每页数量拉取真实作品。
+const WORKS_FILTER_LABELS: Record<string, string> = {
+  all: '全部',
+  image: '图片',
+  video: '视频',
+  audio: '音频',
+  digital: '数字人',
+}
+
+function worksFilterTags(): string[] {
+  const raw = props.block.props.filters
+  if (Array.isArray(raw)) {
+    // 兼容旧版以对象存储的筛选项，统一回退到内置标签。
+    const tags = raw.filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '')
+    if (tags.length) return tags
+  }
+  return ['all', 'image', 'video']
+}
+
+function worksFilterLabel(tag: string): string {
+  return WORKS_FILTER_LABELS[tag] || tag
+}
+
+function masonryItems(): Array<Record<string, unknown>> {
+  const count = Math.min(Math.max(Number(s('limit')) || 12, 1), 24)
+  // 瀑布流演示使用高低错落的占位高度，24 个高度互不相同，避免列与列之间出现规律对齐。
+  const heights = [
+    150, 380, 220, 470, 300, 170, 430, 250, 360, 130, 490, 280,
+    200, 410, 160, 340, 450, 240, 370, 140, 320, 440, 190, 270,
+  ]
+  const titles = [
+    '赛博城市夜景', '国风山水插画', '未来机械少女', '极简产品海报',
+    '奇幻森林场景', '潮流潮玩手办', '电影感分镜', '抽象艺术实验',
+    '国潮品牌视觉', '科幻飞船概念', '清新治愈插画', '光影人像特写',
+  ]
+  const authors = ['@灵感研究所', '@像素工坊', '@未来视觉', '@拾光画室']
+  return Array.from({ length: count }, (_, index) => ({
+    height: heights[index % heights.length],
+    title: titles[index % titles.length],
+    author: authors[index % authors.length],
+  }))
+}
+
+function worksStyle(): Record<string, string> {
+  const cols = masonryColumns()
+  if (s('layout') === 'list') {
+    return { display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }
+  }
+  return { columnCount: String(cols) }
+}
+
+// 我的资产：数据自动获取，装修态按每页数量生成占位卡片演示。
+const ASSET_KIND_LABELS: Record<string, string> = {
+  image: '图片',
+  video: '视频',
+  audio: '音频',
+  digital: '数字人',
+}
+
+const ASSET_SAMPLES = [
+  { kind: 'image', title: '赛博城市夜景' },
+  { kind: 'image', title: '国风山水插画' },
+  { kind: 'video', title: '电影感镜头' },
+  { kind: 'audio', title: '氛围背景音乐' },
+  { kind: 'digital', title: '数字人口播视频' },
+]
+
+function assetItems(): Array<Record<string, unknown>> {
+  const count = Math.min(Math.max(Number(s('pageSize')) || 12, 1), 60)
+  const dates = ['今天 14:20', '昨天 09:12', '11-18 16:40', '11-17 10:05', '11-15 20:31', '11-12 08:47']
+  return Array.from({ length: count }, (_, index) => ({
+    ...ASSET_SAMPLES[index % ASSET_SAMPLES.length],
+    date: dates[index % dates.length],
+  }))
+}
+
+function assetKindLabel(kind: string): string {
+  return ASSET_KIND_LABELS[kind] || '文件'
+}
+
+// 我的资产：每行显示列数，优先用装修配置，旧版两/三/四列样式按原列数兜底。
+function assetColumns(): number {
+  const value = Number(s('columns'))
+  if (Number.isFinite(value) && value > 0) return Math.min(Math.max(Math.round(value), 1), 6)
+  const legacy: Record<string, number> = { grid2: 2, grid3: 3, grid4: 4 }
+  return legacy[s('layout')] || 3
+}
+
+// 列数通过 CSS 变量下发，窄屏时由媒体查询收敛为两列。
+function assetGridStyle(): Record<string, string> {
+  return { '--pv-assets-cols': String(assetColumns()) }
+}
+
+// 应用中心：数据自动获取，装修态按每页数量生成占位应用。
+const APP_SAMPLES = [
+  { name: 'AI 绘画', summary: '文生图、图生图与局部重绘' },
+  { name: 'AI 视频', summary: '文生视频、图生视频' },
+  { name: 'AI 音乐', summary: '一句话生成完整歌曲' },
+  { name: '智能写作', summary: '文案、脚本与长文创作' },
+  { name: '数字人', summary: '形象克隆与口播视频' },
+  { name: '工作流', summary: '可视化编排自动化流程' },
+  { name: '图像修复', summary: '老照片修复与画质增强' },
+  { name: '语音合成', summary: '多音色自然语音合成' },
+]
+
+const APP_ICONS = ['MagicStick', 'VideoCamera', 'Headset', 'EditPen', 'Picture', 'Connection', 'Film', 'Microphone']
+
+function appLayout(): string {
+  // 旧版「按分组显示」已拆为展示方式，样式回退到卡片。
+  const layout = s('layout') === 'group' ? 'card' : s('layout') || 'icons'
+  if (layout.startsWith('grid')) return 'card'
+  if (layout === 'list') return 'text'
+  return layout
+}
+
+// 展示方式：默认（不分组）/ 按分组；兼容旧数据 layout=group。
+function appArrange(): string {
+  const arrange = s('arrange')
+  if (arrange) return arrange
+  return s('layout') === 'group' ? 'group' : 'default'
+}
+
+// 每行显示列数：优先用装修配置，旧版两/三/四列卡片按原列数兜底。
+function appColumns(): number {
+  const value = Number(s('columns'))
+  if (Number.isFinite(value) && value > 0) return Math.min(Math.max(Math.round(value), 1), 6)
+  const legacy: Record<string, number> = { grid2: 2, grid3: 3, grid4: 4 }
+  return legacy[s('layout')] || 3
+}
+
+// 列数通过 CSS 变量下发，窄屏时由媒体查询收敛为两列。
+function appGridStyle(): Record<string, string> {
+  return { '--pv-apps-cols': String(appColumns()) }
+}
+
+// 预览用分组：按占位数据轮换分组，方便在后台查看分组间距与标题。
+const APP_GROUPS = ['AI 创作', '效率工具', '音频处理']
+
+function appItems(): Array<{ name: string; summary: string; icon: string; group: string }> {
+  const count = Math.min(Math.max(Number(s('pageSize')) || 8, 1), 40)
+  return Array.from({ length: count }, (_, index) => ({
+    ...APP_SAMPLES[index % APP_SAMPLES.length],
+    icon: APP_ICONS[index % APP_ICONS.length],
+    group: APP_GROUPS[index % APP_GROUPS.length],
+  }))
+}
+
+// 按分组展示：按分组聚合，保持配置顺序。
+function appGroups(): Array<{ name: string; items: Array<{ name: string; summary: string; icon: string; group: string }> }> {
+  const map = new Map<string, Array<{ name: string; summary: string; icon: string; group: string }>>()
+  for (const app of appItems()) {
+    const name = app.group || '全部应用'
+    const list = map.get(name) || []
+    list.push(app)
+    map.set(name, list)
+  }
+  return Array.from(map, ([name, list]) => ({ name, items: list }))
+}
+
+// 个人信息：数据自动获取，装修态使用占位用户信息。
+function profileLayout(): string {
+  return s('layout') || 'center'
+}
+
+function profilePointsLayout(): string {
+  return s('pointsLayout') || 'row'
+}
+
+// 快捷导航：仅「一行一个」时展示右侧更多箭头。
+function tabShowMore(): boolean {
+  return s('layout') === 'list' && props.block.props.showMore !== false
+}
+
+// 快捷导航边框：关闭显示边框时透明，否则跟随自定义边框颜色；列表最后一项不画下划线。
+function tabBorderStyle(index = 0, total = 0): Record<string, string> {
+  const isLine = s('layout') === 'line'
+  const isListLast = s('layout') === 'list' && index === total - 1
+  if (isListLast) return { borderBottomColor: 'transparent' }
+  if (props.block.props.showBorder === false) {
+    return isLine ? { borderBottomColor: 'transparent' } : { borderColor: 'transparent' }
+  }
+  const color = s('borderColor')
+  // 默认浅灰边框跟随页面配色，自定义颜色优先。
+  if (!color || color.toLowerCase() === '#e2e8f0') {
+    return isLine
+      ? { borderBottomColor: 'var(--pv-border, #e2e8f0)' }
+      : { borderColor: 'var(--pv-border, #e2e8f0)' }
+  }
+  return isLine ? { borderBottomColor: color } : { borderColor: color }
+}
+
+// 悬浮按钮：固定在页面指定位置；装修画布内以组件区域为参照演示。
+function floatStyle(): Record<string, string> {
+  const size = Math.max(Number(s('size')) || 56, 24)
+  const offsetX = Math.max(Number(s('offsetX')) || 0, 0)
+  const offsetY = Math.max(Number(s('offsetY')) || 0, 0)
+  const style: Record<string, string> = {
+    width: `${size}px`,
+    height: `${size}px`,
+  }
+  const [side, vertical] = (s('position') || 'right-bottom').split('-')
+  if (side === 'left') style.left = `${offsetX}px`
+  else style.right = `${offsetX}px`
+  if (vertical === 'top') {
+    style.top = `${offsetY}px`
+  } else if (vertical === 'bottom') {
+    style.bottom = `${offsetY}px`
+  } else {
+    style.top = '50%'
+    style.transform = 'translateY(-50%)'
+  }
+  return style
+}
+
+function masonryColumns(): number {
+  const cols = Number(s('columns') || 4)
+  return Number.isFinite(cols) && cols > 0 ? cols : 4
+}
+
+// 导航的滚动背景色与底部分割线颜色以变量下发，未设置时由样式表兜底。
+function navbarStyle(): Record<string, string> {
+  const style: Record<string, string> = {}
+  const stickyBg = s('stickyBg').trim()
+  if (stickyBg) style['--pv-sticky-bg'] = stickyBg
+  const border = s('borderColor').trim()
+  if (border) style['--pv-border'] = border
+  return style
+}
+
+// 组合布局在设置了组件高度时按容器高度平分每行。
+function mixStyle(): Record<string, string> {
+  const height = styleHeight()
+  return height > 0 ? { height: `${height}px`, gridAutoRows: '1fr' } : {}
+}
+
+// 元素级自定义样式：颜色、字号、背景、圆角、内边距、对齐、粗体。
+function esProfile(key: string): Record<string, string | number> {
+  const elements = props.block.props.elements
+  const scoped = `${profileLayout()}.${key}`
+  if (elements && typeof elements === 'object' && !Array.isArray(elements) && (elements as Record<string, unknown>)[scoped]) {
+    return es(scoped)
+  }
+  return es(key)
+}
+
+function es(key: string): Record<string, string | number> {
+  const elements = props.block.props.elements
+  if (!elements || typeof elements !== 'object' || Array.isArray(elements)) return {}
+  const raw = (elements as Record<string, unknown>)[key]
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const v = raw as Record<string, unknown>
+  const css: Record<string, string | number> = {}
+  const hasValue = (value: unknown) => value !== undefined && value !== null && value !== ''
+  const color = String(v.color ?? '').trim()
+  if (color) css.color = color
+  const size = Number(v.fontSize)
+  if (hasValue(v.fontSize) && Number.isFinite(size) && size >= 0) css.fontSize = `${size}px`
+  const background = String(v.background ?? '').trim()
+  if (background) css.background = background
+  const borderWidth = Number(v.borderWidth)
+  if (hasValue(v.borderWidth) && Number.isFinite(borderWidth) && borderWidth >= 0) {
+    css.borderWidth = `${borderWidth}px`
+    css.borderStyle = 'solid'
+  }
+  const borderColor = String(v.borderColor ?? '').trim()
+  if (borderColor) css.borderColor = borderColor
+  const radius = Number(v.radius)
+  if (hasValue(v.radius) && Number.isFinite(radius) && radius >= 0) css.borderRadius = `${radius}px`
+  const paddingX = Number(v.paddingX)
+  if (hasValue(v.paddingX) && Number.isFinite(paddingX) && paddingX >= 0) {
+    css.paddingLeft = `${paddingX}px`
+    css.paddingRight = `${paddingX}px`
+  }
+  const paddingY = Number(v.paddingY)
+  if (hasValue(v.paddingY) && Number.isFinite(paddingY) && paddingY >= 0) {
+    css.paddingTop = `${paddingY}px`
+    css.paddingBottom = `${paddingY}px`
+  }
+  // 四向内边距：单边设置覆盖上下 / 左右成对值。
+  const paddingSide = (key: string, prop: 'paddingTop' | 'paddingRight' | 'paddingBottom' | 'paddingLeft') => {
+    const value = Number(v[key])
+    if (hasValue(v[key]) && Number.isFinite(value) && value >= 0) css[prop] = `${value}px`
+  }
+  paddingSide('paddingTop', 'paddingTop')
+  paddingSide('paddingRight', 'paddingRight')
+  paddingSide('paddingBottom', 'paddingBottom')
+  paddingSide('paddingLeft', 'paddingLeft')
+  const marginTop = Number(v.marginTop)
+  if (hasValue(v.marginTop) && Number.isFinite(marginTop) && marginTop >= 0) css.marginTop = `${marginTop}px`
+  const marginBottom = Number(v.marginBottom)
+  if (hasValue(v.marginBottom) && Number.isFinite(marginBottom) && marginBottom >= 0) {
+    css.marginBottom = `${marginBottom}px`
+  }
+  const marginLeft = Number(v.marginLeft)
+  if (hasValue(v.marginLeft) && Number.isFinite(marginLeft) && marginLeft >= 0) {
+    css.marginLeft = `${marginLeft}px`
+  }
+  const marginRight = Number(v.marginRight)
+  if (hasValue(v.marginRight) && Number.isFinite(marginRight) && marginRight >= 0) {
+    css.marginRight = `${marginRight}px`
+  }
+  const align = String(v.align ?? '').trim()
+  if (align) css.textAlign = align
+  if (v.bold === true) css.fontWeight = 700
+  return css
+}
+
+// 组件展示样式（布局）类名，未设置时使用各组件默认样式。
+function layoutClass(fallback: string): string {
+  return `is-${s('layout') || fallback}`
+}
+
+function text(item: Record<string, unknown>, key: string) {
+  return itemString(item, key)
+}
+
+function dividerOuter() {
+  const height = propNumber(props.block, 'height', 24)
+  return { paddingTop: `${height / 2}px`, paddingBottom: `${height / 2}px` }
+}
+
+function dividerInner() {
+  return {
+    borderTop: `1px ${propBoolean(props.block, 'dashed') ? 'dashed' : 'solid'} ${s('color') || 'var(--pv-border, #e5e7eb)'}`,
+  }
+}
+
+function pad(value: number) {
+  return String(value).padStart(2, '0')
+}
+
+// 静态渲染倒计时，用于装修画布预览。
+function clock() {
+  const raw = s('endTime')
+  if (!raw) return []
+  const normalized = raw.includes('T') ? raw : raw.replace(/-/g, '/')
+  const end = new Date(normalized).getTime()
+  const diff = Number.isNaN(end) ? 0 : end - Date.now()
+  if (diff <= 0) return []
+  return [
+    { label: '天', value: String(Math.floor(diff / 86400000)) },
+    { label: '时', value: pad(Math.floor((diff % 86400000) / 3600000)) },
+    { label: '分', value: pad(Math.floor((diff % 3600000) / 60000)) },
+    { label: '秒', value: pad(Math.floor((diff % 60000) / 1000)) },
+  ]
+}
+</script>
+
+<template>
+  <div
+    ref="rootEl"
+    class="pv"
+    :class="{
+      'pv--sticky-host': block.type === 'navbar' && propBoolean(block, 'sticky'),
+      'pv--float-host': block.type === 'float',
+      'pv--tabbar-host': block.type === 'tabbar',
+      'pv--sidebar-host': block.type === 'sidebar',
+      'pv--sidebar-fixed': block.type === 'sidebar' && !editing,
+      'pv--sidebar-collapsed': block.type === 'sidebar' && collapsed,
+      'pv--gap': gapSet,
+    }"
+    :style="rootStyle"
+    @click.capture="onCaptureClick"
+  >
+    <div v-if="block.type === 'hero'" class="pv-hero" :class="layoutClass('left')">
+      <h1 :style="es('title')">{{ s('title') }}</h1>
+      <p :style="es('subtitle')">{{ s('subtitle') }}</p>
+      <span v-if="s('buttonText')" class="pv-btn" :style="es('button')">{{ s('buttonText') }}</span>
+    </div>
+
+    <div v-else-if="block.type === 'image'" class="pv-section">
+      <template v-if="imageList().length">
+        <div v-if="imageLayout() === 'slider'" class="pv-slider">
+          <figure v-for="(img, i) in imageList().slice(0, 1)" :key="i" class="pv-image-item">
+            <img :src="text(img, 'url')" :alt="text(img, 'title')" class="pv-img" :style="imageBoxStyle(img)" />
+            <figcaption v-if="text(img, 'title')" :style="es('title')">{{ text(img, 'title') }}</figcaption>
+          </figure>
+          <div v-if="imageList().length > 1" class="pv-slider__dots">
+            <span v-for="(img, i) in imageList()" :key="i" :class="{ 'is-active': i === 0 }" />
+          </div>
+        </div>
+        <div v-else-if="imageLayout() === 'single'" class="pv-image-single">
+          <figure v-for="(img, i) in imageList().slice(0, 1)" :key="i" class="pv-image-item">
+            <img :src="text(img, 'url')" :alt="text(img, 'title')" class="pv-img" :style="imageBoxStyle(img)" />
+            <figcaption v-if="text(img, 'title')" :style="es('title')">{{ text(img, 'title') }}</figcaption>
+          </figure>
+        </div>
+        <div v-else-if="imageLayout() === 'stack'" class="pv-image-stack">
+          <figure v-for="(img, i) in imageList()" :key="i" class="pv-image-item">
+            <img :src="text(img, 'url')" :alt="text(img, 'title')" class="pv-img" :style="imageBoxStyle(img)" />
+            <figcaption v-if="text(img, 'title')" :style="es('title')">{{ text(img, 'title') }}</figcaption>
+          </figure>
+        </div>
+        <div v-else class="pv-mix" :class="`is-${imageLayout()}`" :style="mixStyle()">
+          <figure v-for="(img, i) in imageList()" :key="i">
+            <img :src="text(img, 'url')" :alt="text(img, 'title')" :style="fitStyle(text(img, 'urlFit'))" />
+            <figcaption v-if="text(img, 'title')" :style="es('title')">{{ text(img, 'title') }}</figcaption>
+          </figure>
+        </div>
+      </template>
+      <div v-else class="pv-img-empty">图片</div>
+    </div>
+
+    <div v-else-if="block.type === 'divider'" class="pv-divider" :style="dividerOuter()">
+      <span class="pv-divider-line" :style="dividerInner()" />
+    </div>
+
+    <div v-else-if="block.type === 'richText'" class="pv-section pv-rich" :style="es('content')" v-html="s('content')" />
+
+    <div v-else-if="block.type === 'features'" class="pv-section">
+      <h3 :style="es('title')">{{ s('title') }}</h3>
+      <div class="pv-grid" :class="layoutClass('grid2')">
+        <div v-for="(item, i) in items('items')" :key="i" class="pv-card" :style="es('card')">
+          <el-icon v-if="iconOf(text(item, 'icon'))" class="pv-card__icon" :style="es('cardIcon')">
+            <component :is="iconOf(text(item, 'icon'))" />
+          </el-icon>
+          <strong :style="es('cardTitle')">{{ text(item, 'title') }}</strong>
+          <p :style="es('cardDesc')">{{ text(item, 'desc') }}</p>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="block.type === 'apps'" class="pv-section">
+      <h3 :style="es('title')">{{ s('title') }}</h3>
+      <p v-if="s('subtitle')" class="pv-muted" :style="es('subtitle')">{{ s('subtitle') }}</p>
+
+      <!-- 按分组展示：先按分组拆分，组内沿用当前展示样式。 -->
+      <div v-if="appArrange() === 'group'" class="pv-apps-groups">
+        <section v-for="group in appGroups()" :key="group.name" class="pv-apps-group">
+          <h4 class="pv-apps-group__title">{{ group.name }}</h4>
+          <div v-if="appLayout() === 'icons'" class="pv-apps-tiles">
+            <div v-for="(app, i) in group.items" :key="`${app.name}-${i}`" class="pv-app-tile" :style="es('card')">
+              <span class="pv-app-tile__icon" :class="`is-${i % 4}`">
+                <el-icon v-if="iconOf(app.icon)"><component :is="iconOf(app.icon)" /></el-icon>
+                <template v-else>{{ app.name.slice(0, 2) }}</template>
+              </span>
+              <strong :style="es('cardTitle')">{{ app.name }}</strong>
+            </div>
+          </div>
+          <div v-else-if="appLayout() === 'text'" class="pv-apps-rows">
+            <div v-for="(app, i) in group.items" :key="`${app.name}-${i}`" class="pv-app-row" :style="es('card')">
+              <div class="pv-app-row__body">
+                <strong :style="es('cardTitle')">{{ app.name }}</strong>
+              </div>
+              <span class="pv-app-row__arrow">›</span>
+            </div>
+          </div>
+          <div v-else class="pv-apps-grid" :class="{ 'is-multi': appColumns() > 1 }" :style="appGridStyle()">
+            <div v-for="(app, i) in group.items" :key="`${app.name}-${i}`" class="pv-app-card" :style="es('card')">
+              <div class="pv-app-card__cover" :class="`is-${i % 4}`">
+                <el-icon v-if="iconOf(app.icon)"><component :is="iconOf(app.icon)" /></el-icon>
+                <template v-else>{{ app.name.slice(0, 2) }}</template>
+              </div>
+              <strong :style="es('cardTitle')">{{ app.name }}</strong>
+              <p :style="es('cardDesc')">{{ app.summary }}</p>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div v-else-if="appLayout() === 'icons'" class="pv-apps-tiles">
+        <div v-for="(app, i) in appItems()" :key="i" class="pv-app-tile" :style="es('card')">
+          <span class="pv-app-tile__icon" :class="`is-${i % 4}`">
+            <el-icon v-if="iconOf(app.icon)"><component :is="iconOf(app.icon)" /></el-icon>
+            <template v-else>{{ app.name.slice(0, 2) }}</template>
+          </span>
+          <strong :style="es('cardTitle')">{{ app.name }}</strong>
+        </div>
+      </div>
+
+      <div v-else-if="appLayout() === 'text'" class="pv-apps-rows">
+        <div v-for="(app, i) in appItems()" :key="i" class="pv-app-row" :style="es('card')">
+          <div class="pv-app-row__body">
+            <strong :style="es('cardTitle')">{{ app.name }}</strong>
+          </div>
+          <span class="pv-app-row__arrow">›</span>
+        </div>
+      </div>
+
+      <div v-else class="pv-apps-grid" :class="{ 'is-multi': appColumns() > 1 }" :style="appGridStyle()">
+        <div v-for="(app, i) in appItems()" :key="i" class="pv-app-card" :style="es('card')">
+          <div class="pv-app-card__cover" :class="`is-${i % 4}`">
+            <el-icon v-if="iconOf(app.icon)"><component :is="iconOf(app.icon)" /></el-icon>
+            <template v-else>{{ app.name.slice(0, 2) }}</template>
+          </div>
+          <strong :style="es('cardTitle')">{{ app.name }}</strong>
+          <p :style="es('cardDesc')">{{ app.summary }}</p>
+        </div>
+      </div>
+
+      <p v-if="editing" class="pv-muted pv-apps__hint">发布后自动获取站点已启用的应用，并按每页数量展示。</p>
+    </div>
+
+    <div v-else-if="block.type === 'gallery'" class="pv-section">
+      <h3 v-if="s('title')" :style="es('title')">{{ s('title') }}</h3>
+      <div class="pv-gallery" :class="layoutClass('grid2')">
+        <figure v-for="(item, i) in items('items')" :key="i">
+          <img v-if="text(item, 'url')" :src="text(item, 'url')" :alt="text(item, 'title')" :style="fitStyle(text(item, 'urlFit'))" />
+          <div v-else class="pv-gallery-empty">图片</div>
+          <figcaption v-if="text(item, 'title')" :style="es('caption')">{{ text(item, 'title') }}</figcaption>
+        </figure>
+      </div>
+    </div>
+
+    <div
+      v-else-if="block.type === 'tabs'"
+      class="pv-section"
+      :class="{ 'is-sticky': propBoolean(block, 'sticky') }"
+    >
+      <h3 v-if="s('title')" :style="es('title')">{{ s('title') }}</h3>
+      <div
+        class="pv-tabs"
+        :class="[
+          layoutClass('grid2'),
+          { 'is-borderless': block.props.showBorder === false },
+        ]"
+      >
+        <span
+          v-for="(item, i) in items('items')"
+          :key="i"
+          class="pv-tab"
+          :style="[es('tab'), tabBorderStyle(i, items('items').length)]"
+        >
+          <el-icon
+            v-if="propBoolean(block, 'showIcon') && iconOf(text(item, 'icon'))"
+            class="pv-tab__icon"
+            :style="es('tabIcon')"
+          >
+            <component :is="iconOf(text(item, 'icon'))" />
+          </el-icon>
+          <span class="pv-tab__label">{{ text(item, 'label') || '导航' }}</span>
+          <span v-if="tabShowMore()" class="pv-tab__arrow">›</span>
+        </span>
+      </div>
+    </div>
+
+    <div v-else-if="block.type === 'faq'" class="pv-section">
+      <h3 :style="es('title')">{{ s('title') }}</h3>
+      <div v-for="(item, i) in items('items')" :key="i" class="pv-faq" :class="layoutClass('plain')">
+        <strong :style="es('question')">{{ text(item, 'q') }}</strong>
+        <p :style="es('answer')">{{ text(item, 'a') }}</p>
+      </div>
+    </div>
+
+    <div v-else-if="block.type === 'stats'" class="pv-section">
+      <h3 v-if="s('title')" :style="es('title')">{{ s('title') }}</h3>
+      <div class="pv-stats" :class="layoutClass('grid2')">
+        <div v-for="(item, i) in items('items')" :key="i" class="pv-stat" :style="es('item')">
+          <strong :style="es('value')">{{ text(item, 'value') }}</strong>
+          <span :style="es('label')">{{ text(item, 'label') }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="block.type === 'brand'" class="pv-section">
+      <h3 v-if="s('title')" :style="es('title')">{{ s('title') }}</h3>
+      <div class="pv-brand" :class="layoutClass('wrap')">
+        <span v-for="(item, i) in items('items')" :key="i" class="pv-brand-item" :style="es('brandItem')">{{ text(item, 'name') }}</span>
+      </div>
+    </div>
+
+    <div v-else-if="block.type === 'notice'" class="pv-notice" :class="layoutClass('banner')">
+      <span :style="es('text')">{{ s('text') }}</span>
+      <strong v-if="s('linkText')" :style="es('linkText')">{{ s('linkText') }}</strong>
+    </div>
+
+    <div v-else-if="block.type === 'countdown'" class="pv-countdown" :class="layoutClass('column')">
+      <div>
+        <strong :style="es('title')">{{ s('title') }}</strong>
+        <p :style="es('desc')">{{ s('desc') }}</p>
+      </div>
+      <div v-if="clock().length" class="pv-clock">
+        <div v-for="unit in clock()" :key="unit.label" class="pv-clock-cell" :style="es('cell')">
+          <strong :style="es('value')">{{ unit.value }}</strong>
+          <span :style="es('label')">{{ unit.label }}</span>
+        </div>
+      </div>
+      <span v-else class="pv-countdown-done" :style="es('desc')">活动已结束</span>
+    </div>
+
+    <div v-else-if="block.type === 'coupon'" class="pv-coupon" :class="layoutClass('row')">
+      <div class="pv-coupon-amount">
+        <strong :style="es('amount')">{{ s('amount') }}</strong>
+        <span :style="es('condition')">{{ s('condition') }}</span>
+      </div>
+      <div class="pv-coupon-body">
+        <h4 :style="es('title')">{{ s('title') }}</h4>
+        <p v-if="s('expire')" :style="es('expire')">有效期至 {{ s('expire') }}</p>
+        <code v-if="s('code')" :style="es('code')">{{ s('code') }}</code>
+      </div>
+      <span v-if="s('buttonText')" class="pv-btn pv-btn--solid" :style="es('button')">{{ s('buttonText') }}</span>
+    </div>
+
+    <div v-else-if="block.type === 'cta'" class="pv-cta" :class="layoutClass('row')">
+      <strong :style="es('title')">{{ s('title') }}</strong>
+      <span v-if="s('buttonText')" class="pv-btn pv-btn--solid" :style="es('button')">{{ s('buttonText') }}</span>
+    </div>
+
+    <div v-else-if="block.type === 'video'" class="pv-section">
+      <h3 v-if="s('title')" :style="es('title')">{{ s('title') }}</h3>
+      <div class="pv-video">视频：{{ s('url') || '待配置' }}</div>
+    </div>
+
+    <div v-else-if="block.type === 'contact'" class="pv-contact" :class="layoutClass('column')">
+      <div>
+        <strong :style="es('title')">{{ s('title') }}</strong>
+        <p v-if="s('desc')" :style="es('desc')">{{ s('desc') }}</p>
+        <p v-if="s('phone')" :style="es('desc')">电话：{{ s('phone') }}</p>
+        <p v-if="s('wechat')" :style="es('desc')">微信：{{ s('wechat') }}</p>
+      </div>
+      <span v-if="s('buttonText')" class="pv-btn pv-btn--solid" :style="es('button')">{{ s('buttonText') }}</span>
+    </div>
+
+    <div v-else-if="block.type === 'section'" class="pv-section pv-universal" :class="`is-${s('layout') || 'stack'}`">
+      <div class="pv-universal__main">
+        <h3 v-if="s('title')" :style="es('title')">{{ s('title') }}</h3>
+        <p v-if="s('subtitle')" class="pv-muted" :style="es('subtitle')">{{ s('subtitle') }}</p>
+        <p v-if="s('text')" class="pv-text" :style="es('text')">{{ s('text') }}</p>
+        <span v-if="s('buttonText')" class="pv-btn pv-btn--solid" :style="es('button')">{{ s('buttonText') }}</span>
+      </div>
+      <img v-if="s('image')" :src="s('image')" :alt="s('title')" class="pv-universal__img" :style="fitStyle(s('imageFit'))" />
+      <div v-if="items('items').length" class="pv-grid pv-universal__grid">
+        <div v-for="(item, i) in items('items')" :key="i" class="pv-card" :style="es('card')">
+          <img v-if="text(item, 'image')" :src="text(item, 'image')" :alt="text(item, 'title')" class="pv-card__img" :style="fitStyle(text(item, 'urlFit'))" />
+          <strong :style="es('cardTitle')">{{ text(item, 'title') }}</strong>
+          <p v-if="text(item, 'desc')" :style="es('cardDesc')">{{ text(item, 'desc') }}</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部标签栏：移动端固定在屏幕底部，装修画布内吸附在可视区底部 -->
+    <nav
+      v-else-if="block.type === 'tabbar'"
+      class="pv-tabbar"
+      :class="[`is-${s('layout') || 'iconText'}`, { 'is-editing': props.editing }]"
+      :style="[es('bar'), { borderTopColor: s('borderColor') || 'var(--pv-border, #eef1f6)' }]"
+    >
+      <a
+        v-for="(item, i) in items('items')"
+        :key="i"
+        class="pv-tabbar__item"
+        :class="{ 'is-active': i === 0 }"
+        :style="i === 0 ? es('itemActive') : es('item')"
+        :href="hrefOf(text(item, 'link'))"
+      >
+        <el-icon v-if="iconOf(text(item, 'icon'))" class="pv-tabbar__icon">
+          <component :is="iconOf(text(item, 'icon'))" />
+        </el-icon>
+        <img v-else-if="text(item, 'image')" :src="text(item, 'image')" alt="" class="pv-tabbar__img" />
+        <span v-if="(s('layout') || 'iconText') !== 'icon'" class="pv-tabbar__label">
+          {{ text(item, 'label') }}
+        </span>
+      </a>
+    </nav>
+
+    <a
+      v-else-if="block.type === 'float'"
+      class="pv-float"
+      :class="{ 'is-editing': props.editing }"
+      :style="floatStyle()"
+      :href="hrefOf(s('link'))"
+    >
+      <el-icon v-if="s('content') === 'icon' && iconOf(s('icon'))" class="pv-float__icon">
+        <component :is="iconOf(s('icon'))" />
+      </el-icon>
+      <img v-else-if="s('content') === 'image' && s('image')" :src="s('image')" alt="" />
+      <span v-else>{{ s('text') || '悬浮按钮' }}</span>
+    </a>
+
+    <div v-else-if="block.type === 'html'" class="pv-section">
+      <div class="pv-html" v-html="s('html')" />
+    </div>
+
+    <header
+      v-else-if="block.type === 'navbar'"
+      class="pv-navbar"
+      :class="[
+        `is-${s('theme') || 'light'}`,
+        { 'is-sticky': propBoolean(block, 'sticky'), 'is-scrollable': scrollable, 'is-scrolled': scrolled },
+      ]"
+      :style="navbarStyle()"
+    >
+      <div class="pv-navbar__brand">
+        <img
+          v-if="s('logo')"
+          :src="s('logo')"
+          class="pv-navbar__logo"
+          :style="fitStyle(s('logoFit'))"
+        />
+        <strong v-if="s('brand')" :style="es('brand')">{{ s('brand') }}</strong>
+      </div>
+      <nav class="pv-navbar__links">
+        <span v-for="(item, i) in items('links')" :key="i" :style="es('link')">{{ text(item, 'label') }}</span>
+      </nav>
+      <div v-if="navbarActions().length" class="pv-navbar__actions">
+        <span
+          v-for="(item, i) in navbarActions()"
+          :key="i"
+          class="pv-action"
+          :class="[`is-${text(item, 'content') || 'text'}`, { 'is-primary': text(item, 'variant') === 'primary' }]"
+          :style="text(item, 'variant') === 'primary' ? es('actionPrimary') : es('action')"
+        >
+          <el-icon v-if="actionParts(item).icon && iconOf(text(item, 'icon'))">
+            <component :is="iconOf(text(item, 'icon'))" />
+          </el-icon>
+          <img
+            v-if="actionParts(item).image && text(item, 'image')"
+            :src="text(item, 'image')"
+            alt=""
+            class="pv-action__avatar"
+            :style="fitStyle(text(item, 'imageFit'))"
+          />
+          <span v-if="actionParts(item).text">{{ text(item, 'label') }}</span>
+        </span>
+      </div>
+    </header>
+
+    <div v-else-if="block.type === 'aiCreator'" class="pv-ai">
+      <h2 :style="es('title')">{{ s('title') || '有什么灵感？我们来创作吧。' }}</h2>
+      <div class="pv-ai__box" :style="[es('box'), shadowStyle(props.block.props.style)]">
+        <div class="pv-ai__modes">
+          <span
+            v-for="(item, i) in aiModes()"
+            :key="i"
+            class="pv-ai__mode"
+            :class="{ 'is-active': i === 0 }"
+            :style="es('mode')"
+          >{{ text(item, 'label') }}</span>
+        </div>
+        <div class="pv-ai__input" :style="es('placeholder')">{{ s('placeholder') || '描述你的创意…' }}</div>
+        <div class="pv-ai__footer">
+          <span v-if="block.props?.showAttach !== false" class="pv-ai__attach" :style="es('attach')">＋ {{ s('attachText') || '附件' }}</span>
+          <span class="pv-ai__hint" :style="es('hint')">{{ s('hint') }}</span>
+          <span class="pv-ai__submit" :style="es('submit')">{{ s('submitText') || '立即生成' }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="block.type === 'appEntries'" class="pv-section">
+      <h3 class="pv-entries__title" :style="es('title')">{{ s('title') || '最新动态' }}</h3>
+      <div class="pv-entries" :class="layoutClass('chips')">
+        <div v-for="(item, i) in items('items')" :key="i" class="pv-entry" :style="es('entry')">
+          <el-icon v-if="iconOf(text(item, 'icon'))" class="pv-entry__icon-svg" :style="es('entryIcon')">
+            <component :is="iconOf(text(item, 'icon'))" />
+          </el-icon>
+          <img
+            v-else-if="text(item, 'image')"
+            :src="text(item, 'image')"
+            class="pv-entry__icon"
+            :style="fitStyle(text(item, 'iconFit'))"
+          />
+          <span>{{ text(item, 'title') }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="block.type === 'masonry'" class="pv-section">
+      <div class="pv-masonry__head">
+        <h3 :style="es('title')">{{ s('title') || 'AI 艺术灵感画廊' }}</h3>
+        <div v-if="propBoolean(block, 'showFilter')" class="pv-masonry__filters">
+          <span
+            v-for="tag in worksFilterTags()"
+            :key="tag"
+            class="pv-masonry__filter"
+            :class="{ 'is-active': tag === worksFilterTags()[0] }"
+            :style="es('filter')"
+          >{{ worksFilterLabel(tag) }}</span>
+        </div>
+      </div>
+      <div
+        class="pv-masonry"
+        :class="{ 'is-list': s('layout') === 'list' }"
+        :style="worksStyle()"
+      >
+        <figure v-for="(item, i) in masonryItems()" :key="i" class="pv-masonry__item">
+          <img
+            v-if="text(item, 'image')"
+            :src="text(item, 'image')"
+            :alt="text(item, 'title')"
+            :style="fitStyle(text(item, 'imageFit'))"
+          />
+          <div
+            v-else
+            class="pv-masonry__empty"
+            :style="s('layout') === 'list'
+              ? { aspectRatio: '3 / 4' }
+              : { height: `${Number(item.height) || 180}px` }"
+          >
+            作品
+          </div>
+          <figcaption v-if="text(item, 'title')">
+            <strong :style="es('itemTitle')">{{ text(item, 'title') }}</strong>
+            <span v-if="text(item, 'author')" :style="es('itemDesc')">{{ text(item, 'author') }}</span>
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+
+    <div v-else-if="block.type === 'assets'" class="pv-section">
+      <div class="pv-masonry__head">
+        <h3 :style="es('title')">{{ s('title') || '我的资产' }}</h3>
+        <div v-if="propBoolean(block, 'showFilter')" class="pv-masonry__filters">
+          <span
+            v-for="tag in worksFilterTags()"
+            :key="tag"
+            class="pv-masonry__filter"
+            :class="{ 'is-active': tag === worksFilterTags()[0] }"
+            :style="es('filter')"
+          >{{ worksFilterLabel(tag) }}</span>
+        </div>
+      </div>
+      <div
+        class="pv-assets"
+        :class="[`is-${propString(block, 'layout') || 'grid'}`, { 'is-multi': assetColumns() > 1 }]"
+        :style="assetGridStyle()"
+      >
+        <figure v-for="(item, i) in assetItems()" :key="i" class="pv-assets__item">
+          <div class="pv-assets__thumb" :class="`is-${text(item, 'kind')}`">
+            <span class="pv-assets__kind">{{ assetKindLabel(text(item, 'kind')) }}</span>
+          </div>
+          <figcaption :style="es('itemTitle')">{{ text(item, 'title') }}</figcaption>
+          <small>{{ text(item, 'date') }}</small>
+        </figure>
+      </div>
+      <p v-if="editing" class="pv-assets__hint">发布后自动获取当前用户的资产，并按每页数量展示。</p>
+    </div>
+
+    <div v-else-if="block.type === 'profile'" class="pv-section pv-profile-wrap">
+      <div class="pv-profile" :class="`is-${profileLayout()}`">
+        <img
+          v-if="profileLayout() === 'cover' && s('cover')"
+          class="pv-profile__cover"
+          :src="s('cover')"
+          :style="fitStyle(s('coverFit'))"
+          alt=""
+        />
+        <span v-else-if="profileLayout() === 'cover'" class="pv-profile__cover"></span>
+
+        <div class="pv-profile__avatar" :class="{ 'is-sm': profileLayout() === 'card' || profileLayout() === 'row' }">
+          <el-icon><component :is="iconOf('User')" /></el-icon>
+        </div>
+
+        <div class="pv-profile__body">
+          <strong :style="esProfile('name')">用户昵称</strong>
+          <p v-if="block.props.showStats !== false && profileLayout() !== 'row'" :style="esProfile('meta')">
+            已创作 5 条 · 加入 3 天
+          </p>
+        </div>
+
+        <span
+          v-if="['card', 'row', 'banner'].includes(profileLayout())"
+          class="pv-profile__arrow"
+        >›</span>
+      </div>
+
+      <div
+        v-if="block.props.showPoints !== false && (profileLayout() === 'center' || profileLayout() === 'cover')"
+        class="pv-profile__points"
+        :class="`is-${profilePointsLayout()}`"
+      >
+        <div class="pv-profile__points-head">
+          <div>
+            <span class="pv-profile__points-label" :style="esProfile('meta')">点数余额</span>
+            <strong :style="esProfile('points')">25,550<small>点</small></strong>
+          </div>
+          <span class="pv-profile__btn" :style="esProfile('button')">{{ s('buttonText') || '去充值' }}</span>
+        </div>
+        <div class="pv-profile__member">
+          <span>会员：VIP月卡 · 本月已用 3,000 点</span>
+          <em>兑换码 ›</em>
+        </div>
+      </div>
+    </div>
+
+    <aside
+      v-else-if="block.type === 'sidebar'"
+      class="pv-sidebar"
+      :class="[layoutClass('iconText'), { 'is-collapsed': collapsed }]"
+      :style="{ width: `${sidebarWidth()}px` }"
+    >
+      <div class="pv-sidebar__head">
+        <div v-if="!collapsed && hasSidebarTitle()" class="pv-sidebar__title">
+          <span class="pv-sidebar__title-content" :style="es('title')">
+            <el-icon v-if="sidebarTitleParts().icon && iconOf(s('titleIcon'))">
+              <component :is="iconOf(s('titleIcon'))" />
+            </el-icon>
+            <img
+              v-if="sidebarTitleParts().image && s('titleImage')"
+              :src="s('titleImage')"
+              alt=""
+              class="pv-sidebar__title-img"
+              :style="fitStyle(s('titleImageFit'))"
+            />
+            <span v-if="sidebarTitleParts().text && !collapsed">{{ s('title') }}</span>
+          </span>
+        </div>
+        <button
+          v-if="propBoolean(block, 'collapsible')"
+          type="button"
+          class="pv-sidebar__toggle"
+          :title="collapsed ? '展开侧边栏' : '收起侧边栏'"
+          @click.stop="toggleSidebar"
+        >
+          <el-icon><component :is="iconOf(collapsed ? 'Expand' : 'Fold')" /></el-icon>
+        </button>
+      </div>
+      <nav class="pv-sidebar__menu">
+        <span
+          v-for="(item, i) in items('items')"
+          :key="i"
+          class="pv-sidebar__item"
+          :class="{ 'is-active': i === 0 }"
+          :style="i === 0 ? es('itemActive') : es('item')"
+        >
+          <el-icon v-if="iconOf(text(item, 'icon'))">
+            <component :is="iconOf(text(item, 'icon'))" />
+          </el-icon>
+          <span v-if="s('layout') !== 'icon'" class="pv-sidebar__label">{{ text(item, 'label') }}</span>
+        </span>
+      </nav>
+      <div v-if="items('foot').length" class="pv-sidebar__foot">
+        <span
+          v-for="(item, i) in items('foot')"
+          :key="i"
+          class="pv-action"
+          :class="[`is-${text(item, 'content') || 'text'}`, { 'is-primary': text(item, 'variant') === 'primary' }]"
+          :style="text(item, 'variant') === 'primary' ? es('actionPrimary') : es('action')"
+        >
+          <el-icon v-if="actionParts(item).icon && iconOf(text(item, 'icon'))">
+            <component :is="iconOf(text(item, 'icon'))" />
+          </el-icon>
+          <img
+            v-if="actionParts(item).image && text(item, 'image')"
+            :src="text(item, 'image')"
+            alt=""
+            class="pv-action__avatar"
+            :style="fitStyle(text(item, 'imageFit'))"
+          />
+          <span v-if="actionParts(item).text">{{ text(item, 'label') }}</span>
+        </span>
+      </div>
+    </aside>
+
+    <footer v-else-if="block.type === 'footer'" class="pv-footer">
+      <div class="pv-footer__brand">
+        <strong :style="es('brand')">{{ s('brand') || '崇胜 AIGC' }}</strong>
+        <p v-if="s('desc')" :style="es('desc')">{{ s('desc') }}</p>
+      </div>
+      <div class="pv-footer__links">
+        <span v-for="(item, i) in items('links')" :key="i" :style="es('link')">{{ text(item, 'label') }}</span>
+      </div>
+      <div class="pv-footer__meta">
+        <p v-if="s('contact')" :style="es('desc')">{{ s('contact') }}</p>
+        <p v-if="s('copyright')" :style="es('copyright')">{{ s('copyright') }}</p>
+        <p v-if="s('icp')" :style="es('copyright')">{{ s('icp') }}</p>
+      </div>
+    </footer>
+
+    <div v-else class="pv-unknown">暂不支持预览的组件：{{ block.type }}</div>
+  </div>
+</template>
+
+<style scoped>
+.pv {
+  min-height: var(--pv-height, auto);
+  max-width: var(--pv-max-width, none);
+  margin-left: auto;
+  margin-right: auto;
+  /* 未单独设置背景色时默认白色，与编辑区「背景颜色」显示的默认值保持一致。 */
+  background: var(--pv-bg, transparent);
+  border-radius: var(--pv-radius, 0);
+  font-size: var(--pv-text-size, inherit);
+  color: var(--pv-ink, inherit);
+  line-height: 1.6;
+}
+
+/* 吸顶导航需脱离自身短容器，否则 sticky 只能在导航高度内移动。 */
+.pv--sticky-host {
+  display: contents;
+}
+
+/* display: contents 的根节点无法承载宽度限制，转交内部元素。 */
+.pv--sticky-host > * {
+  max-width: var(--pv-max-width, none);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.pv h1,
+.pv h3,
+.pv h4 {
+  margin: 0;
+  color: var(--pv-ink, inherit);
+}
+
+.pv-hero {
+  padding: var(--pv-pad-t, var(--pv-pad-y, 40px)) var(--pv-pad-r, var(--pv-pad-x, 28px)) var(--pv-pad-b, var(--pv-pad-y, 40px)) var(--pv-pad-l, var(--pv-pad-x, 28px));
+  margin: var(--pv-mar-t, var(--pv-mar-y, 0)) var(--pv-mar-r, var(--pv-mar-x, 0)) var(--pv-mar-b, var(--pv-mar-y, 0)) var(--pv-mar-l, var(--pv-mar-x, 0));
+  /* 默认使用页面背景，文字色跟随页面配色。 */
+  background: var(--pv-bg, transparent);
+  color: var(--pv-ink, inherit);
+}
+
+.pv-hero h1 {
+  margin-bottom: 10px;
+  font-size: var(--pv-title-size, 30px);
+  color: var(--pv-ink, inherit);
+}
+
+.pv-hero p {
+  margin: 0 0 18px;
+  opacity: 0.92;
+}
+
+.pv-btn {
+  display: inline-block;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--pv-accent, #2f6bff);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pv-btn--solid {
+  background: var(--pv-accent, #2f6bff);
+  color: #fff;
+}
+
+.pv-section {
+  padding: var(--pv-pad-t, var(--pv-pad-y, 22px)) var(--pv-pad-r, var(--pv-pad-x, 24px)) var(--pv-pad-b, var(--pv-pad-y, 22px)) var(--pv-pad-l, var(--pv-pad-x, 24px));
+  margin: var(--pv-mar-t, var(--pv-mar-y, 0)) var(--pv-mar-r, var(--pv-mar-x, 0)) var(--pv-mar-b, var(--pv-mar-y, 0)) var(--pv-mar-l, var(--pv-mar-x, 0));
+}
+
+.pv-section h3 {
+  margin-bottom: 12px;
+  font-size: var(--pv-title-size, 17px);
+}
+
+/* 个人信息：组件自带内边距，外层不再叠加 pv-section 的默认留白 */
+.pv-profile-wrap {
+  padding: var(--pv-pad-t, var(--pv-pad-y, 0)) var(--pv-pad-r, var(--pv-pad-x, 0)) var(--pv-pad-b, var(--pv-pad-y, 0)) var(--pv-pad-l, var(--pv-pad-x, 0));
+}
+
+.pv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pv-card {
+  padding: 14px;
+  border: 1px solid var(--pv-border, #eef1f6);
+  border-radius: 10px;
+}
+
+.pv-card p {
+  margin: 6px 0 0;
+  color: var(--pv-muted, #6b7280);
+  font-size: var(--pv-text-size, 13px);
+}
+
+.pv-muted {
+  color: var(--pv-muted, #6b7280);
+  font-size: var(--pv-text-size, 13px);
+}
+
+.pv-rich {
+  white-space: pre-wrap;
+  color: var(--pv-ink, inherit);
+}
+
+.pv-img {
+  display: block;
+  width: 100%;
+  height: var(--pv-height, auto);
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  object-fit: cover;
+}
+
+.pv-img-empty,
+.pv-gallery-empty {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  background: var(--pv-surface-soft, #f1f5f9);
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.pv-divider {
+  padding-left: 24px;
+  padding-right: 24px;
+}
+
+.pv-divider-line {
+  display: block;
+  width: 100%;
+}
+
+.pv-image-item {
+  margin: 0;
+}
+
+.pv-image-item figcaption {
+  padding: 6px 2px 0;
+  font-size: var(--pv-text-size, 12px);
+  color: var(--pv-muted, #6b7280);
+}
+
+.pv-image-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pv-slider {
+  position: relative;
+}
+
+.pv-slider__dots {
+  position: absolute;
+  right: 0;
+  bottom: 10px;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.pv-slider__dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 60%);
+}
+
+.pv-slider__dots span.is-active {
+  width: 16px;
+  background: #fff;
+}
+
+.pv-mix {
+  display: grid;
+  gap: 8px;
+  grid-auto-rows: 150px;
+}
+
+.pv-mix figure {
+  position: relative;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.pv-mix img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pv-mix figcaption {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 4px 8px;
+  background: rgb(15 23 42 / 45%);
+  color: #fff;
+  font-size: var(--pv-text-size, 12px);
+}
+
+.pv-mix.is-left1right2 {
+  grid-template-columns: 2fr 1fr;
+}
+
+.pv-mix.is-left1right2 > :nth-child(1) {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+
+.pv-mix.is-left1right2 > :nth-child(2) {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.pv-mix.is-left1right2 > :nth-child(3) {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.pv-mix.is-left2right1 {
+  grid-template-columns: 1fr 2fr;
+}
+
+.pv-mix.is-left2right1 > :nth-child(1) {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.pv-mix.is-left2right1 > :nth-child(2) {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.pv-mix.is-left2right1 > :nth-child(3) {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.pv-mix.is-top1bottom2 {
+  grid-template-columns: 1fr 1fr;
+}
+
+.pv-mix.is-top1bottom2 > :nth-child(1) {
+  grid-column: 1 / span 2;
+  grid-row: 1;
+}
+
+.pv-mix.is-top1bottom2 > :nth-child(2) {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.pv-mix.is-top1bottom2 > :nth-child(3) {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.pv-mix.is-top2bottom1 {
+  grid-template-columns: 1fr 1fr;
+}
+
+.pv-mix.is-top2bottom1 > :nth-child(1) {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.pv-mix.is-top2bottom1 > :nth-child(2) {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.pv-mix.is-top2bottom1 > :nth-child(3) {
+  grid-column: 1 / span 2;
+  grid-row: 2;
+}
+
+.pv-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.pv-gallery figure {
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--pv-border, #eef1f6);
+  border-radius: 10px;
+  background: var(--pv-surface-soft, #f8fafc);
+}
+
+.pv-gallery img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+
+.pv-gallery figcaption {
+  padding: 6px 8px;
+  font-size: var(--pv-text-size, 12px);
+  color: var(--pv-ink, inherit);
+}
+
+.pv-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pv-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--pv-border, #e2e8f0);
+  border-radius: 999px;
+  font-size: var(--pv-text-size, 12px);
+  color: var(--pv-ink, inherit);
+}
+
+.pv-tab__icon {
+  font-size: 15px;
+  color: var(--pv-accent, var(--cs-brand, #2f6bff));
+}
+
+/* 快捷导航：一行一个 / 一行多个 */
+.pv-tabs.is-list {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.pv-tabs.is-grid2,
+.pv-tabs.is-grid3,
+.pv-tabs.is-grid4 {
+  display: grid;
+  gap: 10px;
+}
+
+.pv-tabs.is-grid2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.pv-tabs.is-grid3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.pv-tabs.is-grid4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.pv-tabs.is-list .pv-tab,
+.pv-tabs.is-grid2 .pv-tab,
+.pv-tabs.is-grid3 .pv-tab,
+.pv-tabs.is-grid4 .pv-tab {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--pv-surface, #fff);
+}
+
+.pv-tabs.is-grid3 .pv-tab,
+.pv-tabs.is-grid4 .pv-tab {
+  justify-content: center;
+  padding: 12px 8px;
+}
+
+/* 关闭边框时不显示分割线 */
+.pv-tabs.is-borderless .pv-tab {
+  border-color: transparent;
+}
+
+/* 一行一个：行间下划线分隔，去掉卡片底色与圆角 */
+.pv-tabs.is-list .pv-tab {
+  padding: 12px 2px;
+  border: none;
+  border-bottom: 1px solid var(--pv-border, #e2e8f0);
+  border-radius: 0;
+  background: transparent;
+}
+
+.pv-tabs.is-list .pv-tab:last-child {
+  border-bottom-color: transparent;
+}
+
+/* 一行一个时右侧更多箭头 */
+.pv-tabs.is-list .pv-tab__arrow {
+  margin-left: auto;
+  color: inherit;
+  font-size: 15px;
+  opacity: 0.4;
+}
+
+.pv-tabs.is-list .pv-tab__label {
+  flex: 1;
+  min-width: 0;
+}
+
+.pv-faq p {
+  margin: 4px 0 12px;
+  color: var(--pv-muted, #6b7280);
+  font-size: var(--pv-text-size, 13px);
+}
+
+.pv-stats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.pv-stat {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--pv-surface-soft, #f8fafc);
+  text-align: center;
+}
+
+.pv-stat strong {
+  display: block;
+  font-size: var(--pv-title-size, 20px);
+  color: var(--pv-accent, #2f6bff);
+}
+
+.pv-stat span {
+  font-size: var(--pv-text-size, 12px);
+  color: var(--pv-muted, #6b7280);
+}
+
+.pv-brand {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pv-brand-item {
+  padding: 12px 16px;
+  border: 1px solid var(--pv-border, #eef1f6);
+  border-radius: 10px;
+  font-size: var(--pv-text-size, 12px);
+  color: var(--pv-ink, inherit);
+}
+
+.pv-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: var(--pv-mar-t, var(--pv-mar-y, 12px)) var(--pv-mar-r, var(--pv-mar-x, 24px)) var(--pv-mar-b, var(--pv-mar-y, 12px)) var(--pv-mar-l, var(--pv-mar-x, 24px));
+  padding: var(--pv-pad-t, var(--pv-pad-y, 10px)) var(--pv-pad-r, var(--pv-pad-x, 14px)) var(--pv-pad-b, var(--pv-pad-y, 10px)) var(--pv-pad-l, var(--pv-pad-x, 14px));
+  border-radius: 10px;
+  background: var(--pv-bg, transparent);
+  color: var(--pv-ink, #b45309);
+  font-size: var(--pv-text-size, 12px);
+}
+
+.pv-notice span {
+  flex: 1;
+}
+
+.pv-countdown {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: var(--pv-mar-t, var(--pv-mar-y, 12px)) var(--pv-mar-r, var(--pv-mar-x, 24px)) var(--pv-mar-b, var(--pv-mar-y, 12px)) var(--pv-mar-l, var(--pv-mar-x, 24px));
+  padding: var(--pv-pad-t, var(--pv-pad-y, 18px)) var(--pv-pad-r, var(--pv-pad-x, 18px)) var(--pv-pad-b, var(--pv-pad-y, 18px)) var(--pv-pad-l, var(--pv-pad-x, 18px));
+  border-radius: 16px;
+  background: var(--pv-bg, transparent);
+  color: var(--pv-ink, #fff);
+}
+
+.pv-countdown p {
+  margin: 4px 0 0;
+  color: var(--pv-muted, #b9c6d8);
+  font-size: var(--pv-text-size, 12px);
+}
+
+.pv-clock {
+  display: flex;
+  gap: 8px;
+}
+
+.pv-clock-cell {
+  min-width: 46px;
+  padding: 6px 4px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 12%);
+  text-align: center;
+}
+
+.pv-clock-cell strong {
+  display: block;
+  font-size: var(--pv-title-size, 18px);
+}
+
+.pv-clock-cell span {
+  font-size: var(--pv-text-size, 11px);
+  color: var(--pv-muted, #b9c6d8);
+}
+
+.pv-countdown-done {
+  font-size: var(--pv-text-size, 12px);
+  color: var(--pv-muted, #b9c6d8);
+}
+
+.pv-coupon {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: var(--pv-mar-t, var(--pv-mar-y, 12px)) var(--pv-mar-r, var(--pv-mar-x, 24px)) var(--pv-mar-b, var(--pv-mar-y, 12px)) var(--pv-mar-l, var(--pv-mar-x, 24px));
+  padding: var(--pv-pad-t, var(--pv-pad-y, 14px)) var(--pv-pad-r, var(--pv-pad-x, 16px)) var(--pv-pad-b, var(--pv-pad-y, 14px)) var(--pv-pad-l, var(--pv-pad-x, 16px));
+  border: 1px dashed #f4b183;
+  border-radius: 14px;
+  background: var(--pv-bg, transparent);
+}
+
+.pv-coupon-amount {
+  padding-right: 12px;
+  border-right: 1px dashed #f4b183;
+  text-align: center;
+}
+
+.pv-coupon-amount strong {
+  display: block;
+  font-size: var(--pv-title-size, 22px);
+  color: var(--pv-ink, #e26a00);
+}
+
+.pv-coupon-amount span {
+  font-size: var(--pv-text-size, 11px);
+  color: var(--pv-muted, #a16207);
+}
+
+.pv-coupon-body {
+  flex: 1;
+}
+
+.pv-coupon-body h4 {
+  font-size: var(--pv-title-size, 14px);
+}
+
+.pv-coupon-body p {
+  margin: 4px 0 0;
+  font-size: var(--pv-text-size, 12px);
+  color: var(--pv-muted, #a16207);
+}
+
+.pv-coupon-body code {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: #ffe7cf;
+  color: #b45309;
+  font-size: 11px;
+}
+
+.pv-coupon .pv-btn {
+  padding: 6px 12px;
+  background: #e26a00;
+  color: #fff;
+  font-size: 12px;
+}
+
+.pv-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: var(--pv-pad-t, var(--pv-pad-y, 22px)) var(--pv-pad-r, var(--pv-pad-x, 24px)) var(--pv-pad-b, var(--pv-pad-y, 22px)) var(--pv-pad-l, var(--pv-pad-x, 24px));
+  margin: var(--pv-mar-t, var(--pv-mar-y, 0)) var(--pv-mar-r, var(--pv-mar-x, 0)) var(--pv-mar-b, var(--pv-mar-y, 0)) var(--pv-mar-l, var(--pv-mar-x, 0));
+  background: var(--pv-bg, transparent);
+}
+
+.pv-video {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  background: #0f172a;
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.pv-contact {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: var(--pv-mar-t, var(--pv-mar-y, 12px)) var(--pv-mar-r, var(--pv-mar-x, 24px)) var(--pv-mar-b, var(--pv-mar-y, 12px)) var(--pv-mar-l, var(--pv-mar-x, 24px));
+  padding: var(--pv-pad-t, var(--pv-pad-y, 18px)) var(--pv-pad-r, var(--pv-pad-x, 18px)) var(--pv-pad-b, var(--pv-pad-y, 18px)) var(--pv-pad-l, var(--pv-pad-x, 18px));
+  border-radius: 16px;
+  background: var(--pv-bg, transparent);
+}
+
+.pv-contact p {
+  margin: 4px 0 0;
+  font-size: var(--pv-text-size, 12px);
+  color: var(--pv-muted, #6b7280);
+}
+
+.pv-contact .pv-btn {
+  align-self: flex-start;
+}
+
+.pv-unknown {
+  margin: 12px 24px;
+  padding: 18px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  color: #94a3b8;
+  font-size: 12px;
+  text-align: center;
+}
+
+.pv-universal.is-split {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 18px;
+  align-items: center;
+}
+
+.pv-universal__main {
+  min-width: 0;
+}
+
+.pv-universal__main .pv-btn {
+  margin-top: 10px;
+}
+
+.pv-universal__img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  object-fit: cover;
+}
+
+.pv-universal__grid {
+  margin-top: 14px;
+}
+
+.pv-card__img {
+  width: 100%;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.pv-text {
+  margin: 8px 0 0;
+  color: var(--pv-muted, #4b5563);
+  white-space: pre-wrap;
+}
+
+.pv-html {
+  overflow: hidden;
+}
+
+.pv-html :deep(img) {
+  max-width: 100%;
+}
+
+/* 组件展示样式变体 */
+.pv-hero.is-center {
+  text-align: center;
+}
+
+.pv-grid.is-grid3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.pv-grid.is-grid4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.pv-grid.is-list {
+  grid-template-columns: 1fr;
+}
+
+.pv-gallery.is-grid3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.pv-gallery.is-grid4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.pv-gallery.is-stack {
+  grid-template-columns: 1fr;
+}
+
+.pv-tabs.is-line .pv-tab {
+  border-color: transparent;
+  border-bottom: 2px solid var(--pv-border, #e2e8f0);
+  border-radius: 0;
+}
+
+.pv-tabs.is-block .pv-tab {
+  border-radius: 6px;
+}
+
+/* 快捷导航吸顶：滚动到顶部时固定在画布顶部。 */
+.pv-section.is-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--pv-bg, transparent);
+}
+
+.pv-faq.is-card {
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--pv-border, #eef1f6);
+  border-radius: 10px;
+}
+
+.pv-faq.is-card p {
+  margin-bottom: 0;
+}
+
+.pv-stats.is-grid3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.pv-stats.is-grid4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.pv-brand.is-row {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+.pv-brand.is-row .pv-brand-item {
+  flex: 0 0 auto;
+}
+
+.pv-notice.is-card {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.pv-countdown.is-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pv-countdown.is-row > div:first-child {
+  flex: 1;
+}
+
+.pv-coupon.is-column {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.pv-coupon.is-column .pv-coupon-amount {
+  padding-right: 0;
+  padding-bottom: 10px;
+  border-right: none;
+  border-bottom: 1px dashed #f4b183;
+  text-align: left;
+}
+
+.pv-coupon.is-column .pv-btn {
+  align-self: flex-start;
+}
+
+.pv-cta.is-center {
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.pv-cta.is-column {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.pv-contact.is-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pv-contact.is-row .pv-btn {
+  align-self: center;
+}
+
+/* 顶部导航 */
+.pv-navbar {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin: var(--pv-mar-t, var(--pv-mar-y, 0)) var(--pv-mar-r, var(--pv-mar-x, 0)) var(--pv-mar-b, var(--pv-mar-y, 0)) var(--pv-mar-l, var(--pv-mar-x, 0));
+  padding: var(--pv-pad-t, var(--pv-pad-y, 14px)) var(--pv-pad-r, var(--pv-pad-x, 32px)) var(--pv-pad-b, var(--pv-pad-y, 14px)) var(--pv-pad-l, var(--pv-pad-x, 32px));
+  background: var(--pv-bg, transparent);
+  color: var(--pv-ink, inherit);
+  border-bottom: 1px solid var(--pv-border, #f5f5f5);
+}
+
+.pv-navbar.is-dark {
+  background: var(--pv-bg, transparent);
+  color: var(--pv-ink, #f8fafc);
+  border-bottom-color: var(--pv-border, rgba(255, 255, 255, 0.08));
+}
+
+/* 吸顶时保持较低层级，避免盖住编辑区选中框与操作按钮。 */
+.pv-navbar.is-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+/* 开启滚动固定后：顶部保持透明，滚动后切换为设定的背景色。 */
+.pv-navbar.is-scrollable {
+  background: var(--pv-bg, transparent);
+  transition: background-color 0.2s ease;
+}
+
+.pv-navbar.is-dark.is-scrollable {
+  background: var(--pv-bg, transparent);
+}
+
+.pv-navbar.is-scrollable.is-scrolled {
+  /* 未单独设置滚动背景时跟随页面配色底色，避免滚动后突然变成白色。 */
+  background: var(--pv-sticky-bg, var(--pv-page-bg, #ffffff));
+  border-bottom-color: var(--pv-border, #f5f5f5);
+}
+
+/* 滚动后的投影只显示在导航下方，用底部渐变代替四周泛光的 box-shadow。 */
+.pv-navbar.is-sticky.is-scrollable.is-scrolled::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 10px;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.16), rgba(15, 23, 42, 0));
+  pointer-events: none;
+}
+
+.pv-navbar.is-dark.is-scrollable.is-scrolled {
+  background: var(--pv-sticky-bg, var(--pv-page-bg, #0f172a));
+  border-bottom-color: var(--pv-border, rgba(255, 255, 255, 0.08));
+}
+
+.pv-navbar__links span:hover {
+  color: var(--pv-ink, inherit);
+}
+
+.pv-navbar__brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pv-navbar__logo {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.pv-navbar__links {
+  display: flex;
+  flex: 1;
+  gap: 20px;
+  margin-left: 12px;
+}
+
+.pv-navbar__links span {
+  font-size: var(--pv-text-size, 13px);
+  color: var(--pv-muted, #475569);
+  white-space: nowrap;
+}
+
+.pv-navbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pv-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--pv-surface-soft, #f1f5f9);
+  color: var(--pv-ink, inherit);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pv-action.is-primary {
+  background: var(--pv-accent, #2f6bff);
+  color: #ffffff;
+}
+
+.pv-action.is-icon,
+.pv-action.is-image {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.pv-action.is-iconText,
+.pv-action.is-imageText {
+  gap: 6px;
+}
+
+.pv-action.is-imageText .pv-action__avatar {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.pv-action .el-icon {
+  font-size: 16px;
+}
+
+.pv-action__avatar {
+  display: block;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  max-width: 22px;
+  max-height: 22px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+/* AI 创作区 */
+.pv-ai {
+  margin: var(--pv-mar-t, var(--pv-mar-y, 0)) var(--pv-mar-r, var(--pv-mar-x, 0)) var(--pv-mar-b, var(--pv-mar-y, 0)) var(--pv-mar-l, var(--pv-mar-x, 0));
+  padding: var(--pv-pad-t, var(--pv-pad-y, 56px)) var(--pv-pad-r, var(--pv-pad-x, 32px)) var(--pv-pad-b, var(--pv-pad-y, 56px)) var(--pv-pad-l, var(--pv-pad-x, 32px));
+}
+
+.pv-ai h2 {
+  margin: 0 0 18px;
+  font-size: var(--pv-title-size, 24px);
+  text-align: center;
+}
+
+.pv-ai__box {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid var(--pv-border, #e8eefb);
+  border-radius: 18px;
+  background: var(--pv-surface, #ffffff);
+  box-shadow: 0 18px 50px rgba(47, 107, 255, 0.12);
+}
+
+.pv-ai__modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.pv-ai__mode {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--pv-surface-soft, #f1f5f9);
+  color: var(--pv-muted, #475569);
+  font-size: 13px;
+}
+
+.pv-ai__mode.is-active {
+  background: var(--pv-accent, #2f6bff);
+  color: #ffffff;
+}
+
+.pv-ai__input {
+  min-height: 84px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--pv-surface-soft, #f8fafc);
+  color: #94a3b8;
+  font-size: 14px;
+}
+
+.pv-ai__footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.pv-ai__attach {
+  font-size: 12px;
+  color: var(--pv-muted, #475569);
+}
+
+.pv-ai__hint {
+  flex: 1;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.pv-ai__submit {
+  padding: 10px 22px;
+  border-radius: 10px;
+  background: var(--pv-accent, #2f6bff);
+  color: #ffffff;
+  font-size: 14px;
+}
+
+/* 快捷入口 */
+.pv-entries__title {
+  margin: 0 0 12px;
+  font-size: var(--pv-title-size, 16px);
+}
+
+.pv-entries {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pv-entries.is-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.pv-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--pv-border, #eef1f6);
+  border-radius: 999px;
+  background: var(--pv-surface, #ffffff);
+  color: var(--pv-ink, inherit);
+  font-size: 13px;
+}
+
+.pv-entries.is-grid .pv-entry {
+  padding: 12px;
+  border-radius: 12px;
+}
+
+.pv-entry__icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.pv-entry__icon-svg {
+  font-size: 20px;
+  color: var(--pv-brand, #2f6bff);
+}
+
+.pv-card__icon {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 20px;
+  color: var(--pv-brand, #2f6bff);
+}
+
+/* 作品瀑布流 */
+.pv-masonry__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.pv-masonry__head h3 {
+  margin: 0;
+  font-size: var(--pv-title-size, 20px);
+}
+
+.pv-masonry__filters {
+  display: flex;
+  gap: 8px;
+}
+
+.pv-masonry__filter {
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--pv-muted, #64748b);
+  font-size: 13px;
+}
+
+.pv-masonry__filter.is-active {
+  background: var(--pv-accent, #2f6bff);
+  color: #ffffff;
+}
+
+.pv-masonry {
+  column-gap: 12px;
+}
+
+.pv-masonry__item {
+  position: relative;
+  margin: 0 0 12px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #eef2f7;
+  break-inside: avoid;
+}
+
+.pv-masonry__item img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.pv-masonry__empty {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #eef2ff, #e0f2fe);
+  color: #93a4bd;
+  font-size: 12px;
+}
+
+.pv-masonry__item figcaption {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px;
+  background: linear-gradient(transparent, rgba(15, 23, 42, 0.65));
+  color: #ffffff;
+}
+
+/* 应用中心：图标 / 标题 / 上图下标题 / 左图右标题 */
+.pv-apps-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 10px;
+}
+
+.pv-app-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 14px 8px;
+  border: 1px solid var(--pv-border, #e2e8f0);
+  border-radius: 12px;
+  background: var(--pv-surface, #fff);
+}
+
+.pv-app-tile__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--pv-accent, #2f6bff);
+  color: #fff;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.pv-app-tile__icon.is-1 {
+  background: #7c4dff;
+}
+
+.pv-app-tile__icon.is-2 {
+  background: #f4623a;
+}
+
+.pv-app-tile__icon.is-3 {
+  background: #15a06e;
+}
+
+.pv-app-tile strong {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--pv-ink, inherit);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pv-apps-grid {
+  display: grid;
+  /* 每行显示列数由装修配置下发，默认三列。 */
+  grid-template-columns: repeat(var(--pv-apps-cols, 3), minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* 按分组显示：分组标题 + 组内网格 */
+.pv-apps-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.pv-apps-group__title {
+  margin: 0 0 10px;
+  color: var(--pv-muted, #64748b);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pv-app-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--pv-border, #e2e8f0);
+  border-radius: 12px;
+  background: var(--pv-surface, #fff);
+}
+
+.pv-app-card__cover,
+.pv-app-row__cover {
+  border-radius: 9px;
+  background: linear-gradient(135deg, #dbe7ff, #eef2ff);
+}
+
+.pv-app-card__cover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  color: var(--pv-accent, #2f6bff);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.pv-app-card__cover.is-1,
+.pv-app-row__cover.is-1 {
+  background: linear-gradient(135deg, #e9dcff, #f4edff);
+}
+
+.pv-app-card__cover.is-2,
+.pv-app-row__cover.is-2 {
+  background: linear-gradient(135deg, #ffe3d6, #fff2ec);
+}
+
+.pv-app-card__cover.is-3,
+.pv-app-row__cover.is-3 {
+  background: linear-gradient(135deg, #d6f5e3, #edfbf3);
+}
+
+.pv-app-card strong,
+.pv-app-row__body strong {
+  color: var(--pv-ink, inherit);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pv-app-card p,
+.pv-app-row__body p {
+  margin: 0;
+  overflow: hidden;
+  color: var(--pv-muted, #94a3b8);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pv-apps-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pv-app-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border: 1px solid var(--pv-border, #e2e8f0);
+  border-radius: 12px;
+  background: var(--pv-surface, #fff);
+}
+
+.pv-app-row__cover {
+  width: 52px;
+  height: 52px;
+  flex: none;
+}
+
+.pv-app-row__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pv-app-row__arrow {
+  color: #cbd5e1;
+  font-size: 16px;
+}
+
+.pv-apps__hint {
+  margin: 10px 0 0;
+  font-size: 11px;
+}
+
+/* 个人信息：居中大头像 / 左侧卡片 / 封面大图 / 极简一行 */
+.pv-profile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 12px 8px;
+}
+
+.pv-profile.is-center .pv-profile__body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.pv-profile__avatar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 96px;
+  height: 96px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--pv-accent, #ffbfa0);
+  box-shadow: 0 10px 24px rgb(15 23 42 / 12%);
+  color: #fff;
+  font-size: 38px;
+}
+
+.pv-profile__avatar.is-sm {
+  width: 56px;
+  height: 56px;
+  border-width: 2px;
+  box-shadow: none;
+  font-size: 24px;
+}
+
+.pv-profile__body strong {
+  color: inherit;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.pv-profile__body p {
+  margin: 0;
+  color: inherit;
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.pv-profile.is-card,
+.pv-profile.is-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--pv-border, #e2e8f0);
+  border-radius: 14px;
+  background: var(--pv-surface, #fff);
+}
+
+.pv-profile.is-row {
+  padding: 10px 4px;
+  border: none;
+  background: transparent;
+}
+
+/* 卡片表面色跟随页面配色，文字继承页面文字色 */
+.pv-profile.is-card {
+  color: inherit;
+}
+
+.pv-profile.is-card .pv-profile__body p {
+  color: var(--pv-muted, #8a7f74);
+  opacity: 1;
+}
+
+.pv-profile.is-card .pv-profile__body,
+.pv-profile.is-row .pv-profile__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pv-profile.is-card .pv-profile__body strong,
+.pv-profile.is-row .pv-profile__body strong {
+  font-size: 15px;
+}
+
+.pv-profile__arrow {
+  color: inherit;
+  font-size: 16px;
+  opacity: 0.35;
+}
+
+/* 主色横幅：头像在左，昵称与统计在右，整条主色背景 */
+.pv-profile.is-banner {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--pv-accent, #f4623a), rgb(15 23 42 / 25%));
+  color: #fff;
+}
+
+.pv-profile.is-banner .pv-profile__avatar {
+  width: 64px;
+  height: 64px;
+  border-color: rgb(255 255 255 / 45%);
+  background: rgb(255 255 255 / 22%);
+  box-shadow: none;
+  font-size: 26px;
+}
+
+.pv-profile.is-banner .pv-profile__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pv-profile.is-banner .pv-profile__body p {
+  opacity: 0.78;
+}
+
+.pv-profile.is-cover {
+  position: relative;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 0 0 14px;
+  overflow: hidden;
+  border-radius: 16px;
+}
+
+.pv-profile__cover {
+  display: block;
+  width: 100%;
+  height: 120px;
+  background: linear-gradient(135deg, var(--pv-accent, #ffb38a), rgb(15 23 42 / 22%));
+}
+
+.pv-profile.is-cover .pv-profile__avatar {
+  width: 76px;
+  height: 76px;
+  margin: -38px 0 0 16px;
+  font-size: 30px;
+}
+
+.pv-profile.is-cover .pv-profile__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 16px;
+}
+
+.pv-profile.is-cover .pv-profile__body strong {
+  font-size: 16px;
+}
+
+.pv-profile__points {
+  margin-top: 12px;
+  padding: 16px;
+  border: 1px solid var(--pv-border, #eef1f6);
+  border-radius: 16px;
+  background: var(--pv-surface, #fff);
+  box-shadow: 0 8px 24px rgb(15 23 42 / 6%);
+  color: inherit;
+}
+
+.pv-profile__points-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pv-profile__points-label {
+  display: block;
+  color: var(--pv-muted, #8a7f74);
+  font-size: 12px;
+}
+
+.pv-profile__points-head strong {
+  color: var(--pv-accent, #f4623a);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.pv-profile__points-head strong small {
+  margin-left: 2px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pv-profile__btn {
+  flex: none;
+  padding: 10px 22px;
+  border-radius: 999px;
+  background: var(--pv-accent, #f4623a);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pv-profile__member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--pv-border, #f3f4f6);
+  color: var(--pv-muted, #8a7f74);
+  font-size: 12px;
+}
+
+.pv-profile__member em {
+  color: var(--pv-accent, #f4623a);
+  font-style: normal;
+}
+
+/* 点数卡片：居中排列 */
+.pv-profile__points.is-center {
+  text-align: center;
+}
+
+.pv-profile__points.is-center .pv-profile__points-head {
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+}
+
+.pv-profile__points.is-center .pv-profile__btn {
+  width: 100%;
+  text-align: center;
+}
+
+.pv-profile__points.is-center .pv-profile__member {
+  justify-content: center;
+}
+
+/* 点数卡片：简约横条，无卡片底色 */
+.pv-profile__points.is-split {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+}
+
+.pv-profile__points.is-split .pv-profile__points-label {
+  color: inherit;
+  opacity: 0.6;
+}
+
+.pv-profile__points.is-split .pv-profile__member {
+  display: none;
+}
+
+/* 点数卡片：双列卡片（点数 + 会员） */
+.pv-profile__points.is-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.pv-profile__points.is-grid .pv-profile__points-head,
+.pv-profile__points.is-grid .pv-profile__member {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--pv-border, #eef1f6);
+  border-radius: 14px;
+  background: var(--pv-surface, #fff);
+}
+
+.pv-profile__points.is-grid .pv-profile__points-head strong {
+  font-size: 26px;
+}
+
+.pv-profile__points.is-grid .pv-profile__btn {
+  width: 100%;
+  text-align: center;
+}
+
+.pv-assets {
+  display: grid;
+  /* 每行显示列数由装修配置下发，默认三列。 */
+  grid-template-columns: repeat(var(--pv-assets-cols, 3), minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* 资产的多种展示样式：宫格列数由配置控制，横向滑动与一行一个单独排布 */
+.pv-assets.is-row {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scroll-snap-type: x proximity;
+}
+
+.pv-assets.is-row .pv-assets__item {
+  flex: 0 0 132px;
+  scroll-snap-align: start;
+}
+
+.pv-assets.is-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pv-assets.is-list .pv-assets__item {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 7px;
+  border: 1px solid var(--pv-border, #e9eef6);
+  border-radius: 12px;
+  background: var(--pv-surface, #fff);
+}
+
+.pv-assets.is-list .pv-assets__thumb {
+  grid-row: 1 / span 2;
+  width: 76px;
+}
+
+.pv-assets.is-list .pv-assets__item figcaption {
+  margin-top: 0;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+@media (max-width: 640px) {
+  /* 窄屏最多两列；显式配置为一列时保持一列。 */
+  .pv-assets.is-multi {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.pv-assets__item {
+  margin: 0;
+  min-width: 0;
+}
+
+.pv-assets__thumb {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  border: 1px solid var(--pv-border, #e2e8f0);
+  border-radius: 12px;
+  background: linear-gradient(135deg, #eef2ff, #f8fafc);
+}
+
+.pv-assets__thumb.is-video {
+  background: linear-gradient(135deg, #e0f2fe, #f8fafc);
+}
+
+.pv-assets__thumb.is-audio {
+  background: linear-gradient(135deg, #fef3c7, #f8fafc);
+}
+
+.pv-assets__thumb.is-digital {
+  background: linear-gradient(135deg, #e6dcff, #f8fafc);
+}
+
+.pv-assets__kind {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  /* 图片上的角标固定深底白字，不随页面配色变化，暗色下也清晰。 */
+  background: rgb(15 23 42 / 62%);
+  color: #ffffff;
+  font-size: 10px;
+}
+
+.pv-assets__item figcaption {
+  margin-top: 6px;
+  overflow: hidden;
+  color: var(--pv-ink, inherit);
+  font-size: var(--pv-text-size, 12px);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pv-assets__item small {
+  display: block;
+  color: var(--pv-muted, #94a3b8);
+  font-size: 11px;
+}
+
+.pv-assets__hint {
+  margin: 10px 0 0;
+  color: var(--pv-muted, #94a3b8);
+  font-size: 11px;
+}
+
+.pv-masonry.is-list {
+  column-count: auto;
+  gap: 12px;
+}
+
+.pv-masonry.is-list .pv-masonry__item {
+  margin: 0;
+}
+
+.pv-masonry.is-list .pv-masonry__item img,
+.pv-masonry.is-list .pv-masonry__empty {
+  height: auto;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+}
+
+/* 悬浮按钮：不占据页面布局高度 */
+.pv--float-host {
+  position: relative;
+  height: 0;
+  min-height: 0;
+}
+
+/* 底部标签栏：铺满屏幕底部并预留安全区，顶部一条可配置颜色的分割线。 */
+.pv--tabbar-host {
+  display: contents;
+}
+
+.pv-tabbar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 85;
+  display: flex;
+  align-items: center;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  background: var(--pv-tabbar-bg, var(--pv-surface, #fff));
+  border-top: 1px solid var(--pv-border, #eef1f6);
+}
+
+/* 装修画布内由画布浮层接管定位，组件自身不再做视口固定。 */
+.pv-tabbar.is-editing {
+  position: static;
+  width: 100%;
+}
+
+.pv-tabbar__item {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 0;
+  font-size: 11px;
+  color: #94a3b8;
+  text-decoration: none;
+}
+
+.pv-tabbar__item.is-active {
+  color: var(--pv-accent, var(--cs-brand, #2f6bff));
+}
+
+.pv-tabbar__icon {
+  font-size: 20px;
+}
+
+.pv-tabbar__img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+
+/* 侧边栏在浏览时固定在屏幕左侧；装修画布内由画布布局接管定位。 */
+.pv--sidebar-fixed {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+}
+
+.pv--sidebar-host .pv-sidebar {
+  height: var(--pv-height, 100%);
+  box-sizing: border-box;
+}
+
+.pv-float {
+  position: fixed;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-size: 14px;
+  color: var(--pv-ink, #ffffff);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  /* 未单独设置背景时使用页面主色，跟随页面配色方案。 */
+  background: var(--pv-bg, var(--pv-accent, #2f6bff));
+  border-radius: var(--pv-radius, 999px);
+  box-shadow: 0 10px 24px rgb(15 23 42 / 22%);
+}
+
+.pv-float.is-editing {
+  position: absolute;
+}
+
+.pv-float img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pv-float__icon {
+  font-size: 22px;
+}
+
+/* 侧边栏 */
+.pv-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: var(--pv-mar-t, var(--pv-mar-y, 0)) var(--pv-mar-r, var(--pv-mar-x, 0)) var(--pv-mar-b, var(--pv-mar-y, 0)) var(--pv-mar-l, var(--pv-mar-x, 0));
+  padding: var(--pv-pad-t, var(--pv-pad-y, 20px)) var(--pv-pad-r, var(--pv-pad-x, 16px)) var(--pv-pad-b, var(--pv-pad-y, 20px)) var(--pv-pad-l, var(--pv-pad-x, 16px));
+  min-height: var(--pv-height, auto);
+  background: var(--pv-bg, transparent);
+  color: var(--pv-ink, inherit);
+  border-right: 1px solid var(--pv-border, #eef1f6);
+  border-radius: var(--pv-radius, 0);
+}
+
+.pv-sidebar__head {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 0 6px 12px;
+}
+
+.pv-sidebar__title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  /* 给右侧收起按钮留出位置，避免标题文字被按钮压住。 */
+  padding-right: 34px;
+}
+
+.pv-sidebar__title-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  /* 与右侧 28px 的收起按钮同高，保证图标/文字与按钮垂直对齐。 */
+  min-height: 28px;
+  font-size: 13px;
+  color: var(--pv-muted, #94a3b8);
+}
+
+.pv-sidebar__title-content .el-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: 16px;
+}
+
+.pv-sidebar__title-img {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  object-fit: cover;
+}
+
+.pv-sidebar__toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--pv-muted, #94a3b8);
+  cursor: pointer;
+}
+
+.pv-sidebar__toggle:hover {
+  background: var(--pv-surface-soft, #f1f5f9);
+  color: var(--pv-accent, #2f6bff);
+}
+
+/* 收起后只保留图标；左右内边距收紧，菜单项按侧边栏宽度铺满。 */
+.pv-sidebar.is-collapsed {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.pv-sidebar.is-collapsed .pv-sidebar__head {
+  justify-content: center;
+  padding: 0 0 8px;
+}
+
+.pv-sidebar.is-collapsed .pv-sidebar__toggle {
+  position: static;
+}
+
+.pv-sidebar.is-collapsed .pv-sidebar__item {
+  justify-content: center;
+  width: 100%;
+  padding: 10px 0;
+}
+
+.pv-sidebar.is-collapsed .pv-sidebar__label {
+  display: none;
+}
+
+.pv-sidebar.is-collapsed .pv-sidebar__foot {
+  width: 100%;
+}
+
+.pv-sidebar.is-collapsed .pv-sidebar__foot .pv-action {
+  justify-content: center;
+  width: 100%;
+  padding: 10px 0;
+}
+
+.pv-sidebar.is-collapsed .pv-sidebar__foot .pv-action span {
+  display: none;
+}
+
+.pv-sidebar__menu {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pv-sidebar__foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 12px;
+}
+
+.pv-sidebar__foot .pv-action {
+  justify-content: flex-start;
+}
+
+.pv-sidebar__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--pv-muted, #475569);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.pv-sidebar__item:hover {
+  background: color-mix(in srgb, var(--pv-accent, #2f6bff) 12%, transparent);
+  color: var(--pv-accent, #2f6bff);
+}
+
+.pv-sidebar__item.is-active {
+  background: color-mix(in srgb, var(--pv-accent, #2f6bff) 18%, transparent);
+  color: var(--pv-accent, #2f6bff);
+  font-weight: 600;
+}
+
+.pv-sidebar__item .el-icon {
+  font-size: 16px;
+}
+
+.pv-sidebar.is-icon {
+  align-items: center;
+}
+
+.pv-sidebar.is-icon .pv-sidebar__head {
+  justify-content: center;
+  padding: 0 0 8px;
+}
+
+.pv-sidebar.is-icon .pv-sidebar__toggle {
+  position: static;
+}
+
+.pv-sidebar.is-icon .pv-sidebar__item {
+  justify-content: center;
+  width: 40px;
+  padding: 10px 0;
+}
+
+/* 页脚 */
+.pv-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 32px;
+  margin: var(--pv-mar-t, var(--pv-mar-y, 0)) var(--pv-mar-r, var(--pv-mar-x, 0)) var(--pv-mar-b, var(--pv-mar-y, 0)) var(--pv-mar-l, var(--pv-mar-x, 0));
+  padding: var(--pv-pad-t, var(--pv-pad-y, 32px)) var(--pv-pad-r, var(--pv-pad-x, 32px)) var(--pv-pad-b, var(--pv-pad-y, 32px)) var(--pv-pad-l, var(--pv-pad-x, 32px));
+  /* 页脚默认深色底，未单独设置背景时使用黑色。 */
+  background: var(--pv-bg, #000000);
+  color: var(--pv-ink, #e2e8f0);
+  /* 黑底上的次要文字由页脚文字色派生，避免继承页面配色后深灰看不清。 */
+  --pv-footer-muted: color-mix(in srgb, var(--pv-ink, #e2e8f0) 72%, transparent);
+}
+
+.pv-footer__brand {
+  flex: 1;
+  min-width: 180px;
+}
+
+.pv-footer__brand strong {
+  display: block;
+  margin-bottom: 8px;
+  font-size: var(--pv-title-size, 16px);
+  color: var(--pv-ink, #ffffff);
+}
+
+.pv-footer__brand p {
+  margin: 0;
+  font-size: var(--pv-text-size, 12px);
+  color: var(--pv-footer-muted, #94a3b8);
+}
+
+.pv-footer__links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--pv-text-size, 12px);
+  color: var(--pv-footer-muted, #94a3b8);
+}
+
+.pv-footer__meta {
+  text-align: right;
+  font-size: var(--pv-text-size, 12px);
+  color: var(--pv-footer-muted, #94a3b8);
+}
+
+.pv-footer__meta p {
+  margin: 0 0 6px;
+}
+
+/* 装修中设置的列表/按钮间距：仅在配置后覆盖，未配置沿用各物料默认间距。 */
+.pv--gap :is(
+  .pv-apps-grid,
+  .pv-apps-tiles,
+  .pv-apps-rows,
+  .pv-apps-groups,
+  .pv-apps-group,
+  .pv-grid,
+  .pv-tabs,
+  .pv-gallery,
+  .pv-stats,
+  .pv-brand,
+  .pv-faq,
+  .pv-entries,
+  .pv-assets,
+  .pv-tabbar,
+  .pv-ai__modes
+) {
+  gap: var(--pv-gap);
+}
+
+.pv--gap .pv-masonry {
+  column-gap: var(--pv-gap);
+}
+
+</style>

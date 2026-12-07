@@ -1,0 +1,15 @@
+apiVersion: v2
+name: chongsheng
+description: 崇胜AIGC 多租户 AI 应用中台（API / Worker / Scheduler / 控制台）
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - aigc
+  - multi-tenant
+  - saas
+home: https://github.com/chongsheng-aigc/chongsheng-aigc
+sources:
+  - https://github.com/chongsheng-aigc/chongsheng-aigc
+maintainers:
+  - name: chongsheng-aigc

@@ -1,0 +1,650 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="登录注册" />
+    <view class="head">
+      <view class="head-top">
+        <view class="logo"><text class="logo-text">CS</text></view>
+        <text class="site-name">{{ siteName() }}</text>
+      </view>
+      <text class="head-title">{{ mode === 'login' ? tr('欢迎回来') : tr('创建账号') }}</text>
+      <text class="head-sub">{{ tr('登录后即可使用全部 AI 创作能力') }}</text>
+    </view>
+
+    <view class="card">
+      <view class="switch">
+        <view :class="['switch-item', mode === 'login' ? 'switch-active' : '']" @click="setMode('login')">
+          <text :class="['switch-text', mode === 'login' ? 'switch-text-active' : '']">{{ tr('登录') }}</text>
+        </view>
+        <view v-if="canRegister()" :class="['switch-item', mode === 'register' ? 'switch-active' : '']" @click="setMode('register')">
+          <text :class="['switch-text', mode === 'register' ? 'switch-text-active' : '']">{{ tr('注册') }}</text>
+        </view>
+      </view>
+
+      <view v-if="!canRegister()" class="register-hint">
+        <text class="register-hint-text">{{ tr('注册暂未开放') }}</text>
+      </view>
+
+      <view class="field">
+        <text class="label">{{ accountLabel() }}</text>
+        <input class="input" v-model="identifier" :placeholder="accountPlaceholder()" />
+      </view>
+
+      <view v-if="mode === 'register'" class="field">
+        <text class="label">{{ tr('昵称') }}</text>
+        <input class="input" v-model="nickname" :placeholder="tr('选填，默认使用账号')" />
+      </view>
+
+      <view v-if="mode === 'register' && codeRequired()" class="field">
+        <text class="label">{{ tr('验证码') }}</text>
+        <view class="code-row">
+          <input class="input code-input" v-model="code" :placeholder="tr('请输入验证码')" maxlength="6" />
+          <view :class="['code-btn', countdown > 0 ? 'code-btn-disabled' : '']" @click="sendCode">
+            <text class="code-btn-text">{{ countdown > 0 ? (countdown + 's') : tr('获取验证码') }}</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="field">
+        <text class="label">{{ tr('密码') }}</text>
+        <input class="input" v-model="password" password :placeholder="tr('请输入密码（至少 6 位）')" />
+      </view>
+
+      <view v-if="mode === 'register'" class="field">
+        <text class="label">{{ tr('邀请码') }}</text>
+        <input class="input" v-model="inviteCode" :placeholder="tr('选填，填写后可获得邀请奖励')" />
+      </view>
+
+      <view class="agree-row" @click="toggleAgree">
+        <view :class="['check', agreed ? 'check-on' : '']">
+          <text v-if="agreed" class="check-mark">✓</text>
+        </view>
+        <view class="agree-copy">
+          <text class="agree-text">{{ tr('我已阅读并同意') }}</text>
+          <text class="agree-link" @click.stop="openAgreement('terms')">{{ tr('《用户协议》') }}</text>
+          <text class="agree-text">{{ tr('和') }}</text>
+          <text class="agree-link" @click.stop="openAgreement('privacy')">{{ tr('《隐私政策》') }}</text>
+        </view>
+      </view>
+
+      <view :class="['submit', loading ? 'submit-disabled' : '']" @click="submit">
+        <text class="submit-text">{{ loading ? tr('处理中…') : (mode === 'login' ? tr('登录') : tr('注册并登录')) }}</text>
+      </view>
+
+      <!-- #ifdef MP-WEIXIN -->
+      <button v-if="agreed" class="phone-btn" open-type="getPhoneNumber" @getphonenumber="onGetPhoneNumber">
+        <text class="phone-btn-text">{{ tr('手机号快捷登录') }}</text>
+      </button>
+      <button v-else class="phone-btn" @click="agreadTips">
+        <text class="phone-btn-text">{{ tr('手机号快捷登录') }}</text>
+      </button>
+      <!-- #endif -->
+
+      <!-- #ifdef APP -->
+      <view class="one-tap-btn" @click="startUniverify">
+        <text class="one-tap-text">{{ tr('本机号码一键登录') }}</text>
+      </view>
+      <!-- #endif -->
+
+      <view class="links">
+        <text v-if="mode === 'login'" class="link" @click="goForgot">{{ tr('忘记密码？') }}</text>
+        <text v-if="mode === 'register'" class="link" @click="setMode('login')">{{ tr('已有账号，去登录') }}</text>
+        <text class="link" @click="goBack">{{ tr('返回首页') }}</text>
+      </view>
+    </view>
+
+    <view class="tips">
+      <text class="tips-text">{{ tr('登录即表示你同意本站服务条款，账号仅用于本站内容创作。') }}</text>
+    </view>
+  </view>
+</template>
+
+<script>
+import { fetchSite, login, register, sendVerifyCode, wxPhoneLogin } from '../../utils/api.uts'
+import { saveAuth, setInviteCode, getInviteCode, getToken, removeKey } from '../../utils/storage.uts'
+import { STORAGE_INVITE } from '../../utils/config.uts'
+import { isTabPage, toast } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+export default {
+  data() {
+    return {
+      mode: 'login',
+      site: null as any,
+      identifier: '',
+      password: '',
+      nickname: '',
+      code: '',
+      inviteCode: '',
+      agreed: false,
+      loading: false,
+      countdown: 0,
+      timer: 0 as any,
+      redirect: '',
+      inviteFromQuery: false,
+      // APP 一键登录：本次进入页面只自动拉起一次，失败后可由按钮手动重试。
+      univerifyTried: false,
+    }
+  },
+  onLoad(options: any) {
+    if (options != null) {
+      const mode = options.mode != null ? '' + options.mode : ''
+      if (mode == 'register') this.mode = 'register'
+      const invite = options.invite != null ? '' + options.invite : ''
+      if (invite != '') {
+        setInviteCode(invite)
+        this.inviteFromQuery = true
+      }
+      const inviteCodeOpt = options.inviteCode != null ? '' + options.inviteCode : ''
+      if (inviteCodeOpt != '') {
+        setInviteCode(inviteCodeOpt)
+        this.inviteFromQuery = true
+      }
+      const redirect = options.redirect != null ? '' + options.redirect : ''
+      if (redirect != '') this.redirect = decodeURIComponent(redirect)
+    }
+    this.inviteCode = getInviteCode()
+    if (this.inviteFromQuery && this.canRegister()) this.mode = 'register'
+    if (getToken() != '') {
+      this.goBack()
+      return
+    }
+    this.loadSite()
+    // #ifdef APP
+    this.autoUniverify()
+    // #endif
+  },
+  onUnload() {
+    if (this.timer != 0) clearInterval(this.timer)
+  },
+  methods: {
+	agreadTips(){
+	  toast(translate('请先阅读并同意协议'))
+	},
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    siteName(): string {
+      if (this.site == null) return translate('崇胜AIGC')
+      return this.site.title || this.site.name || translate('崇胜AIGC')
+    },
+    canRegister(): boolean {
+      if (this.site == null) return true
+      return this.site.allowRegister !== false
+    },
+    registerType(): string {
+      if (this.site == null) return 'phone'
+      return this.site.registerType || 'phone'
+    },
+    codeRequired(): boolean {
+      if (this.site == null) return false
+      return this.site.verifyCodeRequired === true
+    },
+    accountLabel(): string {
+      return this.mode === 'login' ? translate('账号') : (this.registerType() == 'email' ? translate('邮箱') : translate('手机号'))
+    },
+    accountPlaceholder(): string {
+      if (this.mode === 'login') return translate('手机号或邮箱')
+      return this.registerType() == 'email' ? translate('请输入邮箱') : translate('请输入手机号')
+    },
+    setMode(value: string) {
+      this.mode = value
+      this.code = ''
+    },
+    toggleAgree() {
+      this.agreed = !this.agreed
+    },
+    openAgreement(key: string) {
+      uni.navigateTo({ url: '/pages/agreement/index?key=' + key })
+    },
+    goForgot() {
+      uni.navigateTo({ url: '/pages/forgot/index' })
+    },
+    goBack() {
+      const pages = getCurrentPages()
+      if (pages.length > 1) {
+        uni.navigateBack()
+        return
+      }
+      uni.reLaunch({ url: '/pages/index/index' })
+    },
+    async loadSite() {
+      try {
+        this.site = await fetchSite()
+        const name = this.site.title || this.site.name
+        if (name != null && '' + name != '') uni.setNavigationBarTitle({ title: '' + name })
+        if (!this.canRegister() && this.mode === 'register') this.mode = 'login'
+      } catch (e) {
+        this.site = null
+      }
+    },
+    async sendCode() {
+      if (this.countdown > 0) return
+      const account = this.identifier.trim()
+      if (account == '') {
+        toast(this.registerType() == 'email' ? translate('请先输入邮箱') : translate('请先输入手机号'))
+        return
+      }
+      try {
+        await sendVerifyCode(account)
+        toast(translate('验证码已发送'))
+        this.countdown = 60
+        this.timer = setInterval(() => {
+          this.countdown = this.countdown - 1
+          if (this.countdown <= 0) {
+            clearInterval(this.timer)
+            this.timer = 0
+          }
+        }, 1000)
+      } catch (err) {
+        toast((err as Error).message)
+      }
+    },
+    validate(account: string): boolean {
+      if (!this.agreed) {
+        toast(translate('请先阅读并同意协议'))
+        return false
+      }
+      if (account == '') {
+        toast(translate('请输入账号'))
+        return false
+      }
+      if (this.password.length < 6) {
+        toast(translate('密码至少 6 位'))
+        return false
+      }
+      if (this.mode === 'register' && this.codeRequired() && this.code.trim() == '') {
+        toast(translate('请输入验证码'))
+        return false
+      }
+      return true
+    },
+    async submit() {
+      if (this.loading) return
+      const account = this.identifier.trim()
+      if (!this.validate(account)) return
+      this.loading = true
+      try {
+        if (this.mode === 'login') {
+          const data = await login(account, this.password)
+          saveAuth('' + data.accessToken, '' + data.refreshToken, data.user)
+        } else {
+          const payload: any = { password: this.password }
+          if (this.registerType() == 'email') payload.email = account
+          else payload.phone = account
+          if (this.nickname.trim() != '') payload.nickname = this.nickname.trim()
+          if (this.codeRequired() && this.code.trim() != '') payload.code = this.code.trim()
+          if (this.inviteCode.trim() != '') payload.inviteCode = this.inviteCode.trim()
+          const data = await register(payload)
+          saveAuth('' + data.accessToken, '' + data.refreshToken, data.user)
+          removeKey(STORAGE_INVITE)
+        }
+        toast(translate('登录成功'))
+        this.afterLogin()
+      } catch (err) {
+        toast((err as Error).message)
+      } finally {
+        this.loading = false
+      }
+    },
+    afterLogin() {
+      if (this.redirect != '') {
+        if (isTabPage(this.redirect)) uni.reLaunch({ url: this.redirect })
+        else uni.redirectTo({ url: this.redirect })
+        return
+      }
+      const pages = getCurrentPages()
+      if (pages.length > 1) {
+        uni.navigateBack()
+        return
+      }
+      uni.reLaunch({ url: '/pages/mine/index' })
+    },
+    // 小程序手机号快捷登录：用 getPhoneNumber 的 code 换号并登录。
+    async onGetPhoneNumber(e: any) {
+      if (this.loading) return
+      if (!this.agreed) {
+        toast(translate('请先阅读并同意协议'))
+        return
+      }
+      const detail = e != null && e.detail != null ? e.detail : null
+      const code = detail != null && detail.code != null ? '' + detail.code : ''
+      // 用户取消授权时不提示，保持页面可用。
+      if (code == '') return
+      this.loading = true
+      try {
+        const data = await wxPhoneLogin(code)
+        saveAuth('' + data.accessToken, '' + data.refreshToken, data.user)
+        toast(translate('登录成功'))
+        this.afterLogin()
+      } catch (err) {
+        toast((err as Error).message)
+      } finally {
+        this.loading = false
+      }
+    },
+    // #ifdef APP
+    // 一键登录：进入页面后自动预登录并拉起运营商授权页，仅自动尝试一次。
+    autoUniverify() {
+      if (this.univerifyTried) return
+      this.univerifyTried = true
+      setTimeout(() => {
+        this.startUniverify()
+      }, 600)
+    },
+    // 拉起一键登录授权页（标准模式）。
+    startUniverify() {
+      if (this.loading) return
+      try {
+        const manager = (uni as any).getUniVerifyManager()
+        if (manager == null) return
+        manager.preLogin({
+          success: () => {
+            manager.login({
+              uniVerifyStyle: {
+                loginBtnText: translate('本机号码一键登录'),
+                backgroundColor: '#ffffff',
+              },
+              success: (res: any) => {
+                // 客户端只能拿到 openId / accessToken，换手机号需服务端接入。
+                console.log('univerify login success', res)
+                toast(translate('一键登录授权成功，服务端接入后即可自动登录'))
+              },
+              fail: (err: any) => {
+                // 30001 为用户取消授权，不打扰用户。
+                if (err != null && err.errCode == 30001) return
+                toast(translate('一键登录不可用，请使用账号密码登录'))
+              },
+            })
+          },
+          fail: () => {
+            // 未开通或网络异常时静默降级到账号密码登录。
+          },
+        })
+      } catch (e) {
+        // 低版本基础库不支持时忽略。
+      }
+    },
+    // #endif
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 40rpx 36rpx 80rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.head {
+  padding: 16rpx 8rpx 44rpx;
+}
+
+.head-top {
+  flex-direction: row;
+  align-items: center;
+}
+
+.logo {
+  width: 68rpx;
+  height: 68rpx;
+  border-radius: 20rpx;
+  background-image: linear-gradient(135deg, #17306b, var(--cs-accent, #2f6bff));
+  align-items: center;
+  justify-content: center;
+}
+
+.logo-text {
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: bold;
+}
+
+.site-name {
+  margin-left: 20rpx;
+  color: var(--cs-text, #1c2837);
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+.head-title {
+  margin-top: 52rpx;
+  color: var(--cs-text, #1c2837);
+  font-size: 50rpx;
+  font-weight: bold;
+}
+
+.head-sub {
+  margin-top: 16rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.card {
+  padding: 36rpx;
+  border-radius: 36rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.switch {
+  flex-direction: row;
+  padding: 8rpx;
+  border-radius: 24rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.switch-item {
+  flex: 1;
+  height: 72rpx;
+  border-radius: 18rpx;
+  align-items: center;
+  justify-content: center;
+}
+
+.switch-active {
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.switch-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 26rpx;
+}
+
+.switch-text-active {
+  color: var(--cs-accent, #2f6bff);
+  font-weight: bold;
+}
+
+.register-hint {
+  margin-top: 24rpx;
+  height: 64rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  align-items: center;
+  justify-content: center;
+}
+
+.register-hint-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.field {
+  margin-top: 32rpx;
+}
+
+.label {
+  margin-bottom: 14rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.input {
+  height: 88rpx;
+  padding: 0 26rpx;
+  border-radius: 22rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+}
+
+.code-row {
+  flex-direction: row;
+  align-items: center;
+}
+
+.code-input {
+  flex: 1;
+}
+
+.code-btn {
+  margin-left: 20rpx;
+  height: 88rpx;
+  padding: 0 24rpx;
+  border-radius: 22rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  align-items: center;
+  justify-content: center;
+}
+
+.code-btn-disabled {
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.code-btn-text {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+}
+
+.agree-row {
+  margin-top: 36rpx;
+  flex-direction: row;
+  align-items: flex-start;
+}
+
+.check {
+  width: 36rpx;
+  height: 36rpx;
+  margin-top: 2rpx;
+  border-radius: 12rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  align-items: center;
+  justify-content: center;
+}
+
+.check-on {
+  background-color: var(--cs-accent, #2f6bff);
+  border-color: var(--cs-accent, #2f6bff);
+}
+
+.check-mark {
+  color: #ffffff;
+  font-size: 22rpx;
+}
+
+.agree-copy {
+  flex: 1;
+  margin-left: 16rpx;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.agree-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 38rpx;
+}
+
+.agree-link {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+  line-height: 38rpx;
+}
+
+.submit {
+  margin-top: 40rpx;
+  height: 92rpx;
+  border-radius: 26rpx;
+  background-image: linear-gradient(135deg, var(--cs-accent, #2f6bff), var(--cs-accent, #2f6bff));
+  align-items: center;
+  justify-content: center;
+}
+
+.submit-disabled {
+  opacity: 0.6;
+}
+
+.submit-text {
+  color: #ffffff;
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+/* 小程序手机号快捷登录 */
+.phone-btn {
+  margin-top: 24rpx;
+  height: 92rpx;
+  border-radius: 26rpx;
+  background-color: #07c160;
+  align-items: center;
+  justify-content: center;
+}
+
+.phone-btn-text {
+  color: #ffffff;
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+/* APP 一键登录 */
+.one-tap-btn {
+  margin-top: 24rpx;
+  height: 92rpx;
+  border-radius: 26rpx;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--cs-surface, #ffffff);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-accent, #2f6bff);
+}
+
+.one-tap-text {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+.links {
+  margin-top: 32rpx;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.link {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+}
+
+.tips {
+  margin-top: 36rpx;
+  padding: 0 12rpx;
+}
+
+.tips-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+</style>

@@ -1,0 +1,85 @@
+// 安全区尺寸：小程序 / APP 上取原生状态栏与底部安全距离；H5 浏览器通常为 0。
+// 页面没有 cs-navbar 时用 statusBarHeight 给顶部留出状态栏高度，避免内容被遮挡。
+
+export function getStatusBarHeight(): number {
+  var height = 0
+  try {
+    const info = uni.getWindowInfo()
+    if (info.statusBarHeight != null) height = info.statusBarHeight
+  } catch (e) {
+    try {
+      const info = uni.getSystemInfoSync()
+      if (info.statusBarHeight != null) height = info.statusBarHeight
+    } catch (e2) {
+      height = 0
+    }
+  }
+  return height
+}
+
+export function getSafeAreaBottom(): number {
+  var bottom = 0
+  try {
+    const info = uni.getWindowInfo()
+    if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
+      bottom = info.safeAreaInsets.bottom
+    } else if (info.screenHeight != null && info.safeArea != null && info.safeArea.bottom != null) {
+      bottom = info.screenHeight - info.safeArea.bottom
+    }
+  } catch (e) {
+    try {
+      const info = uni.getSystemInfoSync()
+      if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
+        bottom = info.safeAreaInsets.bottom
+      }
+    } catch (e2) {
+      bottom = 0
+    }
+  }
+  return bottom
+}
+
+// 微信小程序右上角胶囊占用的右侧宽度：标题栏右侧操作区需要让开胶囊，避免被遮挡。
+export function getCapsuleRightInset(): number {
+  var inset = 0
+  // #ifdef MP-WEIXIN
+  try {
+    const rect = uni.getMenuButtonBoundingClientRect()
+    const info = uni.getWindowInfo()
+    if (rect != null && rect.left > 0 && info.windowWidth > 0) {
+      inset = info.windowWidth - rect.left
+    }
+  } catch (e) {
+    inset = 0
+  }
+  // #endif
+  return inset
+}
+
+// 装修首屏自带吸顶导航时，导航自身会用背景填满状态栏区域，页面不再额外让出顶部间距。
+export function hasStickyNavbar(blocks: any[]): boolean {
+  for (var i = 0; i < blocks.length; i++) {
+    const block: any = blocks[i]
+    if (block != null && block['type'] == 'navbar') {
+      const props: any = block['props']
+      return props != null && props['sticky'] === true
+    }
+  }
+  return false
+}
+
+// 页面首个物料是否为开启吸顶的作品列表 / 我的资产：
+// 该物料吸顶时会自行把状态栏安全距离算进标题高度，页面不再额外让出顶部间距。
+export function hasStickyTitleAtTop(blocks: any[]): boolean {
+  for (var i = 0; i < blocks.length; i++) {
+    const block: any = blocks[i]
+    if (block == null) continue
+    const type = block['type']
+    // 底部导航在物料尾部，忽略即可；遇到其他物料说明吸顶标题不在首屏顶部。
+    if (type == 'tabbar') continue
+    if (type != 'masonry' && type != 'assets') return false
+    const props: any = block['props']
+    return props != null && props['stickyTitle'] === true
+  }
+  return false
+}

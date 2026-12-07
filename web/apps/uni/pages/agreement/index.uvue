@@ -1,0 +1,272 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar :title="current != null ? currentTitle() : tr('协议')" />
+    <view class="card">
+
+      <!-- 标题标签保持一行，超出可视宽度可左右滑动；点击后自动滚动到中间。 -->
+      <scroll-view
+        class="tabs-bar"
+        direction="horizontal"
+        :scroll-x="true"
+        :show-scrollbar="false"
+        :scroll-into-view="tabAnchor"
+        :scroll-left="tabScrollLeft"
+        :scroll-with-animation="true"
+        @scroll="onTabsScroll"
+      >
+        <view class="tabs">
+          <view v-for="(item, index) in items" :key="item.key" :id="'agreement-tab-' + index" :class="['tab', item.key === activeKey ? 'tab-active' : '']" @click="select(item.key, index)">
+            <text :class="['tab-text', item.key === activeKey ? 'tab-text-active' : '']">{{ item.builtin ? tr(item.title) : item.title }}</text>
+          </view>
+        </view>
+      </scroll-view>
+
+      <view v-if="lines.length > 0" class="body">
+        <text v-for="(line, index) in lines" :key="index" class="line">{{ line }}</text>
+      </view>
+      <view v-else class="empty">
+        <text class="empty-text">{{ tr('暂无协议内容') }}</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { fetchSite } from '../../utils/api.uts'
+import { backOrHome } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+const TERMS_BODY: string = '欢迎使用本站服务。注册或使用本站账号即表示你已阅读并同意本协议。\n1. 你应保证注册信息真实有效，并对账号下的操作负责。\n2. 你不得利用本站能力生成违反法律法规、侵犯他人权益的内容。\n3. 本站提供的生成结果仅供参考，请在合法合规的前提下使用。\n4. 因不可抗力或第三方服务原因导致的服务中断，本站不承担相应责任。\n5. 本站可根据业务需要更新协议，更新后将在站内公示。'
+const PRIVACY_BODY: string = '我们重视你的个人信息保护。\n1. 我们仅收集为你提供服务所必需的信息，如账号、联系方式与创作记录。\n2. 我们不会将你的个人信息出售给第三方。\n3. 创作内容仅用于生成结果展示与你个人的作品管理。\n4. 你可以通过站内反馈申请更正或删除个人信息。\n5. 我们采用合理的安全措施保护数据安全。'
+const PAYMENT_BODY: string = '充值付款说明。\n1. 充值金额将计入你的账户余额，可用于本站付费能力消费。\n2. 在线支付由第三方支付渠道完成，本站不保存你的支付密码。\n3. 余额与套餐权益以站内实际到账为准。\n4. 如遇支付异常，请通过在线反馈或客服渠道联系我们。\n5. 已消费的虚拟权益不支持退款，法律另有规定的除外。'
+
+export default {
+  data() {
+    return {
+      activeKey: 'terms',
+      items: [] as any[],
+      current: null as any,
+      lines: [] as string[],
+      // 标签条滚动位置：点击标签后按标签实际位置滚动到中间。
+      tabAnchor: '',
+      tabScrollLeft: 0,
+      tabScrollNow: 0,
+    }
+  },
+  onLoad(options: any) {
+    if (options != null && options.key != null && '' + options.key != '') {
+      this.activeKey = '' + options.key
+    }
+    this.load()
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    // 内置协议标题参与翻译，接口返回的标题保持原样。
+    currentTitle(): string {
+      if (this.current == null) return translate('协议')
+      return this.current.builtin ? translate('' + this.current.title) : '' + this.current.title
+    },
+    async load() {
+      var site: any = null
+      try {
+        site = await fetchSite()
+      } catch (e) {
+        site = null
+      }
+      const list: any[] = []
+      if (site != null && site.agreements != null) {
+        const source: any[] = site.agreements
+        for (var i = 0; i < source.length; i++) {
+          const item = source[i]
+          list.push({ key: '' + item.key, title: '' + item.title, content: '' + item.content, builtin: false })
+        }
+      }
+      this.ensureAgreement(list, 'terms', '用户协议', TERMS_BODY)
+      this.ensureAgreement(list, 'privacy', '隐私政策', PRIVACY_BODY)
+      this.ensureAgreement(list, 'payment', '充值协议', PAYMENT_BODY)
+      this.items = list
+      this.syncCurrent()
+      // 进入页面时把当前选中的标签滚到中间。
+      var activeIndex = 0
+      for (var k = 0; k < list.length; k++) {
+        if (list[k].key == this.activeKey) activeIndex = k
+      }
+      this.centerTab(activeIndex)
+    },
+    ensureAgreement(list: any[], key: string, title: string, body: string) {
+      var hit: any = null
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].key == key) hit = list[i]
+      }
+      if (hit == null) {
+        list.push({ key: key, title: title, content: body, builtin: true })
+        return
+      }
+      if (hit.content == null || ('' + hit.content).trim() == '') {
+        hit.content = body
+        hit.builtin = true
+      }
+    },
+    syncCurrent() {
+      var hit: any = null
+      for (var i = 0; i < this.items.length; i++) {
+        if (this.items[i].key == this.activeKey) hit = this.items[i]
+      }
+      this.current = hit
+      if (hit == null) {
+        this.lines = []
+        return
+      }
+      const text = '' + hit.content
+      const source = text.split('\n')
+      const result: string[] = []
+      for (var j = 0; j < source.length; j++) {
+        const line = source[j].trim()
+        if (line != '') result.push(hit.builtin ? translate(line) : line)
+      }
+      this.lines = result
+      uni.setNavigationBarTitle({ title: this.currentTitle() })
+    },
+    select(key: string, index: number) {
+      if (key != this.activeKey) {
+        this.activeKey = key
+        this.syncCurrent()
+        uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+      }
+      this.centerTab(index)
+    },
+    // 记录当前滚动位置：滚动到中间时用它换算出标签在内容里的坐标。
+    onTabsScroll(e: any) {
+      const detail: any = e != null ? e.detail : null
+      if (detail != null && detail.scrollLeft != null) this.tabScrollNow = parseFloat('' + detail.scrollLeft)
+    },
+    // 把指定标签滚动到可视区中间；取不到位置时退回 scroll-into-view（至少保证可见）。
+    centerTab(index: number) {
+      if (index < 0) return
+      const id = 'agreement-tab-' + index
+      const page: any = this
+      setTimeout(function () {
+        try {
+          const query: any = uni.createSelectorQuery()
+          query.select('.tabs-bar').boundingClientRect()
+          query.select('.tabs-bar').scrollOffset()
+          query.select('#' + id).boundingClientRect()
+          query.exec((res: any) => {
+            const list: any[] = res as any[]
+            if (list == null || list.length < 3 || list[0] == null || list[2] == null) {
+              page.tabAnchor = id
+              return
+            }
+            const bar: any = list[0]
+            const off: any = list[1]
+            const tab: any = list[2]
+            const current = off != null && off.scrollLeft != null ? parseFloat('' + off.scrollLeft) : page.tabScrollNow
+            var left = current + (tab.left - bar.left) - (bar.width - tab.width) / 2
+            if (left < 0) left = 0
+            page.tabScrollLeft = left
+          })
+        } catch (e) {
+          page.tabAnchor = id
+        }
+      }, 50)
+    },
+    back() {
+      backOrHome()
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 28rpx 32rpx 64rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.card {
+  padding: 36rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tabs-bar {
+  width: 100%;
+  margin-bottom: 28rpx;
+  padding-bottom: 28rpx;
+  border-bottom-width: 2rpx;
+  border-bottom-style: solid;
+  border-bottom-color: var(--cs-line, #e7ebf2);
+  white-space: nowrap;
+}
+
+.tabs {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.tab {
+  flex-shrink: 0;
+  margin-right: 16rpx;
+  padding: 14rpx 28rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.tab-active {
+  border-color: var(--cs-accent, #2f6bff);
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.tab-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.tab-text-active {
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.body {
+  padding-bottom: 12rpx;
+}
+
+.line {
+  margin-top: 18rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 26rpx;
+  line-height: 48rpx;
+}
+
+.empty {
+  padding: 80rpx 0;
+  align-items: center;
+}
+
+.empty-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 26rpx;
+}
+</style>

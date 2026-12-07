@@ -1,0 +1,1074 @@
+<template>
+  <view class="page">
+    <view class="head">
+      <text class="title">{{ title != '' ? title : tr('数字人') }}</text>
+      <text class="sub">{{ subtitle != '' ? subtitle : tr('上传形象图片，按文本或音频驱动生成数字人视频') }}</text>
+    </view>
+
+    <view class="card">
+      <!-- 驱动方式切换：文本驱动 / 音频驱动 -->
+      <view class="tabs">
+        <view :class="['tab', driveTab === 'text' ? 'tab-active' : '']" @click="driveTab = 'text'">
+          <text :class="['tab-text', driveTab === 'text' ? 'tab-text-active' : '']">{{ tr('文本驱动') }}</text>
+        </view>
+        <view :class="['tab', driveTab === 'audio' ? 'tab-active' : '']" @click="driveTab = 'audio'">
+          <text :class="['tab-text', driveTab === 'audio' ? 'tab-text-active' : '']">{{ tr('音频驱动') }}</text>
+        </view>
+      </view>
+
+      <view v-if="driveTab === 'text'">
+        <view class="label-row">
+          <text class="label">{{ tr('驱动文本') }}</text>
+        </view>
+        <textarea class="textarea" v-model="prompt" :maxlength="300" :placeholder="tr('填写希望数字人讲述的内容')" />
+        <!-- 文本驱动需要先合成驱动音频，这里选择合成音色 -->
+        <view class="label-row">
+          <text class="label">{{ tr('音色') }}</text>
+        </view>
+        <voice-picker class="voice-field" :value="voice" :options="voices" :tts-model="ttsModelValue" @change="voice = $event" />
+      </view>
+
+      <view v-else>
+        <view class="label-row">
+          <text class="label">{{ tr('驱动音频') }}</text>
+          <text v-if="audio != ''" class="upload-link" @click="pickAudio">＋ {{ tr('重新上传') }}</text>
+        </view>
+        <!-- 音频驱动仅支持上传文件，不提供地址填写 -->
+        <view v-if="audio == ''" class="upload-box" @click="pickAudio">
+          <text class="upload-plus">＋</text>
+          <text class="upload-tip">{{ tr('点击上传驱动音频') }}</text>
+          <text class="upload-sub">{{ tr('支持 MP3/WAV 等常见格式') }}</text>
+        </view>
+        <view v-else class="preview-box">
+          <text class="preview-text">{{ tr('已选择本地驱动音频') }}</text>
+          <text class="preview-clear" @click="clearAudio">×</text>
+        </view>
+        <text v-if="audioDuration > 0" class="hint">{{ tr('音频时长') }} {{ audioDuration }} {{ tr('秒') }}</text>
+      </view>
+
+      <!-- 形象图片仅支持上传，放在模型选择上方 -->
+      <view class="label-row">
+        <text class="label">{{ tr('形象图片') }}</text>
+        <text v-if="image != ''" class="upload-link" @click="pickImage">＋ {{ tr('重新上传') }}</text>
+      </view>
+      <view v-if="image != ''" class="preview-box">
+        <image class="preview" :src="image" mode="aspectFill" />
+        <text class="preview-clear" @click="clearImage">×</text>
+      </view>
+      <view v-else class="upload-box" @click="pickImage">
+        <text class="upload-plus">＋</text>
+        <text class="upload-tip">{{ tr('点击上传数字人形象图片') }}</text>
+        <text class="upload-sub">{{ tr('支持 JPG/PNG 格式') }}</text>
+      </view>
+
+      <view class="label-row">
+        <text class="label">{{ tr('模型') }}</text>
+      </view>
+      <cs-model-picker capability="digital_human" :value="model" @change="model = $event" @select="onModelSelect" />
+
+      <view class="label-row">
+        <text class="label">{{ tr('清晰度') }}</text>
+      </view>
+      <view class="chips">
+        <view v-for="item in modes" :key="item.value" :class="['chip', mode === item.value ? 'chip-active' : '']" @click="mode = item.value">
+          <text :class="['chip-text', mode === item.value ? 'chip-text-active' : '']">{{ tr(item.label) }}</text>
+        </view>
+      </view>
+
+      <view v-if="priceLabel() != '' || inputPriceLabel() != ''" class="price-row">
+        <text v-if="priceLabel() != ''" class="price-main">{{ tr('预计') }} {{ priceLabel() }}</text>
+        <text v-if="inputPriceLabel() != ''" class="price-input">{{ inputPriceLabel() }}</text>
+      </view>
+      <view :class="['submit', canSubmit() ? '' : 'submit-disabled']" @click="submit">
+        <text class="submit-text">{{ creating ? tr('生成中…') : tr('开始生成') }}</text>
+      </view>
+      <text class="hint center">{{ tr('上传形象图片，填写驱动文本并选择音色，或上传驱动音频') }}</text>
+
+      <view v-if="task != null && (task.status === 'queued' || task.status === 'running')" class="cancel" @click="cancel">
+        <text class="cancel-text">{{ tr('取消任务') }}</text>
+      </view>
+
+      <view v-if="task != null" class="task">
+        <view class="task-head">
+          <text class="task-id">{{ tr('任务') }} {{ taskShortId() }}</text>
+          <text :class="['task-status', task.status === 'failed' ? 'status-fail' : (task.status === 'succeeded' ? 'status-ok' : '')]">{{ statusLabel(task.status) }}</text>
+        </view>
+        <view class="bar"><view class="bar-fill" :style="barStyle()"></view></view>
+        <text v-if="task.errorMsg != null && task.errorMsg != ''" class="error">{{ task.errorMsg }}</text>
+      </view>
+    </view>
+
+    <view v-if="resultUrl != ''" class="card">
+      <view class="row-between">
+        <text class="section-title">{{ tr('生成结果') }}</text>
+        <view class="row-actions">
+          <text class="copy" @click="copyResult">{{ tr('复制链接') }}</text>
+          <text class="report-link" @click="reportResult">{{ tr('举报') }}</text>
+        </view>
+      </view>
+      <video class="video" :src="resultUrl" controls />
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('使用说明') }}</text>
+      <text class="tip">{{ tr('1. 形象图片建议使用正面清晰的人像，背景简洁。') }}</text>
+      <text class="tip">{{ tr('2. 驱动文本与驱动音频至少填写一项。') }}</text>
+    </view>
+
+    <view v-if="!hideWorks" class="card">
+      <view class="row-between">
+        <text class="section-title">{{ worksTitle != '' ? worksTitle : tr('我的作品') }}</text>
+        <text class="more-link" @click="openAssets">{{ tr('更多') }}</text>
+      </view>
+      <view v-if="worksLoading" class="empty-result">
+        <text class="empty-text">{{ tr('加载中…') }}</text>
+      </view>
+      <view v-else-if="works.length === 0" class="empty-result">
+        <text class="empty-text">{{ tr('还没有数字人作品') }}</text>
+      </view>
+      <view v-else>
+        <view v-for="(item, index) in works" :key="item.id" class="work-row" @click="openWork(item)">
+          <view class="work-cover-box">
+            <!-- 以视频第一帧作为封面 -->
+            <video
+              :id="'digital-work-' + index"
+              class="work-cover"
+              :src="item.url"
+              :controls="false"
+              :autoplay="false"
+              :muted="true"
+              :show-center-play-btn="false"
+              :initial-time="0"
+              object-fit="cover"
+            />
+            <view class="work-cover-play"><text class="work-cover-glyph">▶</text></view>
+          </view>
+          <view class="work-info">
+            <text class="work-title">{{ item.title }}</text>
+            <text class="work-meta">{{ item.meta }} · {{ item.time }}</text>
+          </view>
+          <text class="work-arrow">›</text>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { generateDigitalHuman, taskDetail, cancelTask, assets as fetchAssets, aiCatalog } from '../../utils/api.uts'
+import { requireLogin, statusText, toast, fileUrl, fmtTime } from '../../utils/util.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { matchModelPrice, priceText, inputPriceText, digitalModeVariant } from '../../utils/ai-price.uts'
+import { chooseLocalMedia, chooseLocalAudio, toDataUrl } from '../../utils/attach-picker.uts'
+import { reportContent, reportDetail } from '../../utils/report.uts'
+import { setDetailItem } from '../../utils/detail.uts'
+
+export default {
+  props: {
+    // 装修应用容器设置的标题 / 副标题，覆盖界面默认文案。
+    title: { type: String, default: '' },
+    subtitle: { type: String, default: '' },
+    // 容器已含「我的作品」时隐藏组件自带的作品区，避免重复。
+    hideWorks: { type: Boolean, default: false },
+    // 装修里配置的作品区标题与展示数量（0 表示使用默认值）。
+    worksTitle: { type: String, default: '' },
+    worksLimit: { type: Number, default: 0 },
+  },
+  data() {
+    return {
+      image: '',
+      prompt: '',
+      audio: '',
+      // 驱动方式：文本驱动 / 音频驱动，仅提交当前选中的一项。
+      driveTab: 'text',
+      // 驱动音频时长（秒），用于按秒匹配价格与计费。
+      audioDuration: 0,
+      model: '',
+      // 当前选中的模型声明：提供价目与参数定义。
+      modelItem: null as any,
+      paramDefs: [] as any[],
+      mode: 'standard',
+      // 文本驱动合成音色，提交后由后端先合成音频再送数字人接口。
+      voice: 'longanyang',
+      // 试听使用的语音模型（providerKey::model），与后端默认 TTS 路由一致。
+      ttsModelValue: '',
+      voices: [
+        { label: '龙安洋', value: 'longanyang', desc: '通用男声' },
+        { label: '龙老伯', value: 'longlaobo_v3', desc: '老年男声' },
+        { label: '龙老姨', value: 'longlaoyi_v3', desc: '老年女声' },
+      ] as any[],
+      creating: false,
+      task: null as any,
+      resultUrl: '',
+      modes: [
+        { label: '极速', value: 'fast' },
+        { label: '标准', value: 'standard' },
+        { label: '2K 高清', value: '2k' },
+        { label: '4K 超清', value: '4k' },
+      ] as any[],
+      works: [] as any[],
+      worksLoading: false,
+    }
+  },
+  mounted() {
+    // 作品区被隐藏时不再请求作品接口，避免无意义的加载。
+    if (!this.hideWorks) this.loadWorks()
+    // 音色跟随语音合成目录动态加载，避免内置音色过少。
+    this.loadVoices()
+  },
+  methods: {
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    // 读取语音合成目录中默认模型的音色定义，数字人文本驱动复用同一套音色。
+    async loadVoices() {
+      try {
+        const list = await aiCatalog('tts')
+        if (list == null || list.length == 0) return
+        var spec: any = null
+        var specProvider = ''
+        // 第一轮与后端路由保持一致：优先选择标记为默认的语音合成模型。
+        for (var i = 0; i < list.length && spec == null; i++) {
+          const models: any[] = list[i].models != null ? list[i].models : []
+          for (var j = 0; j < models.length; j++) {
+            if (models[j].default == true) {
+              spec = models[j]
+              specProvider = '' + list[i].providerKey
+              break
+            }
+          }
+        }
+        // 目录都没有默认标记时，回退到第一个可用模型。
+        for (var i2 = 0; i2 < list.length && spec == null; i2++) {
+          const fallbackModels: any[] = list[i2].models != null ? list[i2].models : []
+          if (fallbackModels.length > 0) {
+            spec = fallbackModels[0]
+            specProvider = '' + list[i2].providerKey
+          }
+        }
+        if (spec == null || spec.paramDefs == null) return
+        this.ttsModelValue = specProvider + '::' + (spec.key != null ? '' + spec.key : '')
+        var def: any = null
+        for (var k = 0; k < spec.paramDefs.length; k++) {
+          if (spec.paramDefs[k].key == 'voice') def = spec.paramDefs[k]
+        }
+        if (def == null) return
+        const next: any[] = []
+        const items: any[] = def.items != null ? def.items : []
+        for (var m = 0; m < items.length; m++) {
+          next.push({
+            value: '' + items[m].value,
+            label: items[m].label != null ? '' + items[m].label : '' + items[m].value,
+            description: items[m].description != null ? '' + items[m].description : '',
+            age: items[m].age != null ? '' + items[m].age : '',
+            gender: items[m].gender != null ? '' + items[m].gender : '',
+            language: items[m].language != null ? '' + items[m].language : '',
+            tags: items[m].tags != null ? items[m].tags : [],
+          })
+        }
+        const opts: any[] = def.options != null ? def.options : []
+        if (next.length == 0) {
+          for (var n = 0; n < opts.length; n++) next.push({ value: '' + opts[n], label: '' + opts[n], desc: '' })
+        }
+        if (next.length == 0) return
+        this.voices = next
+        var matched = false
+        for (var p = 0; p < next.length; p++) {
+          if (next[p].value == this.voice) matched = true
+        }
+        if (!matched) {
+          const preferred = def.default != null ? '' + def.default : ''
+          var picked = next[0].value
+          for (var q = 0; q < next.length; q++) {
+            if (preferred != '' && next[q].value == preferred) picked = next[q].value
+          }
+          this.voice = picked
+        }
+      } catch (e) {
+      }
+    },
+    // 「更多」跳转我的资产页，用 reLaunch 避免页面栈叠加。
+    openAssets() {
+      uni.reLaunch({ url: '/pages/assets/index' })
+    },
+    // 数字人作品使用独立类型 digital，不再与普通视频混在一起。
+    async loadWorks() {
+      this.worksLoading = true
+      try {
+        const limit = this.worksLimit > 0 ? this.worksLimit : 12
+        const res = await fetchAssets(1, limit, 'digital')
+        const list: any[] = res != null && res.list != null ? res.list : []
+        const mapped: any[] = []
+        for (var i = 0; i < list.length; i++) {
+          const item = list[i]
+          const prompt = item.meta != null && item.meta.prompt != null && '' + item.meta.prompt != '' ? '' + item.meta.prompt : translate('数字人作品')
+          const drive = item.meta != null && '' + item.meta.drive == 'audio' ? translate('音频驱动') : translate('文本驱动')
+          mapped.push({
+            id: '' + item.id,
+            kind: 'digital',
+            kindName: translate('数字人'),
+            url: fileUrl(item.url),
+            title: prompt,
+            meta: drive,
+            time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
+            mine: true,
+          })
+          if (mapped.length >= limit) break
+        }
+        this.works = mapped
+      } catch (e) {
+        this.works = []
+      } finally {
+        this.worksLoading = false
+      }
+    },
+    // 打开作品详情页查看与下载。
+    openWork(item: any) {
+      if (item == null) return
+      setDetailItem(item, true)
+      uni.navigateTo({ url: '/pages/asset-detail/index' })
+    },
+    // 记录模型声明，并按模型参数重建清晰度选项。
+    onModelSelect(item: any) {
+      this.modelItem = item
+      this.paramDefs = item != null && item.paramDefs != null ? item.paramDefs : []
+      this.applyModes()
+    },
+    paramOptions(key: string): string[] {
+      const out: string[] = []
+      for (var i = 0; i < this.paramDefs.length; i++) {
+        const def = this.paramDefs[i]
+        if (def.key != key || def.options == null) continue
+        for (var j = 0; j < def.options.length; j++) {
+          if (def.options[j] != null && '' + def.options[j] != '') out.push('' + def.options[j])
+        }
+        break
+      }
+      return out
+    },
+    modeLabel(value: string): string {
+      const v = ('' + value).toLowerCase()
+      if (v == 'fast') return '极速'
+      if (v == '2k') return '2K 高清'
+      if (v == '4k') return '4K 超清'
+      return '标准'
+    },
+    applyModes() {
+      const options = this.paramOptions('mode')
+      if (options.length == 0) return
+      const next: any[] = []
+      for (var i = 0; i < options.length; i++) {
+        next.push({ label: this.modeLabel(options[i]), value: ('' + options[i]).toLowerCase() })
+      }
+      this.modes = next
+      var ok = false
+      for (var j = 0; j < next.length; j++) {
+        if (next[j].value == this.mode) ok = true
+      }
+      if (!ok && next.length > 0) this.mode = next[0].value
+    },
+    // 当前清晰度/音频时长对应的价格参数，与后台组合价配置一致。
+    priceParams(): any {
+      return {
+        mode: digitalModeVariant(this.mode),
+        duration: this.audioDuration > 0 ? '' + this.audioDuration : '',
+      }
+    },
+    selectedPrice(): any {
+      return matchModelPrice(this.modelItem, this.priceParams())
+    },
+    priceLabel(): string {
+      return priceText(this.selectedPrice(), this.modelItem)
+    },
+    inputPriceLabel(): string {
+      return inputPriceText(this.selectedPrice())
+    },
+    clearImage() {
+      this.image = ''
+    },
+    clearAudio() {
+      this.audio = ''
+      this.audioDuration = 0
+    },
+    // 形象图片：H5 走文件选择，小程序/App 从相册选择后转 data URL。
+    pickImage() {
+      const self: any = this
+      // #ifdef H5
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.accept = 'image/*'
+      input.onchange = function (e: any) {
+        const target: any = e.target
+        const file = target.files != null && target.files.length > 0 ? target.files[0] : null
+        if (file == null) return
+        const reader = new FileReader()
+        reader.onload = function () {
+          self.image = '' + (reader.result != null ? reader.result : '')
+        }
+        reader.onerror = function () {
+          toast(translate('图片读取失败'))
+        }
+        reader.readAsDataURL(file)
+      }
+      input.click()
+      // #endif
+      // #ifndef H5
+      chooseLocalMedia('image', 1, function (files: any[]) {
+        if (files.length == 0) return
+        toDataUrl(files[0].path, files[0].name, 'image').then((url: string) => {
+          self.image = url
+        }).catch(function () {
+          toast(translate('图片读取失败'))
+        })
+      })
+      // #endif
+    },
+    // 驱动音频：H5 文件选择并读取时长，小程序/App 走聊天记录/文件选择。
+    pickAudio() {
+      // 选择音频时自动切到音频驱动页签，避免上传后看不到已选文件。
+      this.driveTab = 'audio'
+      const self: any = this
+      // #ifdef H5
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.accept = 'audio/*'
+      input.onchange = function (e: any) {
+        const target: any = e.target
+        const file = target.files != null && target.files.length > 0 ? target.files[0] : null
+        if (file == null) return
+        const reader = new FileReader()
+        reader.onload = function () {
+          const data = '' + (reader.result != null ? reader.result : '')
+          self.audio = data
+          self.audioDuration = 0
+          const el = document.createElement('audio')
+          el.preload = 'metadata'
+          el.onloadedmetadata = function () {
+            self.audioDuration = el.duration > 0 ? Math.round(el.duration) : 0
+          }
+          el.src = data
+        }
+        reader.onerror = function () {
+          toast(translate('文件读取失败'))
+        }
+        reader.readAsDataURL(file)
+      }
+      input.click()
+      // #endif
+      // #ifndef H5
+      chooseLocalAudio(1, function (files: any[]) {
+        if (files.length == 0) return
+        const file = files[0]
+        toDataUrl(file.path, file.name, 'audio').then((url: string) => {
+          self.audio = url
+          self.probeAudioDuration(file.path)
+        }).catch(function () {
+          toast(translate('文件读取失败'))
+        })
+      })
+      // #endif
+    },
+    // 端内没有音频元数据接口，用 innerAudioContext 读取时长，超时按 0 处理。
+    probeAudioDuration(path: string) {
+      const self: any = this
+      const ctx = uni.createInnerAudioContext()
+      var settled = false
+      const finish = function (seconds: number) {
+        if (settled) return
+        settled = true
+        try { ctx.stop() } catch (e) {}
+        try { ctx.destroy() } catch (e) {}
+        self.audioDuration = seconds > 0 ? Math.round(seconds) : 0
+      }
+      ctx.onCanplay(function () {
+        const value = ctx.duration
+        finish(value != null && value > 0 ? Number('' + value) : 0)
+      })
+      ctx.onError(function () {
+        finish(0)
+      })
+      try {
+        ctx.src = path
+      } catch (e) {
+        finish(0)
+      }
+      setTimeout(function () {
+        finish(0)
+      }, 4000)
+    },
+    canSubmit(): boolean {
+      if (this.creating) return false
+      if (this.image.trim() == '') return false
+      if (this.driveTab == 'audio') return this.audio.trim() != ''
+      return this.prompt.trim() != ''
+    },
+    statusLabel(value: string): string {
+      return translate(statusText(value))
+    },
+    taskShortId(): string {
+      if (this.task == null || this.task.id == null) return ''
+      const id = '' + this.task.id
+      return id.length > 6 ? id.substring(id.length - 6) : id
+    },
+    barStyle(): any {
+      var progress = 0
+      if (this.task != null && this.task.progress != null) progress = this.task.progress
+      if (progress < 0) progress = 0
+      if (progress > 100) progress = 100
+      return { width: progress + '%' }
+    },
+    copyResult() {
+      if (this.resultUrl == '') return
+      uni.setClipboardData({ data: this.resultUrl })
+      toast(translate('链接已复制'))
+    },
+    // 举报本次生成的数字人视频。
+    reportResult() {
+      const urls: string[] = []
+      if (this.resultUrl != '') urls.push(this.resultUrl)
+      reportContent('AI数字人', reportDetail(this.prompt, urls))
+    },
+    async submit() {
+      if (this.creating) return
+      if (this.image.trim() == '') {
+        toast(translate('请上传形象图片'))
+        return
+      }
+      if (this.driveTab == 'audio') {
+        if (this.audio.trim() == '') {
+          toast(translate('请上传驱动音频'))
+          return
+        }
+      } else if (this.prompt.trim() == '') {
+        toast(translate('请填写驱动文本'))
+        return
+      }
+      if (!requireLogin('/pages/apps/detail?code=digital-human')) return
+      this.creating = true
+      this.task = null
+      this.resultUrl = ''
+      try {
+        const payload: any = {
+          image: this.image.trim(),
+          mode: this.mode,
+          scene: 'site.digital-human',
+          requestId: 'site-dh-' + Date.now(),
+        }
+        if (this.audioDuration > 0) payload.duration = this.audioDuration
+        // 模型选择值 providerKey::model 拆成后端入参。
+        const parts = this.model.split('::')
+        if (parts.length > 1) {
+          payload.providerKey = parts[0]
+          payload.model = parts[1]
+        }
+        // 只提交当前驱动方式对应的入参，避免隐藏的另一种方式干扰生成。
+        if (this.driveTab == 'audio') {
+          payload.audio = this.audio.trim()
+        } else if (this.prompt.trim() != '') {
+          payload.prompt = this.prompt.trim()
+          payload.voice = this.voice
+        }
+        const created = await generateDigitalHuman(payload)
+        if (created == null || created.id == null) {
+          toast(translate('任务创建失败，请重试'))
+          return
+        }
+        this.task = created
+        await this.poll('' + created.id)
+      } catch (err) {
+        toast((err as Error).message)
+      } finally {
+        this.creating = false
+      }
+    },
+    async poll(id: string) {
+      for (var i = 0; i < 90; i++) {
+        const current = await taskDetail(id)
+        this.task = current
+        if (current.status === 'succeeded' || current.status === 'failed' || current.status === 'canceled') {
+          if (current.status === 'succeeded') {
+            const list: any[] = current.assets != null ? current.assets : []
+            if (list.length > 0 && list[0].url != null) this.resultUrl = fileUrl(list[0].url)
+            toast(translate('数字人视频已生成'))
+          } else if (current.status === 'failed') {
+            toast(current.errorMsg != null ? '' + current.errorMsg : translate('生成失败'))
+          }
+          return
+        }
+        await new Promise<any>((resolve) => setTimeout(resolve, 2000))
+      }
+    },
+    async cancel() {
+      if (this.task == null) return
+      try {
+        this.task = await cancelTask(this.task.id)
+        toast(translate('任务已取消'))
+      } catch (err) {
+        toast((err as Error).message)
+      }
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  /* 页面留白由应用容器统一绘制，避免与外层容器叠加。 */
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.head {
+  padding: 8rpx 4rpx 28rpx;
+}
+
+.title {
+  color: var(--cs-text, #1c2837);
+  font-size: 44rpx;
+  font-weight: bold;
+}
+
+.sub {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 34rpx;
+}
+
+.card {
+  margin-bottom: 24rpx;
+  padding: 32rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.tabs {
+  flex-direction: row;
+  padding: 6rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.tab {
+  flex: 1;
+  height: 68rpx;
+  border-radius: 16rpx;
+  align-items: center;
+  justify-content: center;
+}
+
+.tab-active {
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.tab-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.tab-text-active {
+  color: var(--cs-accent, #2f6bff);
+  font-weight: bold;
+}
+
+.label-row {
+  margin-top: 40rpx;
+  margin-bottom: 14rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.label {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.required {
+  padding: 4rpx 16rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+  color: var(--cs-accent, #2f6bff);
+  font-size: 20rpx;
+}
+
+.input {
+  height: 88rpx;
+  padding: 0 24rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.textarea {
+  width: 100%;
+  height: 192rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  line-height: 40rpx;
+}
+
+.counter {
+  margin-top: 8rpx;
+  align-self: flex-end;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.hint {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.center {
+  text-align: center;
+}
+
+.upload-link {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+}
+
+.chips {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.chip {
+  margin-right: 16rpx;
+  margin-bottom: 16rpx;
+  padding: 14rpx 26rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.chip-active {
+  border-color: var(--cs-accent, #2f6bff);
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.chip-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.chip-text-active {
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.upload-box {
+  margin-top: 16rpx;
+  padding: 36rpx 24rpx;
+  align-items: center;
+  justify-content: center;
+  border-radius: 24rpx;
+  border-width: 2rpx;
+  border-style: dashed;
+  border-color: var(--cs-line, #d6dde8);
+  background-color: var(--cs-surface-soft, #f8fafc);
+}
+
+.upload-plus {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 44rpx;
+  line-height: 52rpx;
+}
+
+.upload-tip {
+  margin-top: 12rpx;
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+}
+
+.upload-sub {
+  margin-top: 6rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.preview-box {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.preview {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 16rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.preview-text {
+  flex: 1;
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+}
+
+.preview-clear {
+  margin-left: 20rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 32rpx;
+}
+
+.price-row {
+  margin-top: 28rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.price-main {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+  font-weight: bold;
+}
+
+.price-input {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.submit {
+  margin-top: 32rpx;
+  height: 88rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+  justify-content: center;
+}
+
+.submit-disabled {
+  opacity: 0.6;
+}
+
+.submit-text {
+  color: #ffffff;
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.cancel {
+  margin-top: 16rpx;
+  height: 76rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  align-items: center;
+  justify-content: center;
+}
+
+.cancel-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.task {
+  margin-top: 28rpx;
+  padding: 24rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.task-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.task-id {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.task-status {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.status-ok {
+  color: var(--cs-accent, #2f6bff);
+  font-weight: bold;
+}
+
+.status-fail {
+  color: var(--cs-text, #1c2837);
+  font-weight: bold;
+}
+
+.bar {
+  margin-top: 18rpx;
+  height: 10rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-line, #e7ebf2);
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 10rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.error {
+  margin-top: 16rpx;
+  color: var(--cs-text, #1c2837);
+  font-size: 22rpx;
+}
+
+.row-between {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.section-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.copy {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+}
+
+.report-link {
+  margin-left: 24rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.row-actions {
+  flex-direction: row;
+  align-items: center;
+}
+
+.video {
+  margin-top: 20rpx;
+  width: 100%;
+  height: 440rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-text, #1c2837);
+}
+
+.tip {
+  margin-top: 18rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+  line-height: 38rpx;
+}
+
+.more-link {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+}
+
+.empty-result {
+  margin-top: 20rpx;
+  padding: 40rpx 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.work-row {
+  margin-top: 20rpx;
+  flex-direction: row;
+  align-items: center;
+  padding: 20rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.work-cover-box {
+  position: relative;
+  width: 112rpx;
+  height: 112rpx;
+}
+
+.work-cover {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-text, #1c2837);
+}
+
+.work-cover-play {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.work-cover-glyph {
+  color: #ffffff;
+  font-size: 26rpx;
+}
+
+.work-info {
+  flex: 1;
+  margin-left: 20rpx;
+}
+
+.work-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.work-meta {
+  margin-top: 6rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.work-arrow {
+  color: var(--cs-muted, #7a8796);
+  font-size: 32rpx;
+}
+</style>

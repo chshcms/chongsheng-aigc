@@ -1,0 +1,5142 @@
+<template>
+  <view class="renderer" :style="rendererBgStyle()">
+    <view class="block-host" v-for="(n, i) in blocks" :key="i">
+
+      <!-- 顶部导航 -->
+      <view v-if="n.type === 'navbar'" class="navbar" :style="navbarStyle(n)">
+        <view class="nav-brand" @click="goPath(brandLink(n))">
+          <image v-if="logoOf(n) != ''" class="nav-logo" :src="logoOf(n)" mode="aspectFill" />
+          <view v-else class="nav-logo nav-logo-color">
+            <text class="nav-logo-glyph">{{ brandGlyph(n) }}</text>
+          </view>
+          <text class="nav-brand-text" :style="esStyle(n, 'brand')">{{ brandOf(n) }}</text>
+        </view>
+        <scroll-view
+          v-if="arrayOf(n, 'links').length > 0"
+          class="nav-links"
+          direction="horizontal"
+          :scroll-x="true"
+          :show-scrollbar="false"
+        >
+          <view class="nav-links-inner">
+            <text
+              v-for="(l, j) in arrayOf(n, 'links')"
+              :key="j"
+              class="nav-link"
+              :style="navLinkStyle(n)"
+              @click="goPath(itemText(l, 'link'))"
+            >{{ itemText(l, 'label') }}</text>
+          </view>
+        </scroll-view>
+        <view class="nav-actions">
+          <view
+            v-for="(a, j) in actionsOf(n)"
+            :key="j"
+            :class="['nav-action', isPrimary(a) ? 'nav-action-primary' : '']"
+            :style="actionStyle(n, a)"
+            @click="goPath(itemText(a, 'link'))"
+          >
+            <image v-if="itemText(a, 'image') != ''" class="nav-avatar" :src="fv(itemText(a, 'image'))" mode="aspectFill" />
+            <text v-else-if="actionGlyph(n, a) != ''" class="nav-action-icon cs-icon" :style="actionIconStyle(n, a)">{{ actionGlyph(n, a) }}</text>
+            <text
+              v-if="actionText(a) != ''"
+              :class="['nav-action-glyph', actionGlyph(n, a) != '' ? 'nav-action-glyph-gap' : '']"
+              :style="actionTextStyle(n, a)"
+            >{{ actionText(a) }}</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 头图 -->
+      <view v-else-if="n.type === 'hero'" :class="['hero', isCenter(n) ? 'hero-center' : '']" :style="wrapStyle(n, 28, 40)">
+        <text class="hero-title" :style="titleStyle(n, 30)">{{ str(n, 'title') }}</text>
+        <text class="hero-sub" :style="esStyle(n, 'subtitle')">{{ str(n, 'subtitle') }}</text>
+        <view v-if="str(n, 'buttonText') != ''" class="hero-btn" :style="buttonBoxStyle(n, '#ffffff', 18, 8, 999)" @click="open(n)">
+          <text class="hero-btn-text" :style="buttonTextStyle(n, navAccent(), 13)">{{ str(n, 'buttonText') }}</text>
+        </view>
+      </view>
+
+      <!-- AI 创作：完整能力（模式、附件、模型、参数、生成结果）由独立组件提供 -->
+      <cs-ai-creator
+        v-else-if="n.type === 'aiCreator'"
+        :block="n"
+        :page-style="effectivePageStyle()"
+        :scheme="schemeData()"
+      />
+
+      <!-- 应用 -->
+      <!-- 应用列表：与后台一致，支持卡片/图标宫格/文字列表，支持分组与多列 -->
+      <view v-else-if="n.type === 'apps'" class="section" :style="wrapStyle(n, 24, 22)">
+        <text v-if="str(n, 'title') != ''" class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') }}</text>
+        <text v-if="str(n, 'subtitle') != ''" class="muted" :style="esStyle(n, 'subtitle')">{{ str(n, 'subtitle') }}</text>
+
+        <view v-if="!appsLoaded" class="empty-block">
+          <view class="deco-spinner"></view>
+          <text class="empty-text empty-loading-text">{{ tr('加载中…') }}</text>
+        </view>
+
+        <!-- 按分组展示：组内沿用当前展示样式 -->
+        <view v-if="appArrangeOf(n) == 'group'" class="app-groups">
+          <view v-for="(g, gi) in appGroupsOf(n)" :key="gi" class="app-group">
+            <text class="app-group-title">{{ g.name }}</text>
+            <view v-if="appLayoutOf(n) == 'icons'" class="tiles">
+              <view v-for="(a, j) in g.items" :key="j" class="tile" @click="goPath(appLink(a))">
+                <view :class="['tile-icon', 'tile-color-' + (j % 4)]">
+                  <image v-if="appIconUrl(a) != ''" class="tile-icon-img" :src="appIconUrl(a)" mode="aspectFit" />
+                  <text v-else :class="appIconGlyph(a) != '' ? 'tile-glyph cs-icon' : 'tile-glyph'" :style="appIconTextStyle(a)">{{ appIconText(a) }}</text>
+                </view>
+                <text class="tile-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
+              </view>
+            </view>
+            <view v-else-if="appLayoutOf(n) == 'text'" class="app-rows">
+              <view v-for="(a, j) in g.items" :key="j" class="app-row" @click="goPath(appLink(a))">
+                <text class="app-row-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
+                <text class="app-row-arrow">›</text>
+              </view>
+            </view>
+            <view v-else class="app-cards">
+              <view v-for="(a, j) in g.items" :key="j" :class="['app-cell', 'app-col-' + appColumnsOf(n)]" @click="goPath(appLink(a))">
+                <view class="app-card" :style="appCardStyle(n)">
+                  <view :class="['app-card-cover', 'tile-color-' + (j % 4)]">
+                    <image v-if="appIconUrl(a) != ''" class="app-card-cover-img" :src="appIconUrl(a)" mode="aspectFit" />
+                    <text v-else :class="appIconGlyph(a) != '' ? 'app-card-cover-glyph cs-icon' : 'app-card-cover-glyph'" :style="appIconTextStyle(a)">{{ appIconText(a) }}</text>
+                  </view>
+                  <text class="app-card-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
+                  <text v-if="a.summary != ''" class="app-card-desc" :style="esStyle(n, 'cardDesc')">{{ a.summary }}</text>
+                </view>
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <!-- 图标宫格 -->
+        <view v-else-if="appLayoutOf(n) == 'icons'" class="tiles">
+          <view v-for="(a, j) in appItemsOf(n)" :key="j" class="tile" @click="goPath(appLink(a))">
+            <view :class="['tile-icon', 'tile-color-' + (j % 4)]">
+              <image v-if="appIconUrl(a) != ''" class="tile-icon-img" :src="appIconUrl(a)" mode="aspectFit" />
+              <text v-else :class="appIconGlyph(a) != '' ? 'tile-glyph cs-icon' : 'tile-glyph'" :style="appIconTextStyle(a)">{{ appIconText(a) }}</text>
+            </view>
+            <text class="tile-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
+          </view>
+        </view>
+
+        <!-- 文字列表 -->
+        <view v-else-if="appLayoutOf(n) == 'text'" class="app-rows">
+          <view v-for="(a, j) in appItemsOf(n)" :key="j" class="app-row" @click="goPath(appLink(a))">
+            <text class="app-row-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
+            <text class="app-row-arrow">›</text>
+          </view>
+        </view>
+
+        <!-- 卡片（默认） -->
+        <view v-else class="app-cards">
+          <view v-for="(a, j) in appItemsOf(n)" :key="j" :class="['app-cell', 'app-col-' + appColumnsOf(n)]" @click="goPath(appLink(a))">
+            <view class="app-card" :style="appCardStyle(n)">
+              <view :class="['app-card-cover', 'tile-color-' + (j % 4)]">
+                <image v-if="appIconUrl(a) != ''" class="app-card-cover-img" :src="appIconUrl(a)" mode="aspectFit" />
+                <text v-else :class="appIconGlyph(a) != '' ? 'app-card-cover-glyph cs-icon' : 'app-card-cover-glyph'" :style="appIconTextStyle(a)">{{ appIconText(a) }}</text>
+              </view>
+              <text class="app-card-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
+              <text v-if="a.summary != ''" class="app-card-desc" :style="esStyle(n, 'cardDesc')">{{ a.summary }}</text>
+            </view>
+          </view>
+        </view>
+
+        <text v-if="appsLoaded && appItemsOf(n).length == 0" class="muted">{{ tr('暂无已启用的应用') }}</text>
+      </view>
+
+      <!-- 作品瀑布流 -->
+      <view v-else-if="n.type === 'masonry'" class="section" :style="wrapStyle(n, 24, 22)">
+        <view :class="['masonry-head', isStickyTitle(n) ? 'masonry-head-sticky' : '']" :style="masonryHeadStyle(n)">
+          <text class="masonry-title" :style="titleStyle(n, 20)">{{ str(n, 'title') || tr('AI 艺术灵感画廊') }}</text>
+          <!-- 标签数量较多时横向滑动，避免换行挤压标题 -->
+          <scroll-view
+            v-if="showFilters(n)"
+            id="work-filters"
+            class="filters-scroll"
+            :style="filtersScrollStyle(n)"
+            direction="horizontal"
+            :scroll-x="true"
+            :show-scrollbar="false"
+            :scroll-left="workFilterScrollLeft"
+            :scroll-with-animation="true"
+            :scroll-into-view="workFilterIntoView"
+            @scroll="onWorkFiltersScroll"
+          >
+            <view class="filters" :style="filtersRowStyle(n)">
+              <view v-for="(f, j) in filtersOf(n)" :id="'work-filter-' + j" :key="j" :class="['filter', workKind === f ? 'filter-on' : '']" :style="esStyle(n, 'filter')" @click="loadWorks(f)">
+                <text :class="['filter-text', workKind === f ? 'filter-text-on' : '']">{{ filterLabel(f) }}</text>
+              </view>
+            </view>
+          </scroll-view>
+        </view>
+        <view v-if="works.length > 0" class="works">
+          <view
+            v-for="(w, j) in works"
+            :key="w.id"
+            :class="['work', 'work-col-' + masonryColumns(n)]"
+            :style="workCellStyle(n, w)"
+            @click="openWork(w)"
+          >
+            <image v-if="w.cover != ''" class="work-img" :src="w.cover" mode="aspectFill" />
+            <video
+              v-else-if="assetIsVideo(w.kind) && w.url != ''"
+              :id="'work-video-' + j"
+              class="work-img work-video"
+              :src="videoCoverUrl(w.url)"
+              :initial-time="2"
+              :controls="false"
+              :autoplay="false"
+              :muted="true"
+              :show-center-play-btn="false"
+              object-fit="cover"
+              @loadedmetadata="onVideoLoaded('work-video-' + j)"
+            />
+            <view v-else class="work-empty">
+              <text class="work-empty-text">{{ kindName(w.kind) }}</text>
+            </view>
+            <view v-if="w.title != '' || w.author != ''" class="work-meta">
+              <text v-if="w.title != ''" class="work-title">{{ w.title }}</text>
+              <text v-if="w.author != ''" class="work-author">{{ w.author }}</text>
+            </view>
+          </view>
+        </view>
+        <text v-else-if="worksLoaded" class="muted">{{ tr('暂无公开作品，敬请期待。') }}</text>
+        <view v-else class="empty-block">
+          <view class="deco-spinner"></view>
+          <text class="empty-text empty-loading-text">{{ tr('加载中…') }}</text>
+        </view>
+        <view v-if="works.length > 0" class="list-more" @click="loadMoreWorks">
+          <view v-if="worksLoadingMore" class="deco-spinner-sm"></view>
+          <text class="list-more-text">{{ worksMoreText() }}</text>
+        </view>
+      </view>
+
+      <!-- 联系我们 -->
+      <view v-else-if="n.type === 'contact'" :class="['contact', layoutOf(n) === 'row' ? 'contact-row' : '']" :style="wrapStyle(n, 18, 18)">
+        <view class="contact-body">
+          <text class="contact-title" :style="esStyle(n, 'title')">{{ str(n, 'title') }}</text>
+          <text v-if="str(n, 'desc') != ''" class="contact-line" :style="esStyle(n, 'desc')">{{ str(n, 'desc') }}</text>
+          <text v-if="str(n, 'phone') != ''" class="contact-line" :style="esStyle(n, 'desc')">{{ tr('电话：') }}{{ str(n, 'phone') }}</text>
+          <text v-if="str(n, 'wechat') != ''" class="contact-line" :style="esStyle(n, 'desc')">{{ tr('微信：') }}{{ str(n, 'wechat') }}</text>
+        </view>
+        <view v-if="str(n, 'buttonText') != ''" class="hero-btn contact-btn" :style="buttonBoxStyle(n, navAccent(), 18, 8, 999)" @click="open(n)">
+          <text class="hero-btn-text" :style="buttonTextStyle(n, '#ffffff', 13)">{{ str(n, 'buttonText') }}</text>
+        </view>
+      </view>
+
+      <!-- 页脚 -->
+      <view v-else-if="n.type === 'footer'" class="footer" :style="wrapStyle(n, 32, 32)">
+        <view class="footer-brand">
+          <text class="footer-brand-text" :style="footerTextStyle(n, 'brand', '#ffffff', 16)">{{ str(n, 'brand') || tr('崇胜 AIGC') }}</text>
+          <text v-if="str(n, 'desc') != ''" class="footer-desc" :style="footerTextStyle(n, 'desc', '#94a3b8', 12)">{{ str(n, 'desc') }}</text>
+        </view>
+        <view class="footer-links">
+          <text
+            v-for="(l, j) in arrayOf(n, 'links')"
+            :key="j"
+            class="footer-link"
+            :style="footerTextStyle(n, 'link', '#94a3b8', 12)"
+            @click="goPath(itemText(l, 'link'))"
+          >{{ itemText(l, 'label') }}</text>
+        </view>
+        <view class="footer-meta">
+          <text v-if="str(n, 'contact') != ''" class="footer-meta-text" :style="footerTextStyle(n, 'desc', '#94a3b8', 12)">{{ str(n, 'contact') }}</text>
+          <text v-if="str(n, 'copyright') != ''" class="footer-meta-text" :style="footerTextStyle(n, 'copyright', '#94a3b8', 12)">{{ str(n, 'copyright') }}</text>
+          <text v-if="str(n, 'icp') != ''" class="footer-meta-text" :style="footerTextStyle(n, 'copyright', '#94a3b8', 12)">{{ str(n, 'icp') }}</text>
+        </view>
+      </view>
+
+      <!-- 底部导航 -->
+      <view v-else-if="n.type === 'tabbar'" class="tabbar" :style="tabbarStyle(n)">
+        <view
+          v-for="(t, j) in arrayOf(n, 'items')"
+          :key="j"
+          :class="['tabbar-item', tabActive(t, j) ? 'tabbar-item-on' : '']"
+          @click="goPath(itemText(t, 'link'), true)"
+        >
+          <image v-if="itemText(t, 'image') != ''" class="tabbar-img" :src="fv(itemText(t, 'image'))" mode="aspectFit" />
+          <text v-else-if="tabGlyph(t) != ''" class="tabbar-icon-img cs-icon" :style="tabIconStyle(t, tabActive(t, j))">{{ tabGlyph(t) }}</text>
+          <text v-if="layoutOf(n) != 'icon'" :class="['tabbar-label', tabActive(t, j) ? 'tabbar-label-on' : '']">{{ tr(itemText(t, 'label')) }}</text>
+        </view>
+      </view>
+
+      <!-- 富文本 -->
+      <view v-else-if="n.type === 'richText'" class="section" :style="wrapStyle(n, 24, 22)">
+        <rich-text
+          v-if="str(n, 'content') != ''"
+          class="rich-body"
+          :style="esStyle(n, 'content')"
+          :nodes="str(n, 'content')"
+        />
+        <view v-else class="empty-block">
+          <text class="empty-text">{{ tr('正文待配置') }}</text>
+        </view>
+      </view>
+
+      <!-- 图片：支持单图/幻灯/一行一个/左1右2/左2右1/上1下2/上2下1，兼容旧的单图 url -->
+      <view v-else-if="n.type === 'image'" class="section" :style="wrapStyle(n, 24, 22)">
+        <view v-if="imageListOf(n).length == 0" class="empty-block">
+          <text class="empty-text">{{ tr('图片待配置') }}</text>
+        </view>
+
+        <view v-else-if="imageLayoutOf(n) == 'slider'" class="img-slider">
+          <view v-for="(img, i) in imageListOf(n)" :key="i" class="img-item">
+            <image v-if="i == 0" class="block-image" :src="imageUrl(img)" mode="widthFix" />
+            <text v-if="i == 0 && imageTitle(img) != ''" class="img-caption" :style="esStyle(n, 'title')">{{ imageTitle(img) }}</text>
+          </view>
+          <view v-if="imageListOf(n).length > 1" class="img-dots">
+            <view v-for="(img, i) in imageListOf(n)" :key="i" :class="['img-dot', i == 0 ? 'img-dot-on' : '']" />
+          </view>
+        </view>
+
+        <view v-else-if="imageLayoutOf(n) == 'single'" class="img-single">
+          <view v-for="(img, i) in imageListOf(n)" :key="i" class="img-item">
+            <image v-if="i == 0" class="block-image" :src="imageUrl(img)" mode="widthFix" />
+            <text v-if="i == 0 && imageTitle(img) != ''" class="img-caption" :style="esStyle(n, 'title')">{{ imageTitle(img) }}</text>
+          </view>
+        </view>
+
+        <view v-else-if="imageLayoutOf(n) == 'stack'" class="img-stack">
+          <view v-for="(img, i) in imageListOf(n)" :key="i" class="img-item">
+            <image class="block-image" :src="imageUrl(img)" mode="widthFix" />
+            <text v-if="imageTitle(img) != ''" class="img-caption" :style="esStyle(n, 'title')">{{ imageTitle(img) }}</text>
+          </view>
+        </view>
+
+        <!-- 混合布局：左1右2 / 左2右1 / 上1下2 / 上2下1 -->
+        <view v-else-if="imageLayoutOf(n) == 'left1right2'" class="img-mix-row">
+          <view class="img-mix-col">
+            <image v-if="imageUrlAt(n, 0) != ''" class="img-mix-big" :src="imageUrlAt(n, 0)" :mode="imageModeAt(n, 0)" />
+          </view>
+          <view class="img-mix-col">
+            <image v-if="imageUrlAt(n, 1) != ''" class="img-mix-small" :src="imageUrlAt(n, 1)" :mode="imageModeAt(n, 1)" />
+            <image v-if="imageUrlAt(n, 2) != ''" class="img-mix-small" :src="imageUrlAt(n, 2)" :mode="imageModeAt(n, 2)" />
+          </view>
+        </view>
+
+        <view v-else-if="imageLayoutOf(n) == 'left2right1'" class="img-mix-row">
+          <view class="img-mix-col">
+            <image v-if="imageUrlAt(n, 0) != ''" class="img-mix-small" :src="imageUrlAt(n, 0)" :mode="imageModeAt(n, 0)" />
+            <image v-if="imageUrlAt(n, 1) != ''" class="img-mix-small" :src="imageUrlAt(n, 1)" :mode="imageModeAt(n, 1)" />
+          </view>
+          <view class="img-mix-col">
+            <image v-if="imageUrlAt(n, 2) != ''" class="img-mix-big" :src="imageUrlAt(n, 2)" :mode="imageModeAt(n, 2)" />
+          </view>
+        </view>
+
+        <view v-else-if="imageLayoutOf(n) == 'top1bottom2'" class="img-mix-col-full">
+          <image v-if="imageUrlAt(n, 0) != ''" class="img-mix-big" :src="imageUrlAt(n, 0)" :mode="imageModeAt(n, 0)" />
+          <view class="img-mix-row-half">
+            <image v-if="imageUrlAt(n, 1) != ''" class="img-mix-half" :src="imageUrlAt(n, 1)" :mode="imageModeAt(n, 1)" />
+            <image v-if="imageUrlAt(n, 2) != ''" class="img-mix-half" :src="imageUrlAt(n, 2)" :mode="imageModeAt(n, 2)" />
+          </view>
+        </view>
+
+        <view v-else class="img-mix-col-full">
+          <view class="img-mix-row-half">
+            <image v-if="imageUrlAt(n, 0) != ''" class="img-mix-half" :src="imageUrlAt(n, 0)" :mode="imageModeAt(n, 0)" />
+            <image v-if="imageUrlAt(n, 1) != ''" class="img-mix-half" :src="imageUrlAt(n, 1)" :mode="imageModeAt(n, 1)" />
+          </view>
+          <image v-if="imageUrlAt(n, 2) != ''" class="img-mix-big" :src="imageUrlAt(n, 2)" :mode="imageModeAt(n, 2)" />
+        </view>
+      </view>
+
+      <!-- 视频 -->
+      <view v-else-if="n.type === 'video'" class="section" :style="wrapStyle(n, 24, 22)">
+        <text v-if="str(n, 'title') != ''" class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') }}</text>
+        <video v-if="str(n, 'url') != ''" class="block-video" :src="fv(str(n, 'url'))" :poster="fv(str(n, 'poster'))" />
+        <view v-else class="empty-block">
+          <text class="empty-text">{{ tr('视频待配置') }}</text>
+        </view>
+      </view>
+
+      <!-- 图集 -->
+      <view v-else-if="n.type === 'gallery'" class="section" :style="wrapStyle(n, 24, 22)">
+        <text v-if="str(n, 'title') != ''" class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') }}</text>
+        <!-- 一行一个 -->
+        <view v-if="galleryLayoutOf(n) == 'stack'" class="gallery-stack">
+          <view v-for="(g, j) in arrayOf(n, 'items')" :key="j" class="gallery-item">
+            <image v-if="itemText(g, 'url') != ''" class="gallery-img-stack" :src="fv(itemText(g, 'url'))" mode="widthFix" />
+            <view v-else class="gallery-empty">
+              <text class="gallery-empty-text">{{ itemText(g, 'title') }}</text>
+            </view>
+            <text v-if="itemText(g, 'title') != ''" class="gallery-caption">{{ itemText(g, 'title') }}</text>
+          </view>
+        </view>
+        <!-- 多列网格 -->
+        <view v-else class="gallery-grid">
+          <view v-for="(g, j) in arrayOf(n, 'items')" :key="j" :class="['gallery-cell', 'gal-col-' + galleryColumnsOf(n)]">
+            <view class="gallery-card" :style="featureCardStyle(n)">
+              <image v-if="itemText(g, 'url') != ''" class="gallery-img" :src="fv(itemText(g, 'url'))" mode="aspectFill" />
+              <view v-else class="gallery-empty">
+                <text class="gallery-empty-text">{{ itemText(g, 'title') }}</text>
+              </view>
+              <text v-if="itemText(g, 'title') != ''" class="gallery-caption">{{ itemText(g, 'title') }}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 快捷导航 -->
+      <view v-else-if="n.type === 'tabs'" class="section" :style="wrapStyle(n, 24, 22)">
+        <text v-if="str(n, 'title') != ''" class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') }}</text>
+        <view :class="['deco-tabs', 'tabs-' + tabLayoutOf(n)]">
+          <view
+            v-for="(t, j) in arrayOf(n, 'items')"
+            :key="j"
+            :class="['deco-tab', 'tabs-' + tabLayoutOf(n) + '-item']"
+            :style="tabItemStyle(n, j)"
+            @click="goPath(itemText(t, 'link'))"
+          >
+            <text v-if="boolOf(n, 'showIcon') && decoTabGlyph(t) != ''" class="deco-tab-icon cs-icon" :style="decoTabIconStyle()">{{ decoTabGlyph(t) }}</text>
+            <text :class="['deco-tab-label', tabLayoutOf(n) == 'list' ? 'is-flex' : '']" :style="tabInkStyle(n)">{{ tabLabel(t) }}</text>
+            <text v-if="tabShowMore(n)" class="deco-tab-arrow" :style="tabInkStyle(n)">›</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 常见问题 -->
+      <view v-else-if="n.type === 'faq'" class="section" :style="wrapStyle(n, 24, 22)">
+        <text class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') }}</text>
+        <view
+          v-for="(f, j) in arrayOf(n, 'items')"
+          :key="j"
+          :class="['faq', layoutOf(n) === 'card' ? 'faq-card' : '']"
+          :style="layoutOf(n) === 'card' ? featureCardStyle(n) : ''"
+        >
+          <text class="faq-q" :style="tabInkStyle(n)">{{ itemText(f, 'q') }}</text>
+          <text class="faq-a" :style="esStyle(n, 'text')">{{ itemText(f, 'a') }}</text>
+        </view>
+      </view>
+
+      <!-- 能力卡片 -->
+      <view v-else-if="n.type === 'features'" class="section" :style="wrapStyle(n, 24, 22)">
+        <text v-if="str(n, 'title') != ''" class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') }}</text>
+        <view class="feature-grid">
+          <view v-for="(f, j) in arrayOf(n, 'items')" :key="j" :class="['feature-cell', 'feat-col-' + featureColumnsOf(n)]">
+            <view class="feature" :style="featureCardStyle(n)">
+              <text v-if="entryGlyph(f) != ''" class="feature-icon cs-icon" :style="entryIconStyle()">{{ entryGlyph(f) }}</text>
+              <text class="feature-title" :style="tabInkStyle(n)">{{ itemText(f, 'title') }}</text>
+              <text v-if="itemText(f, 'desc') != ''" class="feature-desc" :style="esStyle(n, 'text')">{{ itemText(f, 'desc') }}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 数据统计 -->
+      <view v-else-if="n.type === 'stats'" class="section" :style="wrapStyle(n, 24, 22)">
+        <text v-if="str(n, 'title') != ''" class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') }}</text>
+        <view class="stats">
+          <view v-for="(s, j) in arrayOf(n, 'items')" :key="j" :class="['stat-cell', 'stat-col-' + statsColumnsOf(n)]">
+            <view class="stat">
+              <text class="stat-value">{{ itemText(s, 'value') }}</text>
+              <text class="stat-label" :style="esStyle(n, 'text')">{{ itemText(s, 'label') }}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 公告条 -->
+      <view v-else-if="n.type === 'notice'" :class="['notice', layoutOf(n) === 'card' ? 'notice-card' : '']">
+        <text class="notice-text">{{ str(n, 'text') }}</text>
+        <text
+          v-if="str(n, 'linkText') != ''"
+          :class="['notice-link', layoutOf(n) === 'card' ? 'notice-link-card' : '']"
+          @click="noticeTap(n)"
+        >{{ str(n, 'linkText') }}</text>
+      </view>
+
+      <!-- 分割 / 留白 -->
+      <view v-else-if="n.type === 'divider'" class="divider-wrap" :style="dividerWrapStyle(n)">
+        <view class="divider-line" :style="dividerLineStyle(n)" />
+      </view>
+
+      <!-- 品牌 -->
+      <view v-else-if="n.type === 'brand'" class="section" :style="wrapStyle(n, 24, 22)">
+        <text v-if="str(n, 'title') != ''" class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') }}</text>
+        <view :class="['deco-brand', layoutOf(n) === 'row' ? 'deco-brand-row' : '']">
+          <text v-for="(b, j) in arrayOf(n, 'items')" :key="j" class="deco-brand-item" :style="esStyle(n, 'brandItem')">{{ itemText(b, 'name') }}</text>
+        </view>
+      </view>
+
+      <!-- 倒计时 -->
+      <view
+        v-else-if="n.type === 'countdown'"
+        :class="['deco-countdown', layoutOf(n) === 'row' ? 'deco-countdown-row' : '']"
+        :style="decoWrapStyle(n, 18, 18, '#1c2837')"
+      >
+        <view class="deco-countdown-head" :style="countdownHeadStyle(n)">
+          <text class="deco-countdown-title" :style="esStyle(n, 'title')">{{ str(n, 'title') }}</text>
+          <text v-if="str(n, 'desc') != ''" class="deco-countdown-desc" :style="esStyle(n, 'desc')">{{ str(n, 'desc') }}</text>
+        </view>
+        <view v-if="clockUnits(n).length > 0" class="deco-clock">
+          <view v-for="(u, j) in clockUnits(n)" :key="j" class="deco-clock-cell" :style="esStyle(n, 'cell')">
+            <text class="deco-clock-value" :style="esStyle(n, 'value')">{{ u.value }}</text>
+            <text class="deco-clock-label" :style="esStyle(n, 'label')">{{ tr(u.label) }}</text>
+          </view>
+        </view>
+        <text v-else class="deco-countdown-done" :style="esStyle(n, 'desc')">{{ tr('活动已结束') }}</text>
+      </view>
+
+      <!-- 优惠券 -->
+      <view
+        v-else-if="n.type === 'coupon'"
+        :class="['deco-coupon', layoutOf(n) === 'column' ? 'deco-coupon-column' : '']"
+        :style="decoWrapStyle(n, 16, 14, '#fff7ed')"
+      >
+        <view :class="['deco-coupon-amount', layoutOf(n) === 'column' ? 'deco-coupon-amount-column' : '']">
+          <text class="deco-coupon-amount-value" :style="esStyle(n, 'amount')">{{ str(n, 'amount') }}</text>
+          <text v-if="str(n, 'condition') != ''" class="deco-coupon-amount-cond" :style="esStyle(n, 'condition')">{{ str(n, 'condition') }}</text>
+        </view>
+        <view class="deco-coupon-body">
+          <text class="deco-coupon-title" :style="esStyle(n, 'title')">{{ str(n, 'title') }}</text>
+          <text v-if="str(n, 'expire') != ''" class="deco-coupon-expire" :style="esStyle(n, 'expire')">{{ tr('有效期至 ') }}{{ str(n, 'expire') }}</text>
+          <text v-if="str(n, 'code') != ''" class="deco-coupon-code" :style="esStyle(n, 'code')">{{ str(n, 'code') }}</text>
+        </view>
+        <view
+          v-if="str(n, 'buttonText') != ''"
+          :class="['deco-coupon-btn', layoutOf(n) === 'column' ? 'deco-coupon-btn-column' : '']"
+          :style="buttonBoxStyle(n, '#e26a00', 12, 6, 999)"
+          @click="open(n)"
+        >
+          <text class="deco-coupon-btn-text" :style="buttonTextStyle(n, '#ffffff', 12)">{{ str(n, 'buttonText') }}</text>
+        </view>
+      </view>
+
+      <!-- 行动召唤 -->
+      <view v-else-if="n.type === 'cta'" :class="['deco-cta', 'deco-cta-' + ctaLayoutOf(n)]" :style="decoWrapStyle(n, 24, 22, '#ffffff')">
+        <text class="deco-cta-title" :style="ctaTitleStyle(n)">{{ str(n, 'title') }}</text>
+        <view v-if="str(n, 'buttonText') != ''" class="hero-btn" :style="buttonBoxStyle(n, navAccent(), 18, 8, 999)" @click="open(n)">
+          <text class="hero-btn-text" :style="buttonTextStyle(n, '#ffffff', 13)">{{ str(n, 'buttonText') }}</text>
+        </view>
+      </view>
+
+      <!-- 通用区块 -->
+      <view v-else-if="n.type === 'section'" class="section" :style="wrapStyle(n, 24, 22)">
+        <view :class="sectionLayout(n) === 'split' ? 'deco-split' : 'deco-stack'">
+          <view class="deco-universal-main">
+            <text v-if="str(n, 'title') != ''" class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') }}</text>
+            <text v-if="str(n, 'subtitle') != ''" class="muted" :style="esStyle(n, 'subtitle')">{{ str(n, 'subtitle') }}</text>
+            <text v-if="str(n, 'text') != ''" class="body-text" :style="esStyle(n, 'text')">{{ str(n, 'text') }}</text>
+            <view v-if="str(n, 'buttonText') != ''" class="hero-btn deco-universal-btn" :style="buttonBoxStyle(n, navAccent(), 18, 8, 999)" @click="open(n)">
+              <text class="hero-btn-text" :style="buttonTextStyle(n, '#ffffff', 13)">{{ str(n, 'buttonText') }}</text>
+            </view>
+          </view>
+          <image v-if="str(n, 'image') != ''" :class="sectionLayout(n) === 'split' ? 'deco-split-img' : 'block-image'" :src="fv(str(n, 'image'))" :mode="sectionLayout(n) === 'split' ? 'aspectFill' : 'widthFix'" />
+        </view>
+        <view v-if="arrayOf(n, 'items').length > 0" class="deco-cards">
+          <view v-for="(c, j) in arrayOf(n, 'items')" :key="j" class="deco-card" @click="goPath(itemText(c, 'link'))">
+            <image v-if="itemText(c, 'image') != ''" class="deco-card-img" :src="fv(itemText(c, 'image'))" mode="aspectFill" />
+            <text class="deco-card-title" :style="esStyle(n, 'cardTitle')">{{ itemText(c, 'title') }}</text>
+            <text v-if="itemText(c, 'desc') != ''" class="deco-card-desc" :style="esStyle(n, 'cardDesc')">{{ itemText(c, 'desc') }}</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 富文本 HTML -->
+      <view v-else-if="n.type === 'html'" class="section" :style="wrapStyle(n, 24, 22)">
+        <rich-text
+          v-if="htmlContent(n) != ''"
+          class="rich-body"
+          :style="esStyle(n, 'content')"
+          :nodes="htmlContent(n)"
+        />
+        <view v-else class="empty-block">
+          <text class="empty-text">{{ tr('内容待配置') }}</text>
+        </view>
+      </view>
+
+      <!-- 快捷入口 -->
+      <view v-else-if="n.type === 'appEntries'" class="section" :style="wrapStyle(n, 24, 22)">
+        <text class="section-title" :style="titleStyle(n, 16)">{{ str(n, 'title') != '' ? str(n, 'title') : tr('最新动态') }}</text>
+        <view class="deco-entries">
+          <view v-for="(e, j) in arrayOf(n, 'items')" :key="j" class="deco-entry" :style="esStyle(n, 'entry')" @click="goPath(itemText(e, 'link'))">
+            <text v-if="entryGlyph(e) != ''" class="deco-entry-icon cs-icon" :style="entryIconStyle()">{{ entryGlyph(e) }}</text>
+            <image v-else-if="itemText(e, 'image') != ''" class="deco-entry-icon" :src="fv(itemText(e, 'image'))" mode="aspectFit" />
+            <text class="deco-entry-label">{{ itemText(e, 'title') }}</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 我的资产 -->
+      <view v-else-if="n.type === 'assets'" class="section" :style="wrapStyle(n, 24, 22)">
+        <view :class="['masonry-head', isStickyTitle(n) ? 'masonry-head-sticky' : '']" :style="masonryHeadStyle(n)">
+          <text class="masonry-title" :style="titleStyle(n, 18)">{{ str(n, 'title') != '' ? str(n, 'title') : tr('我的资产') }}</text>
+          <!-- 标签数量较多时横向滑动，避免换行挤压标题 -->
+          <scroll-view
+            v-if="showFilters(n)"
+            id="asset-filters"
+            class="filters-scroll"
+            :style="filtersScrollStyle(n)"
+            direction="horizontal"
+            :scroll-x="true"
+            :show-scrollbar="false"
+            :scroll-left="assetFilterScrollLeft"
+            :scroll-with-animation="true"
+            :scroll-into-view="assetFilterIntoView"
+            @scroll="onAssetFiltersScroll"
+          >
+            <view class="filters" :style="filtersRowStyle(n)">
+              <view v-for="(f, j) in assetFiltersOf(n)" :id="'asset-filter-' + j" :key="j" :class="['filter', assetKind === f ? 'filter-on' : '']" :style="esStyle(n, 'filter')" @click="selectAssetKind(f)">
+                <text :class="['filter-text', assetKind === f ? 'filter-text-on' : '']">{{ filterLabel(f) }}</text>
+              </view>
+            </view>
+          </scroll-view>
+        </view>
+        <view v-if="!isLoggedIn()" class="empty-block">
+          <text class="empty-text">{{ tr('登录后查看资产') }}</text>
+		      <text class="empty-link" @click="goPath('/pages/login/index')">{{ tr('去登录') }}</text>
+        </view>
+        <view v-else-if="!assetsLoaded" class="empty-block">
+          <view class="deco-spinner"></view>
+          <text class="empty-text empty-loading-text">{{ tr('加载中…') }}</text>
+        </view>
+        <!-- 横向滑动：固定卡片宽度，超出可左右滑动 -->
+        <scroll-view
+          v-else-if="assetItems().length > 0 && str(n, 'layout') == 'row'"
+          class="deco-assets-scroll"
+          direction="horizontal"
+          :scroll-x="true"
+          :show-scrollbar="false"
+        >
+          <view class="deco-assets-row">
+            <view v-for="(a, j) in assetItems()" :key="a.id" class="deco-asset-item deco-asset-item-row" @click="openAsset(a)">
+              <view :class="['deco-asset-thumb', 'deco-asset-thumb-' + (a.kind != '' ? a.kind : 'file')]">
+                <image v-if="assetHasCover(a)" class="deco-asset-img" :src="assetCover(a)" mode="aspectFill" />
+                <video
+                  v-else-if="assetIsVideo(a.kind) && a.url != ''"
+                  :id="'asset-video-' + j"
+                  class="deco-asset-img deco-asset-video"
+                  :src="videoCoverUrl(a.url)"
+                  :initial-time="2"
+                  :controls="false"
+                  :autoplay="false"
+                  :muted="true"
+                  :show-center-play-btn="false"
+                  object-fit="cover"
+                  @loadedmetadata="onVideoLoaded('asset-video-' + j)"
+                />
+                <text class="deco-asset-kind">{{ kindName(a.kind) }}</text>
+              </view>
+              <text v-if="a.title != ''" class="deco-asset-title">{{ a.title }}</text>
+              <text v-if="a.date != ''" class="deco-asset-date">{{ a.date }}</text>
+            </view>
+          </view>
+        </scroll-view>
+        <view v-else-if="assetItems().length > 0" class="deco-assets">
+          <view v-for="(a, j) in assetItems()" :key="a.id" class="deco-asset-item" :style="{ width: assetColWidth(n) }" @click="openAsset(a)">
+            <view :class="['deco-asset-thumb', 'deco-asset-thumb-' + (a.kind != '' ? a.kind : 'file')]">
+              <image v-if="assetHasCover(a)" class="deco-asset-img" :src="assetCover(a)" mode="aspectFill" />
+              <video
+                v-else-if="assetIsVideo(a.kind) && a.url != ''"
+                :id="'asset-video-' + j"
+                class="deco-asset-img deco-asset-video"
+                :src="videoCoverUrl(a.url)"
+                :initial-time="2"
+                :controls="false"
+                :autoplay="false"
+                :muted="true"
+                :show-center-play-btn="false"
+                object-fit="cover"
+                @loadedmetadata="onVideoLoaded('asset-video-' + j)"
+              />
+              <text class="deco-asset-kind">{{ kindName(a.kind) }}</text>
+            </view>
+            <text v-if="a.title != ''" class="deco-asset-title">{{ a.title }}</text>
+            <text v-if="a.date != ''" class="deco-asset-date">{{ a.date }}</text>
+          </view>
+        </view>
+        <view v-else class="empty-block">
+          <text class="empty-text">{{ tr('暂无资产，去创作一个吧。') }}</text>
+        </view>
+        <view v-if="assetItems().length > 0 && str(n, 'layout') != 'row'" class="list-more" @click="loadMoreAssets">
+          <view v-if="assetsLoadingMore" class="deco-spinner-sm"></view>
+          <text class="list-more-text">{{ assetsMoreText() }}</text>
+        </view>
+      </view>
+
+      <!-- 个人信息 -->
+      <view v-else-if="n.type === 'profile'" class="section deco-profile-wrap" :style="wrapStyle(n, 0, 0)">
+        <view :class="['deco-profile', 'deco-profile-' + profileLayout(n)]">
+          <image v-if="profileLayout(n) === 'cover' && str(n, 'cover') != ''" class="deco-profile-cover-img" :src="fv(str(n, 'cover'))" mode="aspectFill" />
+          <view v-else-if="profileLayout(n) === 'cover'" class="deco-profile-cover-img deco-profile-cover-fallback"></view>
+          <view :class="['deco-profile-avatar', (profileLayout(n) === 'card' || profileLayout(n) === 'row' || profileLayout(n) === 'banner') ? 'deco-profile-avatar-sm' : '']" @click="goPath('/pages/settings/index')">
+            <image v-if="profileAvatar() != ''" class="deco-profile-avatar-img" :src="profileAvatar()" mode="aspectFill" />
+            <text v-else class="deco-profile-avatar-icon cs-icon">{{ profileAvatarGlyph() }}</text>
+          </view>
+          <view :class="['deco-profile-body', (profileLayout(n) === 'card' || profileLayout(n) === 'row' || profileLayout(n) === 'banner') ? 'deco-profile-body-side' : '']">
+            <text :class="['deco-profile-name', profileLayout(n) === 'banner' ? 'deco-profile-name-light' : '']">{{ profileName() }}</text>
+            <text v-if="showProfileStats(n) && profileLayout(n) !== 'row'" :class="['deco-profile-stats', profileLayout(n) === 'banner' ? 'deco-profile-stats-light' : '']">{{ profileStats() }}</text>
+          </view>
+          <text v-if="profileLayout(n) === 'card' || profileLayout(n) === 'row' || profileLayout(n) === 'banner'" :class="['deco-profile-arrow', profileLayout(n) === 'banner' ? 'deco-profile-arrow-light' : '']" @click="goPath('/pages/mine/index')">›</text>
+        </view>
+        <view v-if="showProfilePoints(n) && (profileLayout(n) === 'center' || profileLayout(n) === 'cover')" :class="['deco-points', 'deco-points-' + (str(n, 'pointsLayout') != '' ? str(n, 'pointsLayout') : 'row')]">
+          <view class="deco-points-head" :style="pointsCellStyle(n)">
+            <view>
+              <text class="deco-points-label">{{ tr('余额') }}</text>
+              <text class="deco-points-value">¥{{ profilePoints() }}</text>
+            </view>
+            <view class="deco-points-btn" @click="goPath('/pages/recharge/index')">
+              <text class="deco-points-btn-text">{{ str(n, 'buttonText') != '' ? str(n, 'buttonText') : tr('去充值') }}</text>
+            </view>
+          </view>
+          <view v-if="pointsShowMember(n)" class="deco-points-member" :style="pointsCellStyle(n)">
+            <text class="deco-points-member-text">{{ profileMember() }}</text>
+            <text class="deco-points-redeem" @click="goPath('/pages/recharge/index?tab=redeem')">{{ tr('兑换码 ›') }}</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 应用专属物料：composer 静态占位、works 展示我的作品，推荐项点击复制文案 -->
+      <view v-else-if="isAppMaterial(n)" class="section" :style="appMaterialStyle(n)">
+        <view v-if="isAppWorks(n)" class="works-head">
+          <text class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') != '' ? str(n, 'title') : tr('我的作品') }}</text>
+          <text class="works-more" @click="goPath('/assets')">{{ tr('更多') }}</text>
+        </view>
+        <text v-else-if="str(n, 'title') != ''" class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') }}</text>
+        <view v-if="isAppComposer(n)" class="app-material-composer">
+          <text class="app-material-composer-text">{{ str(n, 'placeholder') != '' ? str(n, 'placeholder') : tr('输入内容…') }}</text>
+          <view class="app-material-composer-btn">
+            <text class="app-material-composer-btn-text">{{ str(n, 'action') != '' ? str(n, 'action') : tr('提交') }}</text>
+          </view>
+        </view>
+        <view v-else-if="isAppWorks(n)" class="app-material-grid">
+          <view v-for="(w, j) in appWorks" :key="j" class="app-material-thumb app-material-thumb--img" @click="openWork(w)">
+            <image v-if="w.cover != ''" class="app-material-cover" :src="w.cover" mode="aspectFill" />
+            <video
+              v-else-if="assetIsVideo(w.kind) && w.url != ''"
+              :id="'app-video-' + j"
+              class="app-material-cover app-material-video"
+              :src="videoCoverUrl(w.url)"
+              :initial-time="2"
+              :controls="false"
+              :autoplay="false"
+              :muted="true"
+              :show-center-play-btn="false"
+              object-fit="cover"
+              @loadedmetadata="onVideoLoaded('app-video-' + j)"
+            />
+            <image v-else class="app-material-cover" :src="w.url" mode="aspectFill" />
+          </view>
+          <text v-if="appWorks.length == 0 && appWorksLoaded" class="app-material-empty">{{ tr('暂无作品') }}</text>
+        </view>
+        <view v-else class="app-material-chips">
+          <view v-for="(item, i) in arrayOf(n, 'items')" :key="i" class="app-material-chip" @click="copyAppMaterial(item)">
+            <text class="app-material-chip-text">{{ itemText(item, 'title') != '' ? itemText(item, 'title') : itemText(item, 'prompt') }}</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 悬浮按钮 -->
+      <view v-else-if="n.type === 'float'" class="deco-float" :style="floatStyle(n)" @click="goPath(str(n, 'link'))">
+        <image v-if="str(n, 'content') === 'image' && floatImgSrc(n) != ''" class="deco-float-img" :src="floatImgSrc(n)" mode="aspectFit" />
+        <text v-else-if="floatGlyph(n) != ''" class="deco-float-icon cs-icon">{{ floatGlyph(n) }}</text>
+        <text v-else class="deco-float-text">{{ str(n, 'text') != '' ? str(n, 'text') : tr('悬浮按钮') }}</text>
+      </view>
+    </view>
+
+    <view v-if="hasTabbar()" class="tabbar-space" :style="tabbarSpaceStyle"></view>
+
+    <!-- 导航交互：语言 / 风格选择的底部弹窗 -->
+    <view v-if="navSheet != ''" class="nav-sheet-mask" @click="navSheet = ''" @touchmove.stop="noop"></view>
+    <view v-if="navSheet != ''" class="nav-sheet" :style="navSheetStyle()" @touchmove.stop="noop">
+      <view class="nav-sheet-head">
+        <text class="nav-sheet-title" :style="navTextStyle()">{{ navSheet == 'language' ? tr('选择语言') : tr('选择风格') }}</text>
+        <text class="nav-sheet-done" :style="navDoneStyle()" @click="navSheet = ''">{{ tr('完成') }}</text>
+      </view>
+      <scroll-view class="nav-sheet-body" :scroll-y="true">
+        <view
+          v-for="(opt, i) in navSheetOptions()"
+          :key="i"
+          :class="['nav-sheet-item', navOptionActive(opt) ? 'nav-sheet-item-on' : '']"
+          :style="navOptionItemStyle(opt)"
+          @click="selectNavOption(opt)"
+        >
+          <view v-if="navSheet == 'theme'" class="nav-sheet-swatch" :style="navOptionSwatch(opt)"></view>
+          <text class="nav-sheet-name" :style="navTextStyle()">{{ tr(opt.name) }}</text>
+          <text v-if="navOptionActive(opt)" class="nav-sheet-check" :style="navDoneStyle()">✓</text>
+        </view>
+      </scroll-view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { fetchPublicWorks, listApps, assets, fetchProfile, logoutApi } from '../../utils/api.uts'
+import { iconGlyph } from '../../utils/icon-font.uts'
+import { getToken, clearAuth } from '../../utils/storage.uts'
+import { fileUrl, bindHorizontalDrag } from '../../utils/util.uts'
+import { setDetailItem } from '../../utils/detail.uts'
+import { coverForKind } from '../../utils/covers.uts'
+import { WAP_SCHEMES, schemeOf, getSchemeKey, setSchemeKey, getLocale, setLocale, isDarkColor } from '../../utils/site-theme.uts'
+import { setDecorAccent, applyAccentCss, applyNavigationBarColor, THEME } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { localizedText, onContentTranslated, offContentTranslated } from '../../utils/content-i18n.uts'
+import { getStatusBarHeight, getCapsuleRightInset, getSafeAreaBottom, hasStickyTitleAtTop } from '../../utils/safe-area.uts'
+import { routeOfLink, isTabbarRoute } from '../../utils/bottom-nav.uts'
+import { onAuthChanged, offAuthChanged, onReachBottomEvent, offReachBottomEvent, onAssetChanged, offAssetChanged } from '../../utils/app-events.uts'
+import { centerScrollItem } from '../../utils/scroll-center.uts'
+import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
+
+export default {
+  props: {
+    blocks: {
+      type: Array,
+      default: function () {
+        return []
+      },
+    },
+    // 页面样式（底色 / 文字色）：底部标签栏默认底色按页面明暗自动适配。
+    pageStyle: {
+      type: Object,
+      default: function () {
+        return {}
+      },
+    },
+    // 页面重新显示时递增（登录 / 登出返回），用于刷新用户与资产数据。
+    sessionTick: {
+      type: Number,
+      default: 0,
+    },
+    // 位于应用容器内：容器已提供内边距，内容块不再叠加左右留白。
+    inset: {
+      type: Boolean,
+      default: false,
+    },
+    // 应用详情页内：点击推荐文案时上抛给页面填入应用输入框，而不是复制。
+    fillPrompt: {
+      type: Boolean,
+      default: false,
+    },
+    // 页面顶部已被 cs-navbar 占据的高度（不含状态栏）：吸顶标题据此让位。
+    navOffset: {
+      type: Number,
+      default: 0,
+    },
+  },
+  emits: ['scheme-change', 'use-prompt'],
+  data() {
+    return {
+      works: [],
+      // 应用容器里的作品列表：展示当前用户自己的作品。
+      appWorks: [],
+      appWorksLoaded: false,
+      workKind: 'all',
+      // 作品筛选标签的横向定位目标：点击后自动滚动到可视区域。
+      workFilterScroll: '',
+      // 仅在小程序 / App 测量失败时作为兜底：scroll-into-view 只滚到最近边缘，不能常态使用。
+      workFilterIntoView: '',
+      // 作品筛选标签条的滚动位置：小程序 / App 点击标签后按实际位置滚动到中间。
+      workFilterScrollLeft: 0,
+      workFilterNow: 0,
+      // 作品列表分页：上拉加载更多时按页追加。
+      worksPage: 1,
+      worksHasMore: false,
+      worksLoadingMore: false,
+      // 首次/切换筛选的加载状态：加载完成前不展示空态，避免闪现「暂无作品」。
+      worksLoaded: false,
+      // 作品首屏请求进行中：多个入口同时触发时只发一次。
+      worksLoading: false,
+      apps: [],
+      // 应用列表加载完成标记：加载完成前不展示「暂无已启用的应用」。
+      appsLoaded: false,
+      // 应用列表请求进行中，避免重复调用 site/apps。
+      appsLoading: false,
+      narrow: false,
+      // 底部安全区同步取值：首帧就带上，避免挂载后再赋值导致底部导航高度跳变。
+      safeBottom: getSafeAreaBottom(),
+      // 状态栏高度：吸顶导航 / 吸顶标题需要停在状态栏下方。
+      safeTop: 0,
+      // 微信小程序胶囊占用的右侧宽度：导航操作区需要让开。
+      capsuleInset: 0,
+      // 微信小程序：胶囊无法隐藏，筛选标签等需要单独换行避让。
+      isMpWeixin: false,
+      assetsList: [],
+      assetKind: 'all',
+      // 资产筛选标签的横向定位目标：点击后自动滚动到可视区域。
+      assetFilterScroll: '',
+      // 仅在小程序 / App 测量失败时作为兜底：scroll-into-view 只滚到最近边缘，不能常态使用。
+      assetFilterIntoView: '',
+      // 资产筛选标签条的滚动位置：小程序 / App 点击标签后按实际位置滚动到中间。
+      assetFilterScrollLeft: 0,
+      assetFilterNow: 0,
+      // 我的资产分页：与作品列表一致支持上拉加载更多。
+      assetsPage: 1,
+      assetsHasMore: false,
+      assetsLoadingMore: false,
+      // 资产首屏加载完成标记：加载完成前展示加载中，而不是空态。
+      assetsLoaded: false,
+      // 资产首屏请求进行中，避免与登录态刷新等入口重复请求。
+      assetsLoading: false,
+      profile: null,
+      // 个人信息加载完成标记：加载完成前不展示「未登录 / 免费用户」等默认值。
+      profileLoaded: false,
+      sidebarCollapsed: false,
+      clockTick: 0,
+      clockTimer: 0,
+      // 导航语言 / 风格选择弹窗与当前配色、语言偏好。
+      navSheet: '',
+      schemeKey: '',
+      scheme: null,
+      locale: 'zh',
+      // 装修文案翻译版本号：服务端译文返回后自增，触发整页重新渲染。
+      contentI18nVersion: 0,
+      contentI18nListener: null as any,
+      // 登录态变化订阅：登录页返回后刷新登录后才有的数据。
+      authListener: null as any,
+      // 页面触底订阅：小程序 / App 由页面转发，自动加载列表下一页。
+      bottomListener: null as any,
+      // 资产删除通知：详情页删除后刷新本页资产列表。
+      assetListener: null as any,
+      // 组件存活标记：卸载后旧实例不再响应触底 / 滚动，避免继续请求下一页。
+      alive: true,
+      // 已触发的区块配置签名：mounted 与 blocks 变更同时触发时同一次页面只加载一轮。
+      loadedBlocksKey: '',
+    }
+  },
+  mounted() {
+    this.schemeKey = getSchemeKey()
+    this.scheme = schemeOf(this.schemeKey)
+    this.locale = getLocale()
+    // 订阅装修文案的译文更新，译文到达后刷新页面文本。
+    const listener = () => {
+      this.contentI18nVersion = this.contentI18nVersion + 1
+    }
+    this.contentI18nListener = listener
+    onContentTranslated(listener)
+    // 登录 / 登出后刷新仅登录可见的数据：资料、我的资产、应用容器里的我的作品。
+    const authListener = () => {
+      this.loadExtra()
+      this.loadAppWorks()
+    }
+    this.authListener = authListener
+    onAuthChanged(authListener)
+    // 页面触底（小程序 / App 由页面 onReachBottom 转发）：列表自动加载下一页。
+    const bottomListener = () => {
+      this.autoLoadMore()
+    }
+    this.bottomListener = bottomListener
+    onReachBottomEvent(bottomListener)
+    // 详情页删除资产后通知本页：重新拉取资产列表与「我的作品」。
+    const assetListener = () => {
+      if (this.hasAssets()) this.loadAssetsList()
+      if (this.appWorksBlock() != null) this.loadAppWorks()
+    }
+    this.assetListener = assetListener
+    onAssetChanged(assetListener)
+    // 装修主色同步到全局，登录、充值等固定页面的按钮会跟随同一配色。
+    const ps: any = this.pageStyle != null ? this.pageStyle : {}
+    setDecorAccent(ps['accent'] != null ? '' + ps['accent'] : '')
+    this.detectWidth()
+    this.loadAll()
+    this.startClock()
+    // #ifdef H5
+    window.addEventListener('scroll', this.onPageScroll, true)
+    // 标签条支持按住鼠标左右拖动滑动。
+    bindHorizontalDrag()
+    // #endif
+  },
+  beforeUnmount() {
+    // 标记失效，清理全局监听：uni-app x（Vue3）不会调用 beforeDestroy。
+    this.alive = false
+    this.stopClock()
+    if (this.contentI18nListener != null) {
+      offContentTranslated(this.contentI18nListener)
+      this.contentI18nListener = null
+    }
+    if (this.authListener != null) {
+      offAuthChanged(this.authListener)
+      this.authListener = null
+    }
+    if (this.bottomListener != null) {
+      offReachBottomEvent(this.bottomListener)
+      this.bottomListener = null
+    }
+    if (this.assetListener != null) {
+      offAssetChanged(this.assetListener)
+      this.assetListener = null
+    }
+    // #ifdef H5
+    window.removeEventListener('scroll', this.onPageScroll, true)
+    // #endif
+  },
+  watch: {
+    blocks: function () {
+      this.assetKind = 'all'
+      this.loadAll()
+      this.startClock()
+    },
+    // 登录 / 登出后返回本页：重新拉取个人信息与资产，避免沿用旧登录态数据。
+    sessionTick: function () {
+      this.loadExtra()
+    },
+    // 底部弹层打开时锁住页面滚动，关闭后恢复。
+    navSheet: function (value: any, oldValue: any) {
+      const wasOpen = oldValue != null && oldValue != ''
+      const isOpen = value != null && value != ''
+      if (isOpen && !wasOpen) lockPageScroll()
+      else if (!isOpen && wasOpen) unlockPageScroll()
+    },
+  },
+  computed: {
+    // 底部 tabbar 占位高度需叠加安全区，避免内容被 home indicator 遮挡。
+    tabbarSpaceStyle: function () {
+      return { height: (64 + this.safeBottom) + 'px' }
+    },
+  },
+  methods: {
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    // 浮层上的 touchmove 占位：阻止触摸滚动页面。
+    noop() {},
+    // 应用专属物料：类型以 app:<应用编码>:<物料名> 命名。
+    isAppMaterial(block: any): boolean {
+      return block != null && ('' + block.type).indexOf('app:') == 0
+    },
+    isAppComposer(block: any): boolean {
+      const type = block == null ? '' : '' + block.type
+      return this.isAppMaterial(block) && type.indexOf(':composer') == type.length - ':composer'.length
+    },
+    isAppWorks(block: any): boolean {
+      const type = block == null ? '' : '' + block.type
+      return this.isAppMaterial(block) && type.indexOf(':works') == type.length - ':works'.length
+    },
+    appWorksCount(block: any): number {
+      const raw = block != null && block.props != null ? Number(block.props.limit) : 8
+      if (isNaN(raw) || raw <= 0) return 8
+      return raw > 8 ? 8 : Math.floor(raw)
+    },
+    // 容器内容区块的上下间距：与 PC / 装修端读取同一份配置（上默认 0、下默认 12）。
+    appBlockSpacing(block: any): any {
+      const props: any = block != null ? block.props : null
+      var top = 0
+      var bottom = 12
+      if (props != null && props.gapTop != null) {
+        const tv = Number(props.gapTop)
+        if (!isNaN(tv)) top = tv
+      }
+      if (props != null && props.gapBottom != null) {
+        const bv = Number(props.gapBottom)
+        if (!isNaN(bv)) bottom = bv
+      }
+      return { top: top, bottom: bottom }
+    },
+    // 容器内的应用物料：用配置的上下间距，未在容器内时沿用页面默认留白。
+    appMaterialStyle(block: any): any {
+      if (!this.inset) return this.wrapStyle(block, 24, 22)
+      const spacing = this.appBlockSpacing(block)
+      const out = this.wrapStyle(block, 0, 0)
+      out['marginTop'] = spacing.top + 'px'
+      out['marginBottom'] = spacing.bottom + 'px'
+      return out
+    },
+    copyAppMaterial(item: any): void {
+      const text = item != null && item.prompt != null ? '' + item.prompt : ''
+      if (text == '') return
+      // 应用详情页内：交给页面写入应用输入框；其他页面仍复制到剪贴板。
+      if (this.fillPrompt) {
+        this.$emit('use-prompt', text)
+        return
+      }
+      try {
+        uni.setClipboardData({ data: text })
+      } catch (e) {}
+    },
+    // 桌面浏览器预览时底部导航跟随手机画布宽度，避免铺满整屏。
+    detectWidth() {
+      var width = 0
+      this.safeBottom = 0
+      try {
+        const info = uni.getWindowInfo()
+        width = info.windowWidth
+        if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
+          this.safeBottom = info.safeAreaInsets.bottom
+        }
+      } catch (e) {
+        try {
+          const info = uni.getSystemInfoSync()
+          width = info.windowWidth
+          if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
+            this.safeBottom = info.safeAreaInsets.bottom
+          }
+        } catch (e2) {
+          width = 0
+        }
+      }
+      // #ifdef H5
+      this.narrow = width > 480
+      // #endif
+      this.safeTop = getStatusBarHeight()
+      this.capsuleInset = getCapsuleRightInset()
+      // #ifdef MP-WEIXIN
+      this.isMpWeixin = true
+      // #endif
+    },
+    // ---------- 基础取值 ----------
+    // 装修文案统一走翻译：内置词典优先，自定义文案走服务端翻译缓存。
+    localized(value: string): string {
+      // 读取版本号建立响应式依赖，译文返回后触发重新渲染。
+      if (this.contentI18nVersion < 0) return ''
+      return localizedText(value)
+    },
+    str(block: any, key: string): string {
+      if (block == null || block.props == null) return ''
+      const v = block.props[key]
+      if (v == null) return ''
+      return this.localized('' + v)
+    },
+    arrayOf(block: any, key: string): any[] {
+      if (block == null || block.props == null) return [] as any[]
+      const v = block.props[key]
+      return Array.isArray(v) ? v : []
+    },
+    itemText(item: any, key: string): string {
+      if (item == null) return ''
+      const v = item[key]
+      if (v == null) return ''
+      return this.localized('' + v)
+    },
+    // 媒体地址统一补服务端域名：模板里的图片/视频地址都经过这里。
+    fv(value: any): string {
+      return fileUrl(value)
+    },
+    boolOf(block: any, key: string): boolean {
+      if (block == null || block.props == null) return false
+      return block.props[key] === true
+    },
+    styleOf(block: any): any {
+      if (block == null || block.props == null) return {}
+      const v = block.props['style']
+      if (v == null || typeof v !== 'object') return {}
+      return v
+    },
+    numOf(block: any, key: string, fallback: number): number {
+      const s = this.styleOf(block)
+      const raw = s[key]
+      if (raw == null || '' + raw === '') return fallback
+      const n = Number(raw)
+      return isNaN(n) ? fallback : n
+    },
+    // 元素样式：只输出装修里配置过的属性，其余沿用 CSS 默认值
+    esStyle(block: any, name: string): any {
+      const out: any = {}
+      if (block == null || block.props == null) return out
+      const elements = block.props['elements']
+      if (elements == null || typeof elements !== 'object') return out
+      const e = elements[name]
+      if (e == null || typeof e !== 'object') return out
+      const map: string[] = ['color', 'fontSize', 'background', 'borderWidth', 'borderColor', 'radius', 'paddingX', 'paddingY', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'marginTop', 'marginBottom', 'marginLeft', 'marginRight']
+      for (var i = 0; i < map.length; i++) {
+        const k = map[i]
+        const v = e[k]
+        if (v == null || '' + v === '') continue
+        if (k == 'color' || k == 'background' || k == 'borderColor') {
+          out[k] = '' + v
+        } else if (k == 'fontSize' || k == 'borderWidth' || k == 'radius') {
+          out[k] = Number(v) + 'px'
+        } else if (k == 'paddingX') {
+          out['paddingLeft'] = Number(v) + 'px'
+          out['paddingRight'] = Number(v) + 'px'
+        } else if (k == 'paddingY') {
+          out['paddingTop'] = Number(v) + 'px'
+          out['paddingBottom'] = Number(v) + 'px'
+        } else {
+          out[k] = Number(v) + 'px'
+        }
+      }
+      // 选择配色风格后，物料里配置的浅底/深字统一替换为方案色，实现整页换肤。
+      if (this.schemeOn() && !this.blockHasVisualBg(block)) {
+        if (out['color'] != null) out['color'] = this.themeInk('' + out['color'])
+        if (out['background'] != null) out['background'] = this.themeBg('' + out['background'])
+        if (out['borderColor'] != null) out['borderColor'] = this.themeBorder('' + out['borderColor'])
+      }
+      if (e['borderWidth'] != null && '' + e['borderWidth'] != '') out['borderStyle'] = 'solid'
+      if (e['align'] != null && '' + e['align'] != '') out['textAlign'] = '' + e['align']
+      if (e['bold'] === true) out['fontWeight'] = 'bold'
+      return out
+    },
+    // ---------- 通用外观 ----------
+    wrapStyle(block: any, defX: number, defY: number): any {
+      const px = this.numOf(block, 'paddingX', defX)
+      const py = this.numOf(block, 'paddingY', defY)
+      const mx = this.numOf(block, 'marginX', 0)
+      const my = this.numOf(block, 'marginY', 0)
+      // 四向间距：单边优先，未设置时回退到上下 / 左右成对值。
+      const pt = this.numOf(block, 'paddingTop', py)
+      const pr = this.numOf(block, 'paddingRight', px)
+      const pb = this.numOf(block, 'paddingBottom', py)
+      const pl = this.numOf(block, 'paddingLeft', px)
+      const mt = this.numOf(block, 'marginTop', my)
+      const mr = this.numOf(block, 'marginRight', mx)
+      const mb = this.numOf(block, 'marginBottom', my)
+      const ml = this.numOf(block, 'marginLeft', mx)
+      const radius = this.numOf(block, 'radius', 0)
+      const height = this.numOf(block, 'height', 0)
+      const maxWidth = this.numOf(block, 'maxWidth', 0)
+      const s = this.styleOf(block)
+      const bgRaw = s['background'] == null ? '' : '' + s['background']
+      const isGradient = bgRaw.indexOf('gradient') >= 0
+      // 选择配色风格后，装修里配置的浅色底（如白色导航/区块）改为方案表面色。
+      var bgValue = isGradient || bgRaw == '' ? 'transparent' : bgRaw
+      if (this.schemeOn() && !isGradient && bgRaw != '') bgValue = this.themeBg(bgRaw)
+      const out: any = {
+        paddingTop: pt + 'px',
+        paddingBottom: pb + 'px',
+        paddingLeft: pl + 'px',
+        paddingRight: pr + 'px',
+        marginTop: mt + 'px',
+        marginBottom: mb + 'px',
+        marginLeft: ml + 'px',
+        marginRight: mr + 'px',
+        backgroundColor: bgValue,
+        backgroundImage: isGradient ? bgRaw : '',
+        borderRadius: radius + 'px',
+        overflow: radius > 0 ? 'hidden' : 'visible',
+      }
+      if (height > 0) out['height'] = height + 'px'
+      if (maxWidth > 0) {
+        out['maxWidth'] = maxWidth + 'px'
+        out['marginLeft'] = 'auto'
+        out['marginRight'] = 'auto'
+      }
+      return out
+    },
+    titleStyle(block: any, defSize: number): any {
+      const out = this.esStyle(block, 'title')
+      if (out['fontSize'] == null) out['fontSize'] = defSize + 'px'
+      if (out['color'] == null) {
+        if (this.schemeOn() && !this.blockHasVisualBg(block)) {
+          out['color'] = this.schemeInk()
+        } else {
+          const s = this.styleOf(block)
+          out['color'] = s['color'] == null || '' + s['color'] == '' ? '#1c2837' : '' + s['color']
+        }
+      }
+      if (out['fontWeight'] == null) out['fontWeight'] = 'bold'
+      return out
+    },
+    isCenter(block: any): boolean {
+      return this.layoutOf(block) === 'center'
+    },
+    layoutOf(block: any): string {
+      if (block == null || block.props == null) return ''
+      const v = block.props['layout']
+      return v == null ? '' : '' + v
+    },
+    // 分割线：高度为整体留白，居中绘制一条实线或虚线。
+    dividerWrapStyle(block: any): any {
+      const h = this.numOf(block, 'height', 24)
+      const half = (h > 0 ? h : 24) / 2
+      return { paddingTop: half + 'px', paddingBottom: half + 'px' }
+    },
+    dividerLineStyle(block: any): any {
+      const raw = this.str(block, 'color')
+      const color = raw != '' && this.schemeOn() ? this.themeBorder(raw) : raw
+      return {
+        borderTopWidth: '1px',
+        borderTopStyle: this.boolOf(block, 'dashed') ? 'dashed' : 'solid',
+        borderTopColor: color != '' ? color : (this.pageIsDark() ? 'rgba(255, 255, 255, 0.16)' : '#e5e7eb'),
+      }
+    },
+    // ---------- 导航栏 ----------
+    // 导航中间链接：未自定义颜色时跟随页面明暗。
+    navLinkStyle(block: any): any {
+      const color = this.pageIsDark() ? '#e8eefc' : '#33404f'
+      return Object.assign({ color: color }, this.esStyle(block, 'link'))
+    },
+    navbarStyle(block: any): any {
+      const base = this.wrapStyle(block, 16, 12)
+      // 未设置分割线颜色时用浅灰；暗色页面用半透明白，避免出现黑色分割线。
+      var border = this.pageIsDark() ? 'rgba(255, 255, 255, 0.12)' : '#f5f5f5'
+      const custom = this.str(block, 'borderColor')
+      if (custom != '') border = custom
+      const out: any = {
+        paddingTop: base.paddingTop,
+        paddingBottom: base.paddingBottom,
+        paddingLeft: base.paddingLeft,
+        paddingRight: base.paddingRight,
+        marginTop: base.marginTop,
+        marginBottom: base.marginBottom,
+        backgroundColor: base.backgroundColor,
+        borderBottomWidth: '1px',
+        borderBottomStyle: 'solid',
+        borderBottomColor: border,
+      }
+      // 手机端吸顶导航：与后台编辑器“滚动到顶部固定”开关一致。
+      if (this.boolOf(block, 'sticky')) {
+        out['position'] = 'sticky'
+        out['top'] = '0px'
+        // 状态栏区域用导航自身背景填充，避免吸顶后上方露出页面底色。
+        out['paddingTop'] = (this.numOf(block, 'paddingTop', this.numOf(block, 'paddingY', 12)) + this.safeTop) + 'px'
+        out['zIndex'] = '90'
+        const stickyBg = this.str(block, 'stickyBg')
+        if (stickyBg != '') out['backgroundColor'] = this.themeBg(stickyBg)
+      }
+      // 微信小程序右上角胶囊无法隐藏，导航右侧操作区额外让位。
+      if (this.capsuleInset > 0) {
+        const pr = this.numOf(block, 'paddingRight', this.numOf(block, 'paddingX', 16))
+        out['paddingRight'] = (pr + this.capsuleInset) + 'px'
+      }
+      return out
+    },
+    brandOf(block: any): string {
+      const brand = this.str(block, 'brand')
+      return brand
+    },
+    brandGlyph(block: any): string {
+      const brand = this.brandOf(block)
+      return brand != '' ? brand.substring(0, 1) : 'A'
+    },
+    logoOf(block: any): string {
+      return fileUrl(this.str(block, 'logo'))
+    },
+    brandLink(block: any): string {
+      const link = this.str(block, 'brandLink')
+      return link != '' ? link : '/'
+    },
+    actionsOf(block: any): any[] {
+      return this.arrayOf(block, 'actions')
+    },
+    isPrimary(item: any): boolean {
+      return this.itemText(item, 'variant') === 'primary'
+    },
+    actionStyle(block: any, item: any): any {
+      const key = this.isPrimary(item) ? 'actionPrimary' : 'action'
+      const e = this.esStyle(block, key)
+      const content = this.itemText(item, 'content')
+      if (content === 'icon' || content === 'image') {
+        return {
+          width: '34px',
+          height: '34px',
+          paddingLeft: '0px',
+          paddingRight: '0px',
+          backgroundColor: e['background'] != null ? e['background'] : (this.schemeOn() ? this.schemeSurfaceSoft() : '#f1f5f9'),
+          borderRadius: e['radius'] != null ? e['radius'] : '8px',
+        }
+      }
+      return {
+        paddingLeft: e['paddingLeft'] != null ? e['paddingLeft'] : '14px',
+        paddingRight: e['paddingRight'] != null ? e['paddingRight'] : '14px',
+        paddingTop: e['paddingTop'] != null ? e['paddingTop'] : '8px',
+        paddingBottom: e['paddingBottom'] != null ? e['paddingBottom'] : '8px',
+        backgroundColor: e['background'] != null ? e['background'] : (this.isPrimary(item) ? this.navAccent() : (this.schemeOn() ? this.schemeSurfaceSoft() : '#f1f5f9')),
+        borderRadius: e['radius'] != null ? e['radius'] : '8px',
+      }
+    },
+    actionTextStyle(block: any, item: any): any {
+      const key = this.isPrimary(item) ? 'actionPrimary' : 'action'
+      const e = this.esStyle(block, key)
+      return {
+        color: e['color'] != null ? e['color'] : (this.isPrimary(item) ? '#ffffff' : (this.schemeOn() ? this.schemeInk() : '#1c2837')),
+        fontSize: e['fontSize'] != null ? e['fontSize'] : '13px',
+      }
+    },
+    // 右侧按钮图标：与后台装修一致，按图标名渲染 Element 图标，颜色跟随按钮文字色。
+    // 导航按钮图标：图标字体字形 + 颜色随按钮文字样式。
+    actionGlyph(block: any, item: any): string {
+      const content = this.itemText(item, 'content')
+      if (content != 'icon' && content != 'iconText') return ''
+      const name = this.itemText(item, 'icon')
+      if (name == '') return ''
+      return iconGlyph(name)
+    },
+    actionIconStyle(block: any, item: any): any {
+      const color = this.actionTextStyle(block, item)['color']
+      return { color: color != null ? '' + color : '#1c2837' }
+    },
+    // 右侧按钮文字：图标型按钮不显示文字，其余类型显示配置的文案。
+    actionText(item: any): string {
+      const content = this.itemText(item, 'content')
+      if (content == 'icon') return ''
+      return this.itemText(item, 'label')
+    },
+    // ---------- 按钮 ----------
+    buttonBoxStyle(block: any, defBg: string, defPx: number, defPy: number, defRadius: number): any {
+      const e = this.esStyle(block, 'button')
+      const radius = e['radius'] != null ? Number(e['radius']) : defRadius
+      return {
+        backgroundColor: e['background'] != null ? e['background'] : defBg,
+        paddingLeft: e['paddingLeft'] != null ? e['paddingLeft'] : defPx + 'px',
+        paddingRight: e['paddingRight'] != null ? e['paddingRight'] : defPx + 'px',
+        paddingTop: e['paddingTop'] != null ? e['paddingTop'] : defPy + 'px',
+        paddingBottom: e['paddingBottom'] != null ? e['paddingBottom'] : defPy + 'px',
+        borderRadius: (isNaN(radius) ? defRadius : radius) + 'px',
+      }
+    },
+    buttonTextStyle(block: any, defColor: string, defSize: number): any {
+      const e = this.esStyle(block, 'button')
+      const size = e['fontSize'] != null ? Number(e['fontSize']) : defSize
+      return {
+        color: e['color'] != null ? e['color'] : defColor,
+        fontSize: (isNaN(size) ? defSize : size) + 'px',
+        fontWeight: 'bold',
+      }
+    },
+    // ---------- 图片 ----------
+    // 多图列表优先，兼容旧的单图 url 配置。
+    imageListOf(block: any): any[] {
+      const out: any[] = []
+      const list = this.arrayOf(block, 'items')
+      for (var i = 0; i < list.length; i++) {
+        if (this.itemText(list[i], 'url') != '') out.push(list[i])
+      }
+      if (out.length > 0) return out
+      const url = this.str(block, 'url')
+      if (url != '') {
+        out.push({ url: url, title: this.str(block, 'title'), urlFit: this.str(block, 'urlFit') })
+      }
+      return out
+    },
+    imageLayoutOf(block: any): string {
+      const layout = this.str(block, 'layout')
+      return layout == '' ? 'single' : layout
+    },
+    imageUrl(item: any): string {
+      return fileUrl(this.itemText(item, 'url'))
+    },
+    imageTitle(item: any): string {
+      return this.itemText(item, 'title')
+    },
+    // CSS 的 cover/contain 对应 uni 的 aspectFill/aspectFit。
+    imageMode(item: any): string {
+      const fit = this.itemText(item, 'urlFit')
+      if (fit == 'contain') return 'aspectFit'
+      return 'aspectFill'
+    },
+    imageUrlAt(block: any, index: number): string {
+      const list = this.imageListOf(block)
+      if (index < 0 || index >= list.length) return ''
+      return this.imageUrl(list[index])
+    },
+    imageModeAt(block: any, index: number): string {
+      const list = this.imageListOf(block)
+      if (index < 0 || index >= list.length) return 'aspectFill'
+      return this.imageMode(list[index])
+    },
+
+    // ---------- 应用 ----------
+    // 展示样式：图标宫格 / 文字列表 / 卡片，兼容旧版 group、grid2/3/4、list。
+    appLayoutOf(block: any): string {
+      const layout = this.str(block, 'layout')
+      if (layout == 'group') return 'card'
+      if (layout == '') return 'icons'
+      if (layout.startsWith('grid')) return 'card'
+      if (layout == 'list') return 'text'
+      return layout
+    },
+    // 展示方式：默认 / 按分组。
+    appArrangeOf(block: any): string {
+      const arrange = this.str(block, 'arrange')
+      if (arrange != '') return arrange
+      return this.str(block, 'layout') == 'group' ? 'group' : 'default'
+    },
+    // 每行列数：默认 3 列，兼容旧版 grid2/3/4。
+    appColumnsOf(block: any): number {
+      const raw = this.str(block, 'columns')
+      if (raw != '') {
+        const parsed = parseInt(raw)
+        if (!isNaN(parsed) && parsed > 0) return Math.min(Math.max(parsed, 1), 6)
+      }
+      const layout = this.str(block, 'layout')
+      if (layout == 'grid2') return 2
+      if (layout == 'grid4') return 4
+      return 3
+    },
+    // 自动获取时的每页数量。
+    appPageSize(block: any): number {
+      const raw = this.str(block, 'pageSize')
+      if (raw == '') return 8
+      const size = parseInt(raw)
+      if (isNaN(size)) return 8
+      return Math.min(Math.max(size, 1), 60)
+    },
+    // 应用数据：手动指定优先，否则用已上架应用。
+    appItemsOf(block: any): any[] {
+      const out: any[] = []
+      if (this.str(block, 'source') == 'manual') {
+        const list = this.arrayOf(block, 'items')
+        for (var i = 0; i < list.length; i++) {
+          const item = list[i]
+          const name = this.itemText(item, 'name') != '' ? this.itemText(item, 'name') : this.itemText(item, 'title')
+          if (name == '') continue
+          out.push({
+            name: name,
+            summary: this.itemText(item, 'summary') != '' ? this.itemText(item, 'summary') : this.itemText(item, 'desc'),
+            icon: this.itemText(item, 'icon'),
+            image: fileUrl(this.itemText(item, 'image')),
+            link: this.itemText(item, 'link'),
+            group: this.itemText(item, 'group'),
+          })
+        }
+        return out
+      }
+      const size = this.appPageSize(block)
+      for (var j = 0; j < this.apps.length && j < size; j++) {
+        const a = this.apps[j]
+        const group = a.group != null ? '' + a.group : ''
+        out.push({
+          name: a.name,
+          summary: a.summary,
+          icon: a.icon,
+          image: '',
+          link: a.path,
+          group: group,
+        })
+      }
+      return out
+    },
+    // 按分组聚合，保持配置顺序。
+    appGroupsOf(block: any): any[] {
+      const items = this.appItemsOf(block)
+      const names: string[] = []
+      const out: any[] = []
+      for (var i = 0; i < items.length; i++) {
+        const app = items[i]
+        const groupName = app.group != null && '' + app.group != '' ? '' + app.group : translate('全部应用')
+        var index = -1
+        for (var k = 0; k < names.length; k++) {
+          if (names[k] == groupName) {
+            index = k
+            break
+          }
+        }
+        if (index == -1) {
+          names.push(groupName)
+          out.push({ name: groupName, items: [app] })
+        } else {
+          const target: any = out[index]
+          target.items.push(app)
+        }
+      }
+      return out
+    },
+    appIconUrl(app: any): string {
+      const image = app != null && app.image != null ? '' + app.image : ''
+      if (image != '') return fileUrl(image)
+      return ''
+    },
+    // 未上传图片时用应用配置的图标（图标字体）代替，白色适配彩色底块。
+    appIconGlyph(app: any): string {
+      const icon = app != null && app.icon != null ? '' + app.icon : ''
+      return icon != '' ? iconGlyph(icon) : ''
+    },
+    appIconText(app: any): string {
+      const glyph = this.appIconGlyph(app)
+      return glyph != '' ? glyph : this.appGlyph(app)
+    },
+    appIconTextStyle(app: any): any {
+      return this.appIconGlyph(app) != '' ? { color: '#ffffff' } : {}
+    },
+    appGlyph(app: any): string {
+      const name = app.name != null ? '' + app.name : ''
+      if (name == '') return translate('应')
+      return name.length > 2 ? name.substring(0, 2) : name
+    },
+    appLink(app: any): string {
+      return app.link != null ? '' + app.link : ''
+    },
+    // 卡片底色与边框跟随页面明暗。
+    appCardStyle(block: any): any {
+      return {
+        backgroundColor: this.pageIsDark() ? '#141d2e' : '#ffffff',
+        borderColor: this.pageIsDark() ? 'rgba(255, 255, 255, 0.12)' : '#eef1f6',
+      }
+    },
+    async loadApps() {
+      if (this.appsLoading) return
+      this.appsLoading = true
+      try {
+        const data = await listApps()
+        var list: any[] = []
+        if (Array.isArray(data)) list = data
+        else if (data != null && data.list != null) list = data.list
+        const out: any[] = []
+        for (var i = 0; i < list.length; i++) {
+          const item = list[i]
+          const name = item.name != null ? '' + item.name : ''
+		  const summary = item.summary != null ? '' + item.summary : ''
+          const code = item.code != null ? '' + item.code : ''
+          const icon = item.icon != null ? '' + item.icon : ''
+          out.push({
+            id: item.id != null ? '' + item.id : '' + i,
+            name: name,
+			summary: summary,
+			icon: icon,
+            code: code,
+            path: this.appPath(code),
+            group: item.category != null ? '' + item.category : '',
+          })
+        }
+        this.apps = out
+      } catch (e) {
+        this.apps = [] as any[]
+      } finally {
+        this.appsLoading = false
+      }
+      this.appsLoaded = true
+    },
+    appPath(code: string): string {
+      // 统一应用入口：所有应用进入应用页，按 app-<编码> 加载专属装修，未装修时回退通用创作界面。
+      if (code == 'agent' || code == 'agents') return '/pages/agents/index'
+      return '/pages/apps/detail?code=' + code
+    },
+    // ---------- 作品 ----------
+    filtersOf(block: any): string[] {
+      const list = this.arrayOf(block, 'filters')
+      if (list.length > 0) {
+        const out: string[] = []
+        for (var i = 0; i < list.length; i++) out.push('' + list[i])
+        return out
+      }
+      return ['all', 'image', 'video'] as string[]
+    },
+    showFilters(block: any): boolean {
+      return this.boolOf(block, 'showFilter')
+    },
+    // 我的资产筛选标签：视频与数字人分开显示；旧装修配置没有数字人时自动补一个标签。
+    assetFiltersOf(block: any): string[] {
+      const tags = this.filtersOf(block)
+      if (tags.indexOf('video') >= 0 && tags.indexOf('digital') < 0) {
+        const out: string[] = []
+        for (var i = 0; i < tags.length; i++) {
+          out.push(tags[i])
+          if (tags[i] == 'video') out.push('digital')
+        }
+        return out
+      }
+      return tags
+    },
+    filterLabel(value: string): string {
+      if (value == 'image') return translate('图片')
+      if (value == 'video') return translate('视频')
+      if (value == 'audio') return translate('音频')
+      if (value == 'digital') return translate('数字人')
+      return translate('全部')
+    },
+    kindName(value: string): string {
+      if (value == 'image') return translate('图片')
+      if (value == 'video') return translate('视频')
+      if (value == 'music') return translate('音乐')
+      if (value == 'audio') return translate('音频')
+      if (value == 'digital') return translate('数字人')
+      if (value == 'tts' || value == 'speech') return translate('语音')
+      return translate('作品')
+    },
+    // 每页数量：与后台「每页数量」一致，默认 12。
+    masonryLimit(block: any): number {
+      const n = Number(this.str(block, 'limit'))
+      if (!isNaN(n) && n > 0) return Math.min(Math.max(Math.round(n), 1), 24)
+      return 12
+    },
+    // 展示列数：按后台「列数」配置，默认 2 列；列表模式同样按列数排布并等高。
+    masonryColumns(block: any): number {
+      const n = Number(this.str(block, 'columns'))
+      return isNaN(n) || n <= 0 ? 2 : n
+    },
+    workCellStyle(block: any, work: any): any {
+      if (this.str(block, 'layout') == 'list') {
+        return { aspectRatio: '3 / 4' }
+      }
+      const h = work.h != null ? Number('' + work.h) : 180
+      return { height: (h > 0 && !isNaN(h) ? h : 180) + 'px' }
+    },
+    async loadWorks(kind: string) {
+      // 首屏加载进行中（缓存渲染 + 服务端数据同时触发）只保留一次请求。
+      if (this.worksLoading) return
+      this.worksLoading = true
+      try {
+        this.workKind = kind
+        // 点击筛选标签后把该标签滚到可视区域中间。
+        const block = this.findBlock('masonry')
+        const list = block != null ? this.filtersOf(block) : ([] as string[])
+        this.workFilterScroll = 'work-filter-' + this.filterIndexOf(list, kind)
+        this.scrollFilterChip(this.workFilterScroll)
+        // #ifndef H5
+        // 小程序 / App：按标签实际位置把它滚到可视区中间。
+        centerScrollItem(this, 'work-filters', this.workFilterScroll, this.workFilterNow, (left: number) => {
+          this.workFilterScrollLeft = left
+          this.workFilterIntoView = ''
+        }, (itemId: string) => {
+          // 测量失败时才退回原生 scroll-into-view 兜底（它只滚到最近边缘，成功后必须清空）。
+          this.workFilterIntoView = ''
+          const self: any = this
+          setTimeout(function () { self.workFilterIntoView = itemId }, 0)
+        })
+        // #endif
+        this.worksPage = 1
+        this.worksHasMore = true
+        this.worksLoaded = false
+        await this.fetchWorksPage(kind, 1)
+        this.worksLoaded = true
+      } finally {
+        this.worksLoading = false
+      }
+    },
+    // 标签在筛选列表中的序号，用于拼 scroll-into-view 的节点 id。
+    filterIndexOf(list: string[], value: string): number {
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] == value) return i
+      }
+      return 0
+    },
+    // H5 的 scroll-view 横向 scroll-into-view 支持不稳定：直接定位真实滚动容器，
+    // 把当前标签滚到中间，保证只露出一角的标签也能自动进入可视区域。
+    scrollFilterChip(id: string) {
+      // #ifdef H5
+      const self: any = this
+      setTimeout(function () {
+        if (id == '') return
+        const node: any = document.getElementById(id)
+        if (node == null) return
+        const host: any = node.closest != null ? node.closest('.filters-scroll') : null
+        // 定位真正可横向滚动的节点（scroll-view 内部 overflow-x 为 auto 的元素）。
+        var scroller: any = null
+        if (host != null) {
+          const nodes: any = host.querySelectorAll('*')
+          for (var i = 0; i < nodes.length; i++) {
+            const el: any = nodes[i]
+            const cs: any = getComputedStyle(el)
+            if ((cs.overflowX == 'auto' || cs.overflowX == 'scroll') && el.scrollWidth > el.clientWidth + 1) {
+              scroller = el
+              break
+            }
+          }
+          if (scroller == null) {
+            const hs: any = getComputedStyle(host)
+            if (hs.overflowX != 'visible' && host.scrollWidth > host.clientWidth + 1) scroller = host
+          }
+        }
+        if (scroller == null || scroller.scrollWidth <= scroller.clientWidth + 1) return
+        const pRect: any = scroller.getBoundingClientRect()
+        const nRect: any = node.getBoundingClientRect()
+        const centered = scroller.scrollLeft + (nRect.left - pRect.left) - (pRect.width - nRect.width) / 2
+        const max = scroller.scrollWidth - scroller.clientWidth
+        const target = Math.max(0, Math.min(centered, max))
+        if (Math.abs(target - scroller.scrollLeft) < 1) return
+        if (scroller.scrollTo != null) scroller.scrollTo({ left: target, behavior: 'smooth' })
+        else scroller.scrollLeft = target
+      }, 0)
+      // #endif
+    },
+    // 记录作品筛选标签条的滚动位置：居中计算需要以当前偏移为基准。
+    onWorkFiltersScroll(e: any) {
+      const detail: any = e != null ? e.detail : null
+      if (detail != null && detail.scrollLeft != null) this.workFilterNow = parseFloat('' + detail.scrollLeft)
+    },
+    // 记录资产筛选标签条的滚动位置。
+    onAssetFiltersScroll(e: any) {
+      const detail: any = e != null ? e.detail : null
+      if (detail != null && detail.scrollLeft != null) this.assetFilterNow = parseFloat('' + detail.scrollLeft)
+    },
+    // 上拉加载更多：按页追加作品，失败时保留已加载内容。
+    async loadMoreWorks() {
+      // 首屏仍在加载（切换筛选）时不追加，避免覆盖刚返回的第一页。
+      if (!this.worksLoaded || this.worksLoadingMore || !this.worksHasMore) return
+      this.worksLoadingMore = true
+      try {
+        await this.fetchWorksPage(this.workKind, this.worksPage + 1)
+      } finally {
+        this.worksLoadingMore = false
+      }
+    },
+    async fetchWorksPage(kind: string, page: number) {
+      try {
+        const block = this.findBlock('masonry')
+        const limit = block != null ? this.masonryLimit(block) : 12
+        const data = await fetchPublicWorks(kind == 'all' ? '' : kind, limit, page)
+        var list: any[] = []
+        if (Array.isArray(data)) list = data
+        else if (data != null && data.list != null) list = data.list
+        const out = this.mapWorks(list, (page - 1) * limit)
+        if (page <= 1) this.works = out
+        else this.works = this.works.concat(out)
+        this.worksPage = page
+        this.worksHasMore = list.length >= limit
+      } catch (e) {
+        if (page <= 1) {
+          this.works = [] as any[]
+          this.worksHasMore = false
+        }
+      }
+    },
+    mapWorks(list: any[], startIndex: number): any[] {
+      const out: any[] = []
+      for (var i = 0; i < list.length; i++) {
+        const item = list[i]
+        const kind = item.kind != null ? '' + item.kind : ''
+        const url = item.url != null ? '' + item.url : ''
+        const thumb = item.thumbUrl != null ? '' + item.thumbUrl : ''
+        var cover = ''
+        if (kind == 'image') cover = thumb != '' ? thumb : url
+        else if (thumb != '') cover = thumb
+        const heightList: number[] = [150, 380, 220, 470, 300, 170, 430, 250, 360, 130, 490, 280]
+        var h = heightList[(startIndex + i) % heightList.length]
+        if (h > 300) h = 300
+        if (cover == '') cover = this.kindCover(kind)
+        const meta = item.meta
+        const prompt = meta != null && meta.prompt != null ? '' + meta.prompt : ''
+        const kindName = this.kindName(kind)
+        out.push({
+          id: item.id != null ? '' + item.id : '' + (startIndex + i),
+          kind: kind,
+          kindName: kindName,
+          url: fileUrl(url),
+          cover: fileUrl(cover),
+          title: prompt != '' ? prompt : (kindName != '' ? kindName : translate('作品')),
+          author: item.userName != null ? '' + item.userName : '',
+          h: h,
+          width: item.width != null ? Number('' + item.width) : 0,
+          height: item.height != null ? Number('' + item.height) : 0,
+          durationMs: item.durationMs != null ? Number('' + item.durationMs) : 0,
+          sizeBytes: item.sizeBytes != null ? Number('' + item.sizeBytes) : 0,
+          mime: item.mime != null ? '' + item.mime : '',
+          createdAt: item.createdAt != null ? '' + item.createdAt : '',
+        })
+      }
+      return out
+    },
+    worksMoreText(): string {
+      if (this.worksLoadingMore) return translate('加载中…')
+      return this.worksHasMore ? translate('上拉加载更多') : translate('没有更多了')
+    },
+    // 页面滚动到底部附近时自动加载下一页（H5）。
+    onPageScroll() {
+      if (!this.alive) return
+      // #ifdef H5
+      const el = document.scrollingElement != null ? document.scrollingElement : document.documentElement
+      if (el == null) return
+      const remain = el.scrollHeight - el.scrollTop - window.innerHeight
+      if (remain > 240) return
+      this.autoLoadMore()
+      // #endif
+    },
+    // 触底加载下一页：作品列表与我的资产各自按分页状态判断。
+    autoLoadMore() {
+      // 已卸载的旧实例不再响应其它页面的触底事件。
+      if (!this.alive) return
+      if (!this.isLoggedIn()) return
+      if (this.worksHasMore && !this.worksLoadingMore) this.loadMoreWorks()
+      if (this.assetsHasMore && !this.assetsLoadingMore) this.loadMoreAssets()
+    },
+    openWork(item: any) {
+      if (item == null) return
+      setDetailItem(item, false)
+      uni.navigateTo({ url: '/pages/asset-detail/index' })
+    },
+    // ---------- 页脚 / 底栏 ----------
+    footerTextStyle(block: any, name: string, defColor: string, defSize: number): any {
+      const e = this.esStyle(block, name)
+      const size = e['fontSize'] != null ? Number(e['fontSize']) : defSize
+      return {
+        color: e['color'] != null ? e['color'] : defColor,
+        fontSize: (isNaN(size) ? defSize : size) + 'px',
+        fontWeight: e['fontWeight'] != null ? e['fontWeight'] : 'normal',
+        textAlign: e['textAlign'] != null ? e['textAlign'] : 'left',
+      }
+    },
+    // 从颜色字符串里取 #RRGGBB（兼容三位简写），取不到返回空串。
+    hexOf(source: string): string {
+      const start = source.indexOf('#')
+      if (start < 0) return ''
+      var hex = ''
+      for (var i = start + 1; i < source.length && hex.length < 6; i++) {
+        const c = source.charAt(i)
+        const ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+        if (!ok) break
+        hex += c
+      }
+      if (hex.length == 3) {
+        hex = hex.charAt(0) + hex.charAt(0) + hex.charAt(1) + hex.charAt(1) + hex.charAt(2) + hex.charAt(2)
+      }
+      return hex.length == 6 ? hex : ''
+    },
+    isDarkHex(hex: string): boolean {
+      const r = this.hexVal(hex.charAt(0)) * 16 + this.hexVal(hex.charAt(1))
+      const g = this.hexVal(hex.charAt(2)) * 16 + this.hexVal(hex.charAt(3))
+      const b = this.hexVal(hex.charAt(4)) * 16 + this.hexVal(hex.charAt(5))
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128
+    },
+    hexVal(c: string): number {
+      if (c >= '0' && c <= '9') return c.charCodeAt(0) - 48
+      if (c >= 'a' && c <= 'f') return c.charCodeAt(0) - 87
+      if (c >= 'A' && c <= 'F') return c.charCodeAt(0) - 55
+      return 0
+    },
+    // 页面是否暗色：优先按底色判断，底色为渐变/图片时用文字色反推。
+    pageIsDark(): boolean {
+      // 配色风格优先：选择暗色风格时，区块内联配色同步切换为暗色。
+      const sc: any = this.scheme
+      if (sc != null) {
+        const sbg = sc['background'] != null ? '' + sc['background'] : ''
+        if (sbg != '') return isDarkColor(sbg)
+      }
+      const style = this.pageStyle as any
+      if (style == null) return false
+      const bg = this.hexOf(style['background'] == null ? '' : '' + style['background'])
+      if (bg != '') return this.isDarkHex(bg)
+      const ink = this.hexOf(style['color'] == null ? '' : '' + style['color'])
+      if (ink != '') return !this.isDarkHex(ink)
+      return false
+    },
+    // ---------- 配色风格换肤 ----------
+    // 是否已选择配色风格：未选择时完全跟随后台装修配色。
+    schemeOn(): boolean {
+      return this.scheme != null
+    },
+    schemeInk(): string {
+      const s: any = this.scheme
+      if (s != null && s.color != null && ('' + s.color).trim() != '') return ('' + s.color).trim()
+      return this.pageIsDark() ? '#e8eefc' : THEME.ink
+    },
+    schemeSurface(): string {
+      return this.pageIsDark() ? '#141d2e' : THEME.surface
+    },
+    schemeSurfaceSoft(): string {
+      return this.pageIsDark() ? '#101a2b' : THEME.surfaceSoft
+    },
+    schemeLine(): string {
+      return this.pageIsDark() ? 'rgba(255, 255, 255, 0.14)' : THEME.line
+    },
+    schemeMuted(): string {
+      return this.pageIsDark() ? 'rgba(232, 238, 252, 0.62)' : THEME.muted
+    },
+    // 物料是否带渐变/图片背景：这类装饰区块保留装修原样，不套用风格色。
+    blockHasVisualBg(block: any): boolean {
+      const s = this.styleOf(block)
+      const bg = s['background'] == null ? '' : ('' + s['background'])
+      const img = s['backgroundImage'] == null ? '' : ('' + s['backgroundImage'])
+      return img != '' || bg.indexOf('gradient') >= 0
+    },
+    // 颜色解析为 [r, g, b]：支持 #rgb / #rrggbb / rgb()/rgba()，解析失败返回 null。
+    rgbOf(value: string): any {
+      const text = value != null ? ('' + value).trim().toLowerCase() : ''
+      if (text == '') return null
+      if (text.indexOf('rgb') == 0) {
+        const nums = text.replace('rgba', '').replace('rgb', '').replace('(', '').replace(')', '').split(',')
+        if (nums.length < 3) return null
+        const r = parseInt(nums[0].trim())
+        const g = parseInt(nums[1].trim())
+        const b = parseInt(nums[2].trim())
+        if (isNaN(r) || isNaN(g) || isNaN(b)) return null
+        return [r, g, b]
+      }
+      const hex = this.hexOf(text)
+      if (hex == '') return null
+      return [
+        this.hexVal(hex.charAt(0)) * 16 + this.hexVal(hex.charAt(1)),
+        this.hexVal(hex.charAt(2)) * 16 + this.hexVal(hex.charAt(3)),
+        this.hexVal(hex.charAt(4)) * 16 + this.hexVal(hex.charAt(5)),
+      ]
+    },
+    // 颜色明度（0~1）：解析失败返回 -1。
+    luminanceOf(value: string): number {
+      const rgb: any = this.rgbOf(value)
+      if (rgb == null) return -1
+      return (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255
+    },
+    // 文字色：暗色风格下偏深的文字改为方案文字色，中间灰改为次要文字色。
+    themeInk(value: string): string {
+      if (!this.schemeOn()) return value
+      const rgb: any = this.rgbOf(value)
+      if (rgb == null) return value
+      // 彩色文字（品牌色/语义色）保留装修配置，避免按钮与标签文字被灰化。
+      const max = Math.max(rgb[0], Math.max(rgb[1], rgb[2]))
+      const min = Math.min(rgb[0], Math.min(rgb[1], rgb[2]))
+      if (max - min > 60) return value
+      const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255
+      if (this.pageIsDark()) {
+        if (lum < 0.3) return this.schemeInk()
+        if (lum < 0.6) return this.schemeMuted()
+        return value
+      }
+      // 浅色风格：深色文字改为方案文字色；白色文字多用于彩色按钮，保持不变。
+      return lum < 0.35 ? this.schemeInk() : value
+    },
+    // 底色：装修里的浅色底改为方案表面色，深色/彩色底保持不变。
+    themeBg(value: string): string {
+      if (!this.schemeOn()) return value
+      const lum = this.luminanceOf(value)
+      if (lum < 0) return value
+      return lum > 0.6 ? this.schemeSurface() : value
+    },
+    // 描边：浅色描边改为方案分割线，深色描边保留。
+    themeBorder(value: string): string {
+      if (!this.schemeOn()) return value
+      const lum = this.luminanceOf(value)
+      if (lum < 0) return value
+      return lum > 0.6 ? this.schemeLine() : value
+    },
+    tabbarStyle(block: any): any {
+      const e = this.esStyle(block, 'bar')
+      const dark = this.pageIsDark()
+      var border = dark ? 'rgba(255, 255, 255, 0.16)' : '#eef1f6'
+      const customBorder = this.str(block, 'borderColor')
+      if (customBorder != '') {
+        // 切换配色风格后，装修配置的浅色分割线要替换为方案分割线，否则深色底上仍是浅灰线。
+        border = this.schemeOn() ? this.themeBorder(customBorder) : customBorder
+      }
+      return {
+        paddingTop: '6px',
+        paddingBottom: (6 + this.safeBottom) + 'px',
+        paddingLeft: '8px',
+        paddingRight: '8px',
+        backgroundColor: e['background'] != null ? e['background'] : (dark ? '#0f172a' : '#ffffff'),
+        borderTopWidth: '1px',
+        borderTopStyle: 'solid',
+        borderTopColor: border,
+        maxWidth: this.narrow ? '480px' : 'none',
+        marginLeft: 'auto',
+        marginRight: 'auto',
+      }
+    },
+    // 底部导航图标：选中态与未选中态使用不同颜色，与后台预览一致。
+    tabGlyph(item: any): string {
+      const name = this.itemText(item, 'icon')
+      return name != '' ? iconGlyph(name) : ''
+    },
+    tabIconStyle(item: any, active: boolean): any {
+      return { color: active ? this.navAccent() : '#94a3b8' }
+    },
+    // 底部导航选中态：与 PC 端一致，按当前页面路由匹配 link（匹配不到时回退第一项）。
+    tabActive(item: any, index: number): boolean {
+      const raw = this.itemText(item, 'link')
+      if (raw == '') return index == 0
+      const route = this.currentRoute()
+      if (route == '') return index == 0
+      const page = routeOfLink(raw)
+      return page != '' && page == route
+    },
+    currentRoute(): string {
+      try {
+        const pages: any[] = getCurrentPages()
+        if (pages != null && pages.length > 0) {
+          const cur = pages[pages.length - 1]
+          if (cur != null && cur.route != null) return '' + cur.route
+        }
+      } catch (e) {
+        // 忽略：非页面环境
+      }
+      return ''
+    },
+    hasTabbar(): boolean {
+      for (var i = 0; i < this.blocks.length; i++) {
+        const b = this.blocks[i]
+        if (b != null && b.type == 'tabbar') return true
+      }
+      return false
+    },
+    hasMasonry(): boolean {
+      for (var i = 0; i < this.blocks.length; i++) {
+        const b = this.blocks[i]
+        if (b != null && b.type == 'masonry') return true
+      }
+      return false
+    },
+    hasApps(): boolean {
+      for (var i = 0; i < this.blocks.length; i++) {
+        const b = this.blocks[i]
+        if (b != null && b.type == 'apps') return true
+      }
+      return false
+    },
+    loadAll() {
+      if (!this.alive) return
+      // 页面缓存先渲染一次、服务端数据再替换 blocks 时会触发两次 loadAll；
+      // 配置完全一致时跳过第二轮，避免作品 / 应用列表重复请求。
+      const key = this.blocksKey()
+      if (key == this.loadedBlocksKey) return
+      this.loadedBlocksKey = key
+      if (this.hasApps()) this.loadApps()
+      if (this.hasMasonry()) this.loadWorks('all')
+      this.loadAppWorks()
+      this.loadExtra()
+    },
+    // 区块配置签名：类型、数量/显隐等会触发取数的参数一致即视为同一份配置。
+    blocksKey(): string {
+      var parts: string[] = []
+      for (var i = 0; i < this.blocks.length; i++) {
+        const b: any = this.blocks[i]
+        if (b == null) continue
+        const p: any = b.props
+        const limit = p != null && p.limit != null ? '' + p.limit : ''
+        const show = p != null && p.show != null ? '' + p.show : ''
+        parts.push('' + b.id + ':' + b.type + ':' + limit + ':' + show)
+      }
+      return parts.join('|')
+    },
+    // 应用容器里的作品列表：取当前用户自己的作品（我的作品），按物料类型过滤。
+    appWorksBlock(): any {
+      for (var i = 0; i < this.blocks.length; i++) {
+        const b: any = this.blocks[i]
+        if (b != null && this.isAppWorks(b) && (b.props == null || b.props.show !== false)) return b
+      }
+      return null
+    },
+    appWorksKind(block: any): string {
+      const type = block == null ? '' : '' + block.type
+      const parts = type.split(':')
+      const code = parts.length > 1 ? parts[1] : ''
+      if (code == 'music' || code == 'music-studio') return 'music'
+      if (code == 'speech' || code == 'audio' || code == 'voice-studio') return 'tts'
+      if (code == 'video' || code == 'short-video') return 'video'
+      if (code == 'digital' || code == 'digital-human' || code == 'image-human') return 'digital'
+      return 'image'
+    },
+    async loadAppWorks() {
+      const block = this.appWorksBlock()
+      this.appWorks = [] as any[]
+      this.appWorksLoaded = false
+      // 应用作品属于当前用户私有数据，未登录不请求，避免 401 触发登录态广播。
+      if (!this.isLoggedIn()) {
+        this.appWorksLoaded = true
+        return
+      }
+      if (block == null) return
+      const raw = block.props != null ? Number('' + block.props.limit) : 8
+      const limit = isNaN(raw) || raw <= 0 ? 8 : (raw > 24 ? 24 : Math.floor(raw))
+      try {
+        const data = await assets(1, limit, this.appWorksKind(block))
+        var list: any[] = []
+        if (data != null && data.list != null) list = data.list
+        else if (Array.isArray(data)) list = data
+        this.appWorks = this.mapWorks(list, 0)
+      } catch (e) {
+        this.appWorks = [] as any[]
+      } finally {
+        this.appWorksLoaded = true
+      }
+    },
+    // ---------- 通用：是否存在某类型区块 ----------
+    findBlock(type: string): any {
+      for (var i = 0; i < this.blocks.length; i++) {
+        const b = this.blocks[i]
+        if (b != null && b.type == type) return b
+      }
+      return null
+    },
+    hasBlockType(type: string): boolean {
+      return this.findBlock(type) != null
+    },
+    hasCountdown(): boolean {
+      return this.hasBlockType('countdown')
+    },
+    hasAssets(): boolean {
+      return this.hasBlockType('assets')
+    },
+    hasProfile(): boolean {
+      return this.hasBlockType('profile')
+    },
+    isLoggedIn(): boolean {
+      try {
+        return getToken() != ''
+      } catch (e) {
+        return false
+      }
+    },
+    // 资产 / 个人信息仅在登录后加载，失败静默兜底。
+    loadExtra() {
+      try {
+        if (!this.isLoggedIn()) {
+          this.profile = {} as any
+          this.assetsList = [] as any[]
+          // 未登录无需请求：直接视为已加载，显示「登录后查看资产」。
+          this.assetsLoaded = true
+          this.profileLoaded = true
+          return
+        }
+        if (this.hasProfile()) {
+          // 登录后首次进入或从登录页返回时，资料未返回前先展示加载中。
+          this.profileLoaded = false
+          this.loadProfile()
+        }
+        if (this.hasAssets()) this.loadAssetsList()
+      } catch (e) {
+        // 忽略
+      }
+    },
+    // 带默认底色的包裹样式：装修未配置背景时回落到指定默认色，避免白字不可见。
+    decoWrapStyle(block: any, defX: number, defY: number, defBg: string): any {
+      const out = this.wrapStyle(block, defX, defY)
+      if (out.backgroundColor == null || out.backgroundColor == 'transparent') {
+        out.backgroundColor = this.schemeOn() ? this.themeBg(defBg) : defBg
+      }
+      return out
+    },
+    // ---------- 跳转 ----------
+    open(block: any) {
+      const link = this.str(block, 'buttonLink')
+      this.goPath(link != '' ? link : '/create')
+    },
+    goPath(path: string, fromTabbar: boolean = false) {
+      if (path == null || path == '') return
+      // 语言 / 风格等交互按钮：交给导航事件处理，不再当作普通链接。
+      if (path.indexOf('event:') === 0) {
+        this.handleNavEvent(path)
+        return
+      }
+      if (path.indexOf('/pages/') === 0) {
+        // 底部导航点击：用 reLaunch 替换页面栈，避免小程序默认的右进右出转场动画。
+        if (fromTabbar && isTabbarRoute(this.blocks, path)) {
+          uni.reLaunch({ url: path })
+          return
+        }
+        uni.navigateTo({ url: path })
+        return
+      }
+      const idx = path.indexOf('?')
+      const pure = idx >= 0 ? path.substring(0, idx) : path
+      var target = ''
+      if (pure === '/') target = '/pages/index/index'
+      else if (pure === '/ai' || pure === '/chat') target = '/pages/apps/detail?code=chat'
+      else if (pure === '/image') target = '/pages/apps/detail?code=ai-drawing'
+      else if (pure === '/video') target = '/pages/apps/detail?code=short-video'
+      else if (pure === '/music') target = '/pages/apps/detail?code=music-studio'
+      else if (pure === '/speech') target = '/pages/apps/detail?code=voice-studio'
+      else if (pure === '/create') target = '/pages/apps/index'
+      else if (pure === '/apps') target = '/pages/apps/index'
+      else if (pure === '/agents') target = '/pages/agents/index'
+      else if (pure === '/pricing') target = '/pages/pricing/index'
+      else if (pure === '/templates') target = '/pages/apps/index'
+      else if (pure === '/auto') target = '/pages/apps/detail?code=auto'
+      else if (pure === '/digital') target = '/pages/apps/detail?code=digital-human'
+      else if (pure === '/invite') target = '/pages/invite/index'
+      else if (pure === '/recharge') target = '/pages/recharge/index'
+      else if (pure === '/orders') target = '/pages/orders/index'
+      else if (pure === '/ledger') target = '/pages/ledger/index'
+      else if (pure === '/notices') target = '/pages/notices/index'
+      else if (pure === '/help') target = '/pages/help/index'
+      else if (pure === '/contact') target = '/pages/contact/index'
+      else if (pure === '/about') target = '/pages/about/index'
+      else if (pure === '/feedback') target = '/pages/feedback/index'
+      else if (pure === '/account' || pure === '/me' || pure === '/profile') target = '/pages/mine/index'
+      else if (pure === '/settings') target = '/pages/settings/index'
+      else if (pure === '/notifications') target = '/pages/notices/index'
+      else if (pure === '/member') target = '/pages/recharge/index?tab=plans'
+      else if (pure === '/register') target = '/pages/login/index'
+      else if (pure === '/forgot') target = '/pages/forgot/index'
+      else if (pure === '/privacy') target = '/pages/agreement/index?key=privacy'
+      else if (pure === '/terms') target = '/pages/agreement/index?key=terms'
+      else if (pure === '/assets' || pure === '/p/assets') target = '/pages/assets/index'
+      else if (pure === '/my/works' || pure === '/works') target = '/pages/page/index?key=assets'
+      else if (pure === '/login') target = '/pages/login/index'
+      else if (pure === '/p' || pure.indexOf('/p/') === 0) target = '/pages/page/index'
+      if (target === '') return
+      var url = target
+      if (idx >= 0) url = target + (target.indexOf('?') >= 0 ? '&' : '?') + path.substring(idx + 1)
+      else if (pure.indexOf('/p/') === 0) url = '/pages/page/index?key=' + pure.substring(3)
+      // 点击底部导航切换页面：用 reLaunch 替换页面栈，不产生右进右出的转场动画。
+      // 入口来自装修配置（tabbar.items[].link），随后台任意修改，不再写死具体页面。
+      if (fromTabbar && isTabbarRoute(this.blocks, url)) {
+        uni.reLaunch({ url: url })
+        return
+      }
+      // 内置底部导航页（首页 / 我的 / 我的资产）用 reLaunch 切换，避免页面栈叠加。
+      if (url === '/pages/mine/index' || url === '/pages/index/index' || url === '/pages/assets/index') {
+        uni.reLaunch({ url: url })
+        return
+      }
+      uni.navigateTo({ url: url })
+    },
+    // 导航栏交互按钮：语言 / 风格选择，以及常见 event: 链接。
+    handleNavEvent(link: string) {
+      if (link == 'event:switch-language' || link == 'event:switch-locale') {
+        this.navSheet = 'language'
+        return
+      }
+      if (link == 'event:switch-theme' || link == 'event:switch-scheme') {
+        this.navSheet = 'theme'
+        return
+      }
+      if (link == 'event:open-profile') {
+        this.goPath('/pages/mine/index')
+        return
+      }
+      if (link == 'event:open-login' || link == 'event:open-register') {
+        this.goPath('/pages/login/index')
+        return
+      }
+      if (link == 'event:logout') {
+        this.doLogout()
+        return
+      }
+      if (link == 'event:open-service') {
+        this.goPath('/pages/contact/index')
+        return
+      }
+      if (link == 'event:open-apps') {
+        this.goPath('/pages/apps/index')
+        return
+      }
+      if (link == 'event:scroll-top') {
+        uni.pageScrollTo({ scrollTop: 0, duration: 200 })
+      }
+    },
+    // 退出登录：清理本地登录态并立即按未登录状态刷新页面。
+    async doLogout() {
+      try {
+        await logoutApi()
+      } catch (e) {
+        // 令牌过期等情况下也继续清理本地状态
+      }
+      clearAuth()
+      this.loadExtra()
+      uni.showToast({ title: translate('已退出登录'), icon: 'none' })
+    },
+    navSheetOptions(): any[] {
+      if (this.navSheet == 'language') {
+        return [
+          { key: 'zh', name: '简体中文', accent: '' },
+          { key: 'en', name: 'English', accent: '' },
+        ]
+      }
+      const out: any[] = [{ key: '', name: translate('跟随装修'), accent: this.decorAccent() }]
+      for (var i = 0; i < WAP_SCHEMES.length; i++) out.push(WAP_SCHEMES[i])
+      return out
+    },
+    navOptionActive(opt: any): boolean {
+      if (this.navSheet == 'language') return this.locale == opt.key
+      return this.schemeKey == opt.key
+    },
+    navOptionSwatch(opt: any): any {
+      const color = opt.accent != null && '' + opt.accent != '' ? '' + opt.accent : '#2f6bff'
+      return { backgroundColor: color }
+    },
+    schemeData(): any {
+      const s: any = this.scheme
+      return s != null ? s : {}
+    },
+    // 弹窗配色跟随所选风格：暗色风格使用深色面板与浅色文字。
+    navDark(): boolean {
+      const s: any = this.scheme
+      return s != null && s.background != null && '' + s.background != '' ? isDarkColor('' + s.background) : false
+    },
+    navAccent(): string {
+      const s: any = this.scheme
+      return s != null && s.accent != null && '' + s.accent != '' ? '' + s.accent : this.decorAccent()
+    },
+    navSheetStyle(): any {
+      return this.navDark() ? { backgroundColor: '#111d33' } : {}
+    },
+    navTextStyle(): any {
+      return this.navDark() ? { color: '#e8eefc' } : {}
+    },
+    navDoneStyle(): any {
+      return { color: this.navAccent() }
+    },
+    navOptionItemStyle(opt: any): any {
+      if (!this.navOptionActive(opt)) return {}
+      return { borderColor: this.navAccent() }
+    },
+    selectNavOption(opt: any) {
+      if (this.navSheet == 'language') {
+        const changed = this.locale != opt.key
+        setLocale(opt.key)
+        this.locale = opt.key
+        this.navSheet = ''
+        if (!changed) return
+        uni.showToast({ title: opt.key == 'en' ? 'Language: English' : '已切换为简体中文', icon: 'none' })
+        // 语言生效需要重渲染标题栏、底部导航等其它组件，直接重载当前页面最稳妥。
+        this.reloadPage()
+        return
+      }
+      setSchemeKey(opt.key)
+      this.schemeKey = opt.key
+      this.scheme = schemeOf(opt.key)
+      // 风格切换后立即刷新全局主色变量。
+      applyAccentCss()
+      // 同步窗口 / 状态栏底色，暗色风格下后续切页不会先露出浅色底。
+      applyNavigationBarColor()
+      // 通知页面根容器同步刷新底色，避免从暗色风格切回跟随时残留旧背景。
+      this.$emit('scheme-change', opt.key)
+      this.navSheet = ''
+      uni.showToast({ title: opt.key == '' ? translate('已恢复装修配色') : translate('已切换为') + translate(opt.name), icon: 'none' })
+    },
+    // 切换语言后重载当前页面，让标题栏、底部导航与固定页文案按新语言渲染。
+    reloadPage() {
+      // #ifdef H5
+      try {
+        window.location.reload()
+        return
+      } catch (e) {
+        // 继续走下方 reLaunch 兜底
+      }
+      // #endif
+      const pages = getCurrentPages()
+      if (pages.length > 0) {
+        const current: any = pages[pages.length - 1]
+        const route = current != null && current.route != null ? '' + current.route : ''
+        if (route != '') {
+          uni.reLaunch({ url: '/' + route })
+        }
+      }
+    },
+    // 装修页面主色：未配置时退回品牌蓝。
+    decorAccent(): string {
+      const style: any = this.pageStyle != null ? this.pageStyle : {}
+      return style.accent != null && '' + style.accent != '' ? '' + style.accent : '#2f6bff'
+    },
+    // 风格切换后覆盖页面底色 / 文字色 / 主色，未选择时跟随后台装修。
+    effectivePageStyle(): any {
+      const style: any = this.pageStyle != null ? this.pageStyle : {}
+      const scheme: any = this.scheme
+      if (scheme == null) return style
+      const out: any = {
+        accent: scheme.accent,
+        background: scheme.background,
+        color: scheme.color,
+      }
+      return out
+    },
+    rendererBgStyle(): any {
+      const scheme: any = this.scheme
+      if (scheme == null) return {}
+      return { backgroundColor: scheme.background }
+    },
+    // ---------- 通用区块（section / html） ----------
+    sectionLayout(block: any): string {
+      const l = this.str(block, 'layout')
+      return l != '' ? l : 'stack'
+    },
+    htmlContent(block: any): string {
+      return this.str(block, 'html') != '' ? this.str(block, 'html') : this.str(block, 'content')
+    },
+    // ---------- 能力卡片 / 数据统计 / 图集 ----------
+    featureColumnsOf(block: any): number {
+      const layout = this.str(block, 'layout')
+      if (layout == 'grid2') return 2
+      if (layout == 'grid3') return 3
+      if (layout == 'grid4') return 4
+      return 1
+    },
+    featureCardStyle(block: any): any {
+      return { backgroundColor: this.pageIsDark() ? '#141d2e' : '#f8fafc' }
+    },
+    statsColumnsOf(block: any): number {
+      const layout = this.str(block, 'layout')
+      if (layout == 'grid2') return 2
+      if (layout == 'grid4') return 4
+      return 3
+    },
+    galleryLayoutOf(block: any): string {
+      const layout = this.str(block, 'layout')
+      return layout == '' ? 'grid2' : layout
+    },
+    galleryColumnsOf(block: any): number {
+      const layout = this.galleryLayoutOf(block)
+      if (layout == 'grid3') return 3
+      if (layout == 'grid4') return 4
+      return 2
+    },
+
+    // ---------- 行动召唤 ----------
+    ctaLayoutOf(block: any): string {
+      const layout = this.str(block, 'layout')
+      if (layout == 'center') return 'center'
+      if (layout == 'column') return 'column'
+      return 'row'
+    },
+    // 居中/纵向排列时标题不再撑满宽度。
+    ctaTitleStyle(block: any): any {
+      const base = this.esStyle(block, 'title')
+      if (this.ctaLayoutOf(block) == 'row') return base
+      return Object.assign({ flexGrow: 0, marginRight: '0px', marginBottom: '10px' }, base)
+    },
+
+    // ---------- 倒计时 ----------
+    clockTarget(block: any): string {
+      var t = this.str(block, 'endTime')
+      if (t == '') t = this.str(block, 'target')
+      if (t == '') t = this.str(block, 'targetTime')
+      return t
+    },
+    pad2(value: number): string {
+      return value < 10 ? '0' + value : '' + value
+    },
+    isAllDigits(s: string): boolean {
+      if (s == '') return false
+      for (var i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i)
+        if (c < 48 || c > 57) return false
+      }
+      return true
+    },
+    parseTime(raw: string): number {
+      if (raw == '') return 0
+      if (this.isAllDigits(raw)) {
+        const num = Number(raw)
+        if (isNaN(num)) return 0
+        return num < 1000000000000 ? num * 1000 : num
+      }
+      const normalized = raw.split('-').join('/')
+      const t = new Date(normalized).getTime()
+      return isNaN(t) ? 0 : t
+    },
+    // 读取 clockTick 建立响应式依赖，每秒自增触发重算。
+    clockUnits(block: any): any[] {
+      const tick = this.clockTick
+      const end = this.parseTime(this.clockTarget(block))
+      if (end <= 0) return [] as any[]
+      const diff = end - Date.now()
+      if (diff <= 0) return [] as any[]
+      const d = Math.floor(diff / 86400000)
+      const h = Math.floor((diff % 86400000) / 3600000)
+      const m = Math.floor((diff % 3600000) / 60000)
+      const s = Math.floor((diff % 60000) / 1000)
+      return [
+        { label: '天', value: '' + d },
+        { label: '时', value: this.pad2(h) },
+        { label: '分', value: this.pad2(m) },
+        { label: '秒', value: this.pad2(s) },
+      ]
+    },
+    startClock() {
+      if (!this.hasCountdown()) return
+      if (this.clockTimer != 0) return
+      this.clockTimer = setInterval(() => {
+        this.clockTick = this.clockTick + 1
+      }, 1000)
+    },
+    stopClock() {
+      if (this.clockTimer != 0) {
+        clearInterval(this.clockTimer)
+        this.clockTimer = 0
+      }
+    },
+    // ---------- 悬浮按钮 ----------
+    floatStyle(block: any): any {
+      const sizeRaw = Number(this.str(block, 'size'))
+      const size = isNaN(sizeRaw) || sizeRaw <= 0 ? 56 : Math.max(sizeRaw, 24)
+      var offsetX = Number(this.str(block, 'offsetX'))
+      var offsetY = Number(this.str(block, 'offsetY'))
+      if (isNaN(offsetX) || offsetX < 0) offsetX = 16
+      if (isNaN(offsetY) || offsetY < 0) offsetY = this.hasTabbar() ? 70 : 16
+      const pos = this.str(block, 'position') != '' ? this.str(block, 'position') : 'right-bottom'
+      const parts = pos.split('-')
+      const side = parts.length > 0 ? parts[0] : 'right'
+      const vertical = parts.length > 1 ? parts[1] : 'bottom'
+      const out: any = { width: size + 'px', height: size + 'px' }
+      if (side == 'left') out['left'] = offsetX + 'px'
+      else out['right'] = offsetX + 'px'
+      if (vertical == 'top') out['top'] = offsetY + 'px'
+      else if (vertical == 'bottom') out['bottom'] = offsetY + 'px'
+      else out['top'] = '50%'
+      return out
+    },
+    floatImgSrc(block: any): string {
+      const content = this.str(block, 'content')
+      if (content == 'image') return fileUrl(this.str(block, 'image'))
+      return ''
+    },
+    // 悬浮按钮的图标内容用图标字体渲染（白色）。
+    floatGlyph(block: any): string {
+      if (this.str(block, 'content') != 'icon') return ''
+      return iconGlyph(this.str(block, 'icon'))
+    },
+    // ---------- 快捷入口 ----------
+    entryGlyph(item: any): string {
+      const name = this.itemText(item, 'icon')
+      return name != '' ? iconGlyph(name) : ''
+    },
+    entryIconStyle(): any {
+      return { color: this.navAccent() }
+    },
+    // ---------- 个人信息 ----------
+    async loadProfile() {
+      try {
+        const data = await fetchProfile()
+        this.profile = data != null ? data : ({} as any)
+      } catch (e) {
+        this.profile = {} as any
+      }
+      this.profileLoaded = true
+    },
+    profileField(key: string): string {
+      const p = this.profile
+      if (p == null) return ''
+      const v = p[key]
+      return v == null ? '' : '' + v
+    },
+    profileLayout(block: any): string {
+      const l = this.str(block, 'layout')
+      return l != '' ? l : 'center'
+    },
+    profileAvatar(): string {
+      return fileUrl(this.profileField('avatar'))
+    },
+    // 公告条点击：优先 link，其次 buttonLink，与 PC 的 data-link 一致。
+    noticeTap(block: any): void {
+      var link = this.str(block, 'link')
+      if (link == '') link = this.str(block, 'buttonLink')
+      if (link != '') this.goPath(link)
+    },
+    // 倒计时左右排列时，文案块占据剩余宽度。
+    countdownHeadStyle(block: any): any {
+      if (this.layoutOf(block) == 'row') return { flex: 1 }
+      return {}
+    },
+    // 快捷导航布局：默认两列，与 PC 一致。
+    tabLayoutOf(block: any): string {
+      const v = this.layoutOf(block)
+      return v == '' ? 'grid2' : v
+    },
+    // 仅「一行一个」时展示右侧更多箭头。
+    tabShowMore(block: any): boolean {
+      if (this.tabLayoutOf(block) != 'list') return false
+      if (block == null || block.props == null) return false
+      return block.props['showMore'] != false
+    },
+    tabBorderColor(block: any): string {
+      const custom = this.str(block, 'borderColor')
+      if (custom != '' && custom.toLowerCase() != '#e2e8f0') {
+        return this.schemeOn() ? this.themeBorder(custom) : custom
+      }
+      return this.schemeOn() ? this.schemeLine() : (this.pageIsDark() ? 'rgba(255, 255, 255, 0.16)' : '#e7ebf2')
+    },
+    // 快捷导航文字/箭头颜色跟随页面明暗。
+    tabInkStyle(block: any): any {
+      return { color: this.schemeOn() ? this.schemeInk() : (this.pageIsDark() ? '#e8eefc' : '#1c2837') }
+    },
+    // 快捷导航单元格样式：网格卡片 / 列表下划线 / 下划线 / 边框开关。
+    tabItemStyle(block: any, index: number): any {
+      const layout = this.tabLayoutOf(block)
+      const noBorder = block != null && block.props != null && block.props['showBorder'] == false
+      const border = this.tabBorderColor(block)
+      const style: any = { borderColor: noBorder ? 'transparent' : border }
+      if (layout == 'grid2' || layout == 'grid3' || layout == 'grid4' || layout == 'list') {
+        style['backgroundColor'] = this.schemeOn() ? this.schemeSurface() : (this.pageIsDark() ? '#141d2e' : '#ffffff')
+      }
+      if (layout == 'list') {
+        const total = this.arrayOf(block, 'items').length
+        style['backgroundColor'] = 'transparent'
+        style['borderWidth'] = '0px'
+        style['borderBottomWidth'] = (index == total - 1 || noBorder) ? '0px' : '1px'
+        style['borderBottomColor'] = border
+      }
+      if (layout == 'line') {
+        style['borderWidth'] = '0px'
+        style['borderBottomWidth'] = noBorder ? '0px' : '2px'
+        style['borderBottomColor'] = border
+      }
+      return style
+    },
+    // 导航宫格：与 PC 一致，图标默认墨色，暗色页面转浅色。
+    // 装修导航的图标：颜色跟随导航文字色（图标字体用 color 着色）。
+    decoTabGlyph(item: any): string {
+      const name = this.itemText(item, 'icon')
+      return name != '' ? iconGlyph(name) : ''
+    },
+    decoTabIconStyle(): any {
+      return { color: this.schemeOn() ? this.schemeInk() : (this.pageIsDark() ? '#e8eefc' : '#1c2837') }
+    },
+    tabLabel(item: any): string {
+      const label = this.itemText(item, 'label')
+      return label != '' ? label : translate('导航')
+    },
+    // 未登录时的头像占位：白色图标字体。
+    profileAvatarGlyph(): string {
+      return iconGlyph('User')
+    },
+    profileName(): string {
+      if (!this.isLoggedIn()) return translate('未登录')
+      // 登录态下资料未返回前先展示加载中，避免误显「未登录」。
+      if (!this.profileLoaded) return translate('加载中…')
+      const n = this.profileField('nickname')
+      if (n != '') return n
+      const ph = this.profileField('phone')
+      return ph != '' ? ph : translate('未登录')
+    },
+    profileStats(): string {
+      return this.profileField('stats')
+    },
+    // 积分展示布局：row 单卡片 / split 融入页面 / grid 两列并排。
+    pointsShowMember(block: any): boolean {
+      return this.str(block, 'pointsLayout') != 'split'
+    },
+    pointsCellStyle(block: any): any {
+      return this.str(block, 'pointsLayout') == 'grid' ? { width: '48.5%' } : {}
+    },
+    profilePoints(): string {
+      var raw = this.profileField('points')
+      if (raw == '') raw = this.profileField('walletBalance')
+      if (raw == '') return '0.00'
+      const n = Number(raw)
+      if (isNaN(n)) return raw
+      return n.toFixed(2)
+    },
+    profileMember(): string {
+      const m = this.profileField('member')
+      if (m != '') return m
+      const p = this.profileField('planName')
+      return p != '' ? p : translate('免费用户')
+    },
+    showProfileStats(block: any): boolean {
+      if (block == null || block.props == null) return true
+      return block.props['showStats'] !== false
+    },
+    showProfilePoints(block: any): boolean {
+      if (block == null || block.props == null) return true
+      return block.props['showPoints'] !== false
+    },
+    // ---------- 我的资产 ----------
+    assetPageSize(block: any): number {
+      const n = Number(this.str(block, 'pageSize'))
+      return isNaN(n) || n <= 0 ? 12 : Math.min(n, 60)
+    },
+    assetColumns(block: any): number {
+      const layout = this.str(block, 'layout')
+      // 一行一个：单列大图。
+      if (layout == 'list') return 1
+      const n = Number(this.str(block, 'columns'))
+      if (!isNaN(n) && n > 0) return Math.min(Math.max(Math.round(n), 1), 6)
+      if (layout == 'grid2') return 2
+      if (layout == 'grid3') return 3
+      if (layout == 'grid4') return 4
+      return 3
+    },
+    assetColWidth(block: any): string {
+      const cols = this.assetColumns(block)
+      if (cols <= 1) return '100%'
+      if (cols == 2) return '48.5%'
+      if (cols == 3) return '32%'
+      if (cols == 4) return '23.5%'
+      var pct = 100 / cols - 2
+      if (pct < 10) pct = 10
+      return pct + '%'
+    },
+    async loadAssetsList() {
+      if (this.assetsLoading) return
+      this.assetsLoading = true
+      this.assetsPage = 1
+      this.assetsHasMore = true
+      this.assetsLoaded = false
+      try {
+        await this.fetchAssetsPage(1)
+        this.assetsLoaded = true
+      } finally {
+        this.assetsLoading = false
+      }
+    },
+    // 我的资产上拉加载更多：按页追加，保底不重复请求。
+    async loadMoreAssets() {
+      // 首屏仍在加载（切换筛选）时不追加，避免覆盖刚返回的第一页。
+      if (!this.assetsLoaded || this.assetsLoadingMore || !this.assetsHasMore) return
+      this.assetsLoadingMore = true
+      try {
+        await this.fetchAssetsPage(this.assetsPage + 1)
+      } finally {
+        this.assetsLoadingMore = false
+      }
+    },
+    async fetchAssetsPage(page: number) {
+      try {
+        const block = this.findBlock('assets')
+        const pageSize = block != null ? this.assetPageSize(block) : 12
+        // 标签切换后按类型重新请求，不再只在本地过滤已加载的数据。
+        const kind = this.assetFilterTag()
+        const data = await assets(page, pageSize, kind == 'all' ? '' : kind)
+        var list: any[] = []
+        if (Array.isArray(data)) list = data
+        else if (data != null && data.list != null) list = data.list
+        const out = this.mapAssets(list, (page - 1) * pageSize)
+        if (page <= 1) this.assetsList = out
+        else this.assetsList = this.assetsList.concat(out)
+        this.assetsPage = page
+        this.assetsHasMore = list.length >= pageSize
+      } catch (e) {
+        if (page <= 1) {
+          this.assetsList = [] as any[]
+          this.assetsHasMore = false
+        }
+      }
+    },
+    mapAssets(list: any[], startIndex: number): any[] {
+      const out: any[] = []
+      for (var i = 0; i < list.length; i++) {
+        const item = list[i]
+        const kind = item.kind != null ? '' + item.kind : ''
+        const meta = item.meta
+        const prompt = meta != null && meta.prompt != null ? '' + meta.prompt : ''
+        const kindName = this.kindName(kind)
+        out.push({
+          id: item.id != null ? '' + item.id : '' + (startIndex + i),
+          kind: kind,
+          kindName: kindName,
+          url: fileUrl(item.url),
+          thumb: fileUrl(item.thumbUrl),
+          title: prompt != '' ? prompt : (kindName != '' ? kindName : translate('作品')),
+          author: item.userName != null ? '' + item.userName : '',
+          date: this.fmtAssetDate(item.createdAt != null ? '' + item.createdAt : ''),
+          width: item.width != null ? Number('' + item.width) : 0,
+          height: item.height != null ? Number('' + item.height) : 0,
+          durationMs: item.durationMs != null ? Number('' + item.durationMs) : 0,
+          sizeBytes: item.sizeBytes != null ? Number('' + item.sizeBytes) : 0,
+          mime: item.mime != null ? '' + item.mime : '',
+          createdAt: item.createdAt != null ? '' + item.createdAt : '',
+        })
+      }
+      return out
+    },
+    assetsMoreText(): string {
+      if (this.assetsLoadingMore) return translate('加载中…')
+      return this.assetsHasMore ? translate('上拉加载更多') : translate('没有更多了')
+    },
+    // 标题吸顶：作品列表与我的资产共用后台「标题吸顶」开关。
+    isStickyTitle(block: any): boolean {
+      return this.boolOf(block, 'stickyTitle')
+    },
+    stickyTitleStyle(block: any): any {
+      if (!this.boolOf(block, 'stickyTitle')) return {}
+      // 顶部导航吸顶时让出导航高度，避免标题被导航盖住；再叠加状态栏与页面标题栏高度。
+      const nav = this.findBlock('navbar')
+      const navSticky = nav != null && this.boolOf(nav, 'sticky')
+      const offset = this.navOffset + (navSticky ? 54 : 0)
+      const out: any = {}
+      if (offset == 0 && hasStickyTitleAtTop(this.blocks)) {
+        // 页面上方没有导航时，吸顶标题就是页面最顶部的固定区域：
+        // 高度需要包含状态栏安全距离，滚动时由标题背景填满状态栏，避免顶部出现空白。
+        out['top'] = '0px'
+        out['paddingTop'] = (this.safeTop + 8) + 'px'
+      } else {
+        out['top'] = (this.safeTop + offset) + 'px'
+      }
+      // 标题未单独设置背景色时跟随页面背景色，避免吸顶标题出现突兀的白色色块。
+      const titleStyle = this.esStyle(block, 'title')
+      const titleBg = titleStyle['background'] != null ? '' + titleStyle['background'] : ''
+      if (titleBg != '') {
+        out['backgroundColor'] = titleBg
+      } else {
+        const ps: any = this.effectivePageStyle()
+        const pageBg = ps['background'] != null ? '' + ps['background'] : ''
+        out['backgroundColor'] = pageBg != '' ? pageBg : (this.pageIsDark() ? '#0f172a' : '#f6f8fc')
+      }
+      return out
+    },
+    // 小程序标题换行：微信胶囊会遮住标题行右侧的筛选标签，开启后标签换到标题下方。
+    // 由装修物料开关控制，未设置时默认开启（兼容旧数据），关闭后保持行内布局。
+    mpTitleWrap(block: any): boolean {
+      if (!this.isMpWeixin || !this.showFilters(block)) return false
+      if (block == null || block.props == null) return true
+      return block.props['mpTitleWrap'] !== false
+    },
+    // 微信小程序胶囊会遮住标题行右侧的筛选标签：标签单独换行到标题下方，并让出胶囊宽度。
+    masonryHeadStyle(block: any): any {
+      const out: any = this.stickyTitleStyle(block)
+      if (this.mpTitleWrap(block)) {
+        out['flexDirection'] = 'column'
+        out['alignItems'] = 'flex-start'
+        out['paddingRight'] = (this.capsuleInset > 0 ? this.capsuleInset + 4 : 0) + 'px'
+      }
+      return out
+    },
+    // 换行后筛选标签占满整行，去掉原先行内布局的左间距。
+    filtersScrollStyle(block: any): any {
+      if (!this.mpTitleWrap(block)) return {}
+      return { marginLeft: '0px', marginTop: '8px', width: '100%', height: '30px' }
+    },
+    // 换行后标签从左侧开始排列，避免全部挤到行尾。
+    filtersRowStyle(block: any): any {
+      if (!this.mpTitleWrap(block)) return {}
+      return { marginLeft: '0px' }
+    },
+    assetFilterTag(): string {
+      const tags = this.assetFiltersOf(this.findBlock('assets'))
+      for (var i = 0; i < tags.length; i++) {
+        if (tags[i] == this.assetKind) return this.assetKind
+      }
+      return tags.length > 0 ? tags[0] : 'all'
+    },
+    assetItems(): any[] {
+      // 服务端已按当前标签筛选，直接展示请求结果。
+      return this.assetsList
+    },
+    selectAssetKind(kind: string) {
+      if (this.assetKind == kind) return
+      this.assetKind = kind
+      // 点击筛选标签后把该标签滚到可视区域中间。
+      this.assetFilterScroll = 'asset-filter-' + this.filterIndexOf(this.assetFiltersOf(this.findBlock('assets')), kind)
+      this.scrollFilterChip(this.assetFilterScroll)
+      // #ifndef H5
+      // 小程序 / App：按标签实际位置把它滚到可视区中间。
+      centerScrollItem(this, 'asset-filters', this.assetFilterScroll, this.assetFilterNow, (left: number) => {
+        this.assetFilterScrollLeft = left
+        this.assetFilterIntoView = ''
+      }, (itemId: string) => {
+        // 测量失败时才退回原生 scroll-into-view 兜底（它只滚到最近边缘，成功后必须清空）。
+        this.assetFilterIntoView = ''
+        const self: any = this
+        setTimeout(function () { self.assetFilterIntoView = itemId }, 0)
+      })
+      // #endif
+      this.assetsList = [] as any[]
+      this.assetsHasMore = true
+      this.loadAssetsList()
+    },
+    assetIsVideo(kind: string): boolean {
+      return kind == 'video' || kind == 'digital'
+    },
+    assetIsAudio(kind: string): boolean {
+      return kind == 'audio' || kind == 'music' || kind == 'tts'
+    },
+    assetCover(item: any): string {
+      if (item == null) return ''
+      const thumb = item.thumb != null ? '' + item.thumb : ''
+      if (thumb != '') return fileUrl(thumb)
+      const kind = '' + item.kind
+      if (kind == 'image') return fileUrl(item.url)
+      // 音频 / 音乐没有缩略图时使用内置封面，与 PC 端一致。
+      return this.kindCover(kind)
+    },
+    // 音频 / 音乐内置封面：作品与资产卡片共用（非 H5 由 covers.uts 返回 PNG）。
+    kindCover(kind: string): string {
+      return coverForKind(kind)
+    },
+    // 视频 / 数字人：没有封面图时用视频第 2 秒画面充当封面，避免首帧黑屏。
+    assetIsVideo(kind: string): boolean {
+      return kind == 'video' || kind == 'digital'
+    },
+    videoCoverUrl(url: string): string {
+      if (url == '') return ''
+      // #ifdef H5
+      // 浏览器支持媒体片段，直接把封面帧定位到第 2 秒。
+      return url.indexOf('#t=') >= 0 ? url : url + '#t=2'
+      // #endif
+      // #ifndef H5
+      // 小程序 / App 的播放器对 #t= 片段支持不可靠，可能整段视频加载失败变黑屏；
+      // 保持原始地址，改由 initial-time + seek 定位封面帧。
+      return url
+      // #endif
+    },
+    // 视频没有封面图：真机上 #t=2 片段不生效，首帧常是黑场。
+    // 元数据加载完成后主动 seek 到第 2 秒，让缩略图落在非黑场画面。
+    onVideoLoaded(id: string) {
+      // #ifdef MP
+      try {
+        // 视频在自定义组件内：必须传原生组件实例（$scope），否则页面级查询找不到该节点。
+        const self: any = this
+        const scope: any = self.$scope
+        const ctx: any = uni.createVideoContext(id, scope != null ? scope : this)
+        if (ctx != null) ctx.seek(2)
+      } catch (e) {
+        // 不支持时保留默认首帧
+      }
+      // #endif
+    },
+    assetHasCover(item: any): boolean {
+      return this.assetCover(item) != ''
+    },
+    fmtAssetDate(raw: string): string {
+      if (raw == '') return ''
+      const s = raw.split('T').join(' ')
+      if (s.length >= 16) return s.substring(0, 16)
+      return s
+    },
+    // 我的资产：打开独立详情页，并标记为本人资产（可下载）。
+    openAsset(item: any) {
+      if (item == null) return
+      setDetailItem(item, true)
+      uni.navigateTo({ url: '/pages/asset-detail/index' })
+    },
+    // ---------- 侧边栏 ----------
+    toggleSidebar() {
+      this.sidebarCollapsed = !this.sidebarCollapsed
+    },
+    sidebarWidth(block: any): number {
+      if (this.sidebarCollapsed) {
+        const cw = Number(this.str(block, 'collapsedWidth'))
+        return isNaN(cw) || cw <= 0 ? 64 : Math.max(cw, 40)
+      }
+      const w = Number(this.str(block, 'width'))
+      return isNaN(w) || w <= 0 ? 220 : w
+    },
+    sidebarStyle(block: any): any {
+      return { width: this.sidebarWidth(block) + 'px' }
+    },
+    sidebarCollapsible(block: any): boolean {
+      return this.boolOf(block, 'collapsible')
+    },
+    hasSidebarTitle(block: any): boolean {
+      return this.str(block, 'title') != '' || this.str(block, 'titleIcon') != '' || this.str(block, 'titleImage') != ''
+    },
+    isSidebarActive(block: any, index: number): boolean {
+      return index === 0
+    },
+    sidebarShowLabel(block: any): boolean {
+      if (this.sidebarCollapsed) return false
+      return this.str(block, 'layout') != 'icon'
+    },
+  },
+}
+
+</script>
+
+<style>
+.renderer {
+  width: 100%;
+}
+
+/*
+ * 物料包裹层不参与布局：去掉它自己的盒子，吸顶导航的包含块才能落到整页上，
+ * position: sticky 才有滚动空间。H5 支持 display: contents。
+ */
+.block-host {
+  display: contents;
+}
+
+/* ---------- 导航栏 ---------- */
+.navbar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.nav-brand {
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+  /* 品牌名过长时截断，避免把右侧操作区挤进微信胶囊。 */
+  max-width: 46%;
+  overflow: hidden;
+}
+
+.nav-logo {
+  width: 52rpx;
+  height: 52rpx;
+  border-radius: 16rpx;
+  margin-right: 16rpx;
+}
+
+.nav-logo-color {
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+  justify-content: center;
+}
+
+.nav-logo-glyph {
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: bold;
+}
+
+.nav-brand-text {
+  color: var(--cs-text, #1c2837);
+  font-size: 32rpx;
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-links {
+  flex: 1;
+  margin-left: 16rpx;
+  margin-right: 16rpx;
+}
+
+.nav-links-inner {
+  flex-direction: row;
+  align-items: center;
+}
+
+.nav-link {
+  margin-right: 28rpx;
+  color: var(--cs-text, #33404f);
+  font-size: 26rpx;
+}
+
+.nav-actions {
+  flex-direction: row;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.nav-action {
+  margin-left: 20rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding-left: 28rpx;
+  padding-right: 28rpx;
+  padding-top: 16rpx;
+  padding-bottom: 16rpx;
+  border-radius: 16rpx;
+  background-color: var(--cs-surface-soft, #f1f5f9);
+}
+
+.nav-action-primary {
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.nav-action-glyph {
+  color: var(--cs-text, #1c2837);
+  font-size: 32rpx;
+}
+
+.nav-action-glyph-gap {
+  margin-left: 12rpx;
+}
+
+.nav-action-icon {
+  width: 32rpx;
+  height: 32rpx;
+  font-size: 32rpx;
+  line-height: 32rpx;
+  text-align: center;
+}
+
+.nav-avatar {
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 12rpx;
+}
+
+/* ---------- 头图 ---------- */
+.hero {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.hero-center {
+  align-items: center;
+}
+
+.hero-title {
+  color: #ffffff;
+  font-size: 60rpx;
+  font-weight: bold;
+  line-height: 76rpx;
+  margin-bottom: 20rpx;
+}
+
+.hero-sub {
+  color: #e8f1ff;
+  font-size: 26rpx;
+  line-height: 42rpx;
+  margin-bottom: 36rpx;
+  opacity: 0.92;
+}
+
+.hero-btn {
+  background-color: var(--cs-surface, #ffffff);
+  padding-left: 36rpx;
+  padding-right: 36rpx;
+  padding-top: 16rpx;
+  padding-bottom: 16rpx;
+  border-radius: 1998rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.hero-btn-text {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 26rpx;
+  font-weight: bold;
+}
+
+/* ---------- 通用区块 ---------- */
+.section {
+  flex-direction: column;
+}
+
+.section-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 34rpx;
+  font-weight: bold;
+  margin-bottom: 24rpx;
+}
+
+/* 作品区标题行：标题在左，「更多」在右跳转我的资产。 */
+.works-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 24rpx;
+}
+
+.works-head .section-title {
+  margin-bottom: 0;
+}
+
+.works-more {
+  color: var(--cs-muted, #7a8796);
+  font-size: 26rpx;
+}
+
+.muted {
+  color: var(--cs-muted, #6b7280);
+  font-size: 26rpx;
+}
+
+.body-text {
+  color: var(--cs-text, #475569);
+  font-size: 26rpx;
+  line-height: 44rpx;
+}
+
+.empty-block {
+  height: 240rpx;
+  border-radius: 24rpx;
+  background-color: var(--cs-line, #eef2f7);
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-text {
+  color: var(--cs-muted, #93a4bd);
+  font-size: 24rpx;
+}
+
+.empty-link {
+	color: var(--cs-accent, #2f6bff);
+	font-size: 26rpx;
+	margin-top: 16rpx;
+}
+
+/* 空态容器内的转圈与文案间距。 */
+.empty-loading-text {
+  margin-top: 16rpx;
+}
+
+.block-image {
+  width: 100%;
+  border-radius: 24rpx;
+}
+
+/* ---------- 富文本 ---------- */
+.rich-body {
+  width: 100%;
+  color: var(--cs-text, #33404f);
+  font-size: 28rpx;
+  line-height: 44rpx;
+}
+
+/* ---------- 图片布局 ---------- */
+.img-item {
+  margin-bottom: 20rpx;
+}
+
+.img-caption {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.img-stack .img-item {
+  margin-bottom: 28rpx;
+}
+
+.img-dots {
+  flex-direction: row;
+  justify-content: center;
+  margin-top: 16rpx;
+}
+
+.img-dot {
+  width: 12rpx;
+  height: 12rpx;
+  margin-left: 6rpx;
+  margin-right: 6rpx;
+  border-radius: 6rpx;
+  background-color: rgba(28, 40, 55, 0.2);
+}
+
+.img-dot-on {
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.img-mix-row {
+  flex-direction: row;
+  height: 360rpx;
+}
+
+.img-mix-col {
+  flex: 1;
+  flex-direction: column;
+}
+
+.img-mix-col-full {
+  flex-direction: column;
+}
+
+.img-mix-row-half {
+  flex-direction: row;
+  height: 176rpx;
+}
+
+.img-mix-big {
+  flex: 1;
+  width: 100%;
+  margin: 4rpx;
+  border-radius: 16rpx;
+}
+
+.img-mix-small {
+  flex: 1;
+  width: 100%;
+  margin: 4rpx;
+  border-radius: 16rpx;
+}
+
+.img-mix-half {
+  flex: 1;
+  height: 100%;
+  margin: 4rpx;
+  border-radius: 16rpx;
+}
+
+.block-video {
+  width: 100%;
+  height: 400rpx;
+  border-radius: 24rpx;
+}
+
+/* ---------- 应用 ---------- */
+.app-groups {
+  margin-top: 24rpx;
+}
+
+.app-group {
+  margin-bottom: 28rpx;
+}
+
+.app-group-title {
+  margin-bottom: 16rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+  font-weight: bold;
+}
+
+.app-cards {
+  flex-direction: row;
+  flex-wrap: wrap;
+  /* 同一行卡片等高，避免副标题行数不同导致卡片底部参差。 */
+  align-items: stretch;
+  margin-top: 24rpx;
+}
+
+/* 外层单元格负责列宽与间距，内层卡片负责描边与底色。 */
+.app-cell {
+  padding-right: 16rpx;
+  padding-bottom: 16rpx;
+  box-sizing: border-box;
+  display: flex;
+}
+
+.app-col-1 {
+  width: 100%;
+}
+
+.app-col-2 {
+  width: 50%;
+}
+
+.app-col-3 {
+  width: 33.33%;
+}
+
+.app-col-4 {
+  width: 25%;
+}
+
+.app-col-5 {
+  width: 20%;
+}
+
+.app-col-6 {
+  width: 16.66%;
+}
+
+.app-card {
+  flex: 1;
+  box-sizing: border-box;
+  padding: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #eef1f6);
+  border-radius: 24rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+/* 卡片封面固定 1:1，内部居中显示应用图标（无图标时显示名称首字）。 */
+.app-card-cover {
+  width: 100%;
+  aspect-ratio: 1;
+  margin-bottom: 16rpx;
+  border-radius: 16rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+  justify-content: center;
+}
+
+.app-card-cover-img {
+  width: 88rpx;
+  height: 88rpx;
+}
+
+.app-card-cover-glyph {
+  color: #ffffff;
+  font-size: 36rpx;
+  font-weight: bold;
+}
+
+.app-card-name {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  font-weight: bold;
+}
+
+/* 副标题固定两行高度并最多显示两行，保证同排卡片高度一致。 */
+.app-card-desc {
+  margin-top: 8rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 30rpx;
+  height: 60rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.app-rows {
+  margin-top: 24rpx;
+}
+
+.app-row {
+  flex-direction: row;
+  align-items: center;
+  padding-top: 24rpx;
+  padding-bottom: 24rpx;
+  padding-left: 4rpx;
+  padding-right: 4rpx;
+  border-bottom-width: 2rpx;
+  border-bottom-style: solid;
+  border-bottom-color: var(--cs-line, #eef1f6);
+}
+
+.app-row-name {
+  flex: 1;
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.app-row-arrow {
+  margin-left: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 30rpx;
+}
+
+.tiles {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: 24rpx;
+}
+
+.tile {
+  width: 25%;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 16rpx;
+  padding-bottom: 16rpx;
+}
+
+.tile-icon {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 24rpx;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.tile-color-1 {
+  background-color: #7c4dff;
+}
+
+.tile-color-2 {
+  background-color: #f4623a;
+}
+
+.tile-color-3 {
+  background-color: #15a06e;
+}
+
+.tile-icon-img {
+  width: 40rpx;
+  height: 40rpx;
+}
+
+.tile-glyph {
+  color: #ffffff;
+  font-size: 40rpx;
+  font-weight: bold;
+}
+
+.tile-name {
+  margin-top: 14rpx;
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  font-weight: bold;
+  text-align: center;
+}
+
+/* ---------- 瀑布流 ---------- */
+.masonry-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 28rpx;
+}
+
+/* 标题吸顶：开启后滚动时标题行固定在顶部。 */
+.masonry-head-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  padding-top: 16rpx;
+  padding-bottom: 16rpx;
+}
+
+/* 上拉加载更多的状态行。 */
+.list-more {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding-top: 28rpx;
+  padding-bottom: 12rpx;
+}
+
+.list-more-text {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 24rpx;
+}
+
+.masonry-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 40rpx;
+  font-weight: bold;
+}
+
+/* 标题右侧筛选标签：单行排列，超出容器宽度时横向滑动。 */
+.filters-scroll {
+  flex: 1;
+  min-width: 0;
+  margin-left: 24rpx;
+  white-space: nowrap;
+}
+
+.filters {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  /* 标签总宽小于容器时靠右对齐；超出时自动左移并产生可滑动溢出。 */
+  margin-left: auto;
+}
+
+.filter {
+  padding-left: 20rpx;
+  padding-right: 20rpx;
+  padding-top: 8rpx;
+  padding-bottom: 8rpx;
+  margin-left: 16rpx;
+  border-radius: 1998rpx;
+  background-color: transparent;
+  /* 标签保持自身宽度，避免被压缩后无法超出容器产生横向滚动。 */
+  flex-shrink: 0;
+}
+
+.filter-on {
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.filter-text {
+  color: var(--cs-muted, #64748b);
+  font-size: 26rpx;
+  white-space: nowrap;
+}
+
+/* 快捷导航：与 PC 装修一致，支持两列/三列/四列/一行一个/胶囊/下划线/方块。 */
+.deco-tabs {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.deco-tab {
+  flex-direction: row;
+  align-items: center;
+  padding-top: 24rpx;
+  padding-bottom: 24rpx;
+  padding-left: 28rpx;
+  padding-right: 28rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  border-radius: 20rpx;
+}
+
+.tabs-grid2-item {
+  width: 49%;
+  margin-bottom: 20rpx;
+}
+
+.tabs-grid3-item {
+  width: 32%;
+  margin-bottom: 20rpx;
+  justify-content: center;
+  padding-left: 16rpx;
+  padding-right: 16rpx;
+}
+
+.tabs-grid4-item {
+  width: 23.5%;
+  margin-bottom: 20rpx;
+  justify-content: center;
+  padding-left: 12rpx;
+  padding-right: 12rpx;
+}
+
+.tabs-list {
+  flex-direction: column;
+}
+
+.tabs-list-item {
+  width: 100%;
+  padding-top: 24rpx;
+  padding-bottom: 24rpx;
+  padding-left: 4rpx;
+  padding-right: 4rpx;
+  border-radius: 0;
+  background-color: transparent;
+}
+
+.tabs-pill-item {
+  padding-top: 12rpx;
+  padding-bottom: 12rpx;
+  padding-left: 28rpx;
+  padding-right: 28rpx;
+  margin-right: 16rpx;
+  margin-bottom: 16rpx;
+  border-radius: 1998rpx;
+}
+
+.tabs-line-item {
+  padding-top: 12rpx;
+  padding-bottom: 12rpx;
+  padding-left: 28rpx;
+  padding-right: 28rpx;
+  border-radius: 0;
+}
+
+.tabs-block-item {
+  padding-top: 12rpx;
+  padding-bottom: 12rpx;
+  padding-left: 28rpx;
+  padding-right: 28rpx;
+  margin-right: 16rpx;
+  margin-bottom: 16rpx;
+  border-radius: 12rpx;
+}
+
+.deco-tab-icon {
+  width: 30rpx;
+  height: 30rpx;
+  margin-right: 12rpx;
+  font-size: 30rpx;
+  line-height: 30rpx;
+  text-align: center;
+}
+
+.deco-tab-label {
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+}
+
+.deco-tab-label.is-flex {
+  flex: 1;
+}
+
+.deco-tab-arrow {
+  margin-left: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 30rpx;
+}
+
+.filter-text-on {
+  color: #ffffff;
+}
+
+.works {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.work {
+  position: relative;
+  margin-bottom: 24rpx;
+  border-radius: 24rpx;
+  overflow: hidden;
+  background-color: var(--cs-line, #eef2f7);
+}
+
+.work-col-1 {
+  width: 100%;
+}
+
+.work-col-2 {
+  width: 48.5%;
+}
+
+.work-col-3 {
+  width: 32%;
+}
+
+.work-col-4 {
+  width: 23.5%;
+}
+
+.work-col-5 {
+  width: 18.5%;
+}
+
+.work-img {
+  width: 100%;
+  height: 100%;
+}
+
+.work-video {
+  background-color: var(--cs-text, #0f172a);
+}
+
+.work-empty {
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--cs-line, #eef2f7);
+}
+
+.work-empty-text {
+  color: var(--cs-muted, #93a4bd);
+  font-size: 24rpx;
+}
+
+/* 作品底部信息：标题 + 作者昵称，常驻显示。 */
+.work-meta {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 20rpx;
+  background-color: rgba(15, 23, 42, 0.55);
+}
+
+.work-title {
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: bold;
+  height: 64rpx;
+  overflow: hidden;
+}
+
+.work-author {
+  margin-top: 4rpx;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 22rpx;
+}
+
+/* ---------- 联系我们 ---------- */
+.contact {
+  flex-direction: column;
+  border-radius: 32rpx;
+}
+
+.contact-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.contact-body {
+  flex: 1;
+  flex-direction: column;
+}
+
+.contact-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 30rpx;
+  font-weight: bold;
+  margin-bottom: 8rpx;
+}
+
+.contact-line {
+  color: var(--cs-muted, #6b7280);
+  font-size: 24rpx;
+  margin-top: 8rpx;
+}
+
+.contact-btn {
+  align-self: flex-start;
+  margin-top: 24rpx;
+}
+
+/* ---------- 页脚 ---------- */
+.footer {
+  flex-direction: column;
+  background-color: #000000;
+}
+
+.footer-brand {
+  flex-direction: column;
+}
+
+.footer-brand-text {
+  color: #ffffff;
+  font-size: 32rpx;
+  font-weight: bold;
+  margin-bottom: 16rpx;
+}
+
+.footer-desc {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 24rpx;
+  line-height: 38rpx;
+}
+
+.footer-links {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: 40rpx;
+}
+
+.footer-link {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 24rpx;
+  margin-right: 36rpx;
+  margin-bottom: 16rpx;
+}
+
+.footer-meta {
+  flex-direction: column;
+  margin-top: 40rpx;
+}
+
+.footer-meta-text {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 24rpx;
+  margin-bottom: 12rpx;
+}
+
+/* ---------- 底部导航 ---------- */
+.tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  flex-direction: row;
+  align-items: center;
+  background-color: var(--cs-surface, #ffffff);
+  border-top-width: 2rpx;
+  border-top-style: solid;
+  border-top-color: var(--cs-line, #eef1f6);
+  z-index: 85;
+  /* 桌面 H5 内容按 960rpx 居中，导航条同步收窄居中，避免横跨全屏。 */
+  max-width: 960rpx;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.tabbar-item {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-top: 8rpx;
+  padding-bottom: 8rpx;
+}
+
+.tabbar-img {
+  width: 44rpx;
+  height: 44rpx;
+}
+
+.tabbar-icon-img {
+  width: 40rpx;
+  height: 40rpx;
+  font-size: 40rpx;
+  line-height: 40rpx;
+  text-align: center;
+}
+
+.tabbar-label {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 22rpx;
+  margin-top: 4rpx;
+}
+
+.tabbar-label-on {
+  color: var(--cs-accent, #2f6bff);
+}
+
+.tabbar-space {
+  height: 116rpx;
+}
+
+/* ---------- 其他 ---------- */
+.faq {
+  margin-top: 24rpx;
+}
+
+/* 卡片样式：FAQ、CTA 等区块复用。 */
+.faq-card {
+  padding: 24rpx;
+  border-radius: 24rpx;
+}
+
+.faq-q {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  font-weight: bold;
+}
+
+.faq-a {
+  color: var(--cs-muted, #6b7280);
+  font-size: 24rpx;
+  line-height: 38rpx;
+  margin-top: 10rpx;
+}
+
+.feature-grid {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.feature-cell {
+  padding-right: 16rpx;
+  padding-top: 20rpx;
+  box-sizing: border-box;
+}
+
+.feat-col-1 {
+  width: 100%;
+}
+
+.feat-col-2 {
+  width: 50%;
+}
+
+.feat-col-3 {
+  width: 33.33%;
+}
+
+.feat-col-4 {
+  width: 25%;
+}
+
+.feature-icon {
+  width: 44rpx;
+  height: 44rpx;
+  margin-bottom: 12rpx;
+  font-size: 44rpx;
+  line-height: 44rpx;
+  text-align: center;
+}
+
+/* ---------- 图集 ---------- */
+.gallery-grid {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.gallery-cell {
+  padding-right: 16rpx;
+  padding-top: 20rpx;
+  box-sizing: border-box;
+}
+
+.gal-col-2 {
+  width: 50%;
+}
+
+.gal-col-3 {
+  width: 33.33%;
+}
+
+.gal-col-4 {
+  width: 25%;
+}
+
+.gallery-card {
+  border-radius: 24rpx;
+  background-color: var(--cs-surface-soft, #f8fafc);
+}
+
+.gallery-img {
+  width: 100%;
+  height: 240rpx;
+  border-radius: 24rpx;
+}
+
+.gallery-img-stack {
+  width: 100%;
+  border-radius: 24rpx;
+}
+
+.gallery-caption {
+  padding-top: 16rpx;
+  padding-bottom: 16rpx;
+  padding-left: 16rpx;
+  padding-right: 16rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.gallery-stack .gallery-item {
+  margin-bottom: 24rpx;
+}
+
+.feature {
+  margin-top: 20rpx;
+  padding: 24rpx;
+  border-radius: 24rpx;
+  background-color: var(--cs-surface-soft, #f8fafc);
+}
+
+.feature-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.feature-desc {
+  color: var(--cs-muted, #6b7280);
+  font-size: 24rpx;
+  line-height: 38rpx;
+  margin-top: 10rpx;
+}
+
+.stats {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-top: 24rpx;
+}
+
+.stat-cell {
+  padding-right: 16rpx;
+  box-sizing: border-box;
+}
+
+.stat-col-2 {
+  width: 50%;
+}
+
+.stat-col-3 {
+  width: 33.33%;
+}
+
+.stat-col-4 {
+  width: 25%;
+}
+
+.stat {
+  flex: 1;
+  align-items: center;
+}
+
+.stat-value {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 40rpx;
+  font-weight: bold;
+}
+
+.stat-label {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 22rpx;
+  margin-top: 8rpx;
+}
+
+.notice {
+  margin-top: 20rpx;
+  padding-top: 24rpx;
+  padding-bottom: 24rpx;
+  padding-left: 32rpx;
+  padding-right: 32rpx;
+  border-radius: 24rpx;
+  background-color: #fff6e5;
+  flex-direction: row;
+  align-items: center;
+}
+
+.notice-card {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.notice-link-card {
+  margin-left: 0;
+}
+
+.notice-text {
+  flex: 1;
+  color: #8a5b00;
+  font-size: 24rpx;
+  line-height: 38rpx;
+}
+
+.notice-link {
+  margin-left: 20rpx;
+  color: #b97900;
+  font-size: 24rpx;
+}
+
+.divider-wrap {
+  width: 100%;
+}
+
+.divider-line {
+  width: 100%;
+  border-top-width: 2rpx;
+  border-top-style: solid;
+  border-top-color: #e5e7eb;
+}
+
+/* ---------- 品牌 ---------- */
+.deco-brand {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.deco-brand-row {
+  flex-wrap: nowrap;
+}
+
+.deco-brand-item {
+  padding-top: 24rpx;
+  padding-bottom: 24rpx;
+  padding-left: 32rpx;
+  padding-right: 32rpx;
+  margin-right: 20rpx;
+  margin-bottom: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #eef1f6);
+  border-radius: 20rpx;
+  background-color: var(--cs-surface, #ffffff);
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+}
+
+/* ---------- 倒计时 ---------- */
+.deco-countdown {
+  flex-direction: column;
+  border-radius: 32rpx;
+}
+
+/* 倒计时左右排列：与 PC 的 is-row 一致。 */
+.deco-countdown-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.deco-countdown-title {
+  color: #ffffff;
+  font-size: 36rpx;
+  font-weight: bold;
+}
+
+.deco-countdown-desc {
+  color: var(--cs-muted, #b9c6d8);
+  font-size: 24rpx;
+  margin-top: 8rpx;
+  margin-bottom: 24rpx;
+}
+
+.deco-clock {
+  flex-direction: row;
+}
+
+.deco-clock-cell {
+  min-width: 92rpx;
+  padding-top: 12rpx;
+  padding-bottom: 12rpx;
+  padding-left: 8rpx;
+  padding-right: 8rpx;
+  margin-right: 16rpx;
+  border-radius: 20rpx;
+  background-color: rgba(255, 255, 255, 0.12);
+  align-items: center;
+}
+
+.deco-clock-value {
+  color: #ffffff;
+  font-size: 36rpx;
+  font-weight: bold;
+  text-align: center;
+}
+
+.deco-clock-label {
+  color: var(--cs-muted, #b9c6d8);
+  font-size: 22rpx;
+  text-align: center;
+  margin-top: 4rpx;
+}
+
+.deco-countdown-done {
+  color: var(--cs-muted, #b9c6d8);
+  font-size: 24rpx;
+}
+
+/* ---------- 优惠券 ---------- */
+.deco-coupon {
+  flex-direction: row;
+  align-items: center;
+  border-width: 2rpx;
+  border-style: dashed;
+  border-color: #f4b183;
+  border-radius: 28rpx;
+}
+
+/* 优惠券纵向排列：与 PC 的 is-column 一致。 */
+.deco-coupon-column {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+
+.deco-coupon-amount {
+  padding-right: 24rpx;
+  border-right-width: 2rpx;
+  border-right-style: dashed;
+  border-right-color: #f4b183;
+  align-items: center;
+}
+
+.deco-coupon-amount-value {
+  color: #e26a00;
+  font-size: 44rpx;
+  font-weight: bold;
+}
+
+.deco-coupon-amount-cond {
+  color: #a16207;
+  font-size: 22rpx;
+  margin-top: 4rpx;
+}
+
+.deco-coupon-body {
+  flex: 1;
+  margin-left: 24rpx;
+}
+
+.deco-coupon-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.deco-coupon-expire {
+  color: #a16207;
+  font-size: 24rpx;
+  margin-top: 8rpx;
+}
+
+.deco-coupon-code {
+  color: #b45309;
+  font-size: 22rpx;
+  background-color: #ffe7cf;
+  padding-top: 2rpx;
+  padding-bottom: 2rpx;
+  padding-left: 16rpx;
+  padding-right: 16rpx;
+  border-radius: 12rpx;
+  margin-top: 12rpx;
+  align-self: flex-start;
+}
+
+.deco-coupon-btn {
+  margin-left: 16rpx;
+  border-radius: 1998rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.deco-coupon-btn-text {
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: bold;
+}
+
+/* ---------- 行动召唤 ---------- */
+.deco-cta {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 32rpx;
+}
+
+.deco-cta-center {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.deco-cta-column {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.deco-cta-title {
+  flex: 1;
+  color: var(--cs-text, #1c2837);
+  font-size: 34rpx;
+  font-weight: bold;
+  margin-right: 24rpx;
+}
+
+/* ---------- 通用区块 section ---------- */
+.deco-stack {
+  flex-direction: column;
+}
+
+.deco-split {
+  flex-direction: row;
+  align-items: center;
+}
+
+.deco-universal-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.deco-universal-btn {
+  margin-top: 20rpx;
+  align-self: flex-start;
+}
+
+.deco-split-img {
+  width: 45%;
+  height: 240rpx;
+  border-radius: 24rpx;
+  margin-left: 24rpx;
+}
+
+.deco-cards {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-top: 28rpx;
+}
+
+.deco-card {
+  width: 48.5%;
+  margin-bottom: 24rpx;
+  padding: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #eef1f6);
+  border-radius: 24rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.deco-card-img {
+  width: 100%;
+  height: 180rpx;
+  border-radius: 16rpx;
+  margin-bottom: 16rpx;
+}
+
+.deco-card-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  font-weight: bold;
+}
+
+.deco-card-desc {
+  color: var(--cs-muted, #6b7280);
+  font-size: 24rpx;
+  margin-top: 8rpx;
+  line-height: 36rpx;
+}
+
+/* ---------- 富文本 HTML ---------- */
+.deco-html {
+  flex-direction: column;
+}
+
+.deco-html-line {
+  color: var(--cs-text, #475569);
+  font-size: 26rpx;
+  line-height: 44rpx;
+}
+
+/* ---------- 快捷入口 ---------- */
+.deco-entries {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.deco-entry {
+  flex-direction: row;
+  align-items: center;
+  padding-top: 16rpx;
+  padding-bottom: 16rpx;
+  padding-left: 28rpx;
+  padding-right: 28rpx;
+  margin-right: 20rpx;
+  margin-bottom: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #eef1f6);
+  border-radius: 1998rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.deco-entry-icon {
+  width: 32rpx;
+  height: 32rpx;
+  margin-right: 12rpx;
+  font-size: 32rpx;
+  line-height: 32rpx;
+  text-align: center;
+}
+
+.deco-entry-label {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+/* ---------- 我的资产 ---------- */
+.deco-assets {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+/* 横向滑动：固定卡片宽度，超出左右滑动查看。 */
+.deco-assets-scroll {
+  width: 100%;
+}
+
+.deco-assets-row {
+  flex-direction: row;
+}
+
+.deco-asset-item-row {
+  width: 264rpx;
+  margin-right: 20rpx;
+  margin-bottom: 0;
+}
+
+.deco-asset-item {
+  margin-bottom: 24rpx;
+}
+
+.deco-asset-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e2e8f0);
+  border-radius: 24rpx;
+  overflow: hidden;
+  background-color: var(--cs-accent-soft, #eef2ff);
+}
+
+.deco-asset-thumb-image {
+  background-color: var(--cs-accent-soft, #eef2ff);
+}
+
+.deco-asset-thumb-video {
+  background-color: #e0f2fe;
+}
+
+.deco-asset-thumb-audio {
+  background-color: #fef3c7;
+}
+
+.deco-asset-thumb-music {
+  background-color: #fef3c7;
+}
+
+.deco-asset-thumb-digital {
+  background-color: #e6dcff;
+}
+
+.deco-asset-thumb-file {
+  background-color: var(--cs-surface-soft, #f1f5f9);
+}
+
+.deco-asset-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 24rpx;
+}
+
+.deco-asset-kind {
+  position: absolute;
+  top: 16rpx;
+  left: 16rpx;
+  padding-top: 2rpx;
+  padding-bottom: 2rpx;
+  padding-left: 14rpx;
+  padding-right: 14rpx;
+  border-radius: 1998rpx;
+  background-color: rgba(15, 23, 42, 0.62);
+  color: #ffffff;
+  font-size: 20rpx;
+}
+
+.deco-asset-title {
+  width: 100%;
+  height: 36rpx;
+  line-height: 36rpx;
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  font-weight: 600;
+  margin-top: 12rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deco-asset-date {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 22rpx;
+  margin-top: 4rpx;
+}
+
+/* ---------- 个人信息 ---------- */
+.deco-profile-wrap {
+  flex-direction: column;
+}
+
+.deco-profile {
+  flex-direction: column;
+  align-items: center;
+  padding-top: 36rpx;
+  padding-bottom: 16rpx;
+  padding-left: 24rpx;
+  padding-right: 24rpx;
+}
+
+.deco-profile-center {
+  /* 居中布局：保持默认列布局 */
+}
+
+.deco-profile-body {
+  flex-direction: column;
+  align-items: center;
+  margin-top: 16rpx;
+}
+
+.deco-profile-body-side {
+  flex: 1;
+  align-items: flex-start;
+  margin-top: 0;
+  margin-left: 24rpx;
+  min-width: 0;
+}
+
+.deco-profile-name {
+  color: var(--cs-text, #1c2837);
+  font-size: 36rpx;
+  font-weight: bold;
+  text-align: center;
+}
+
+.deco-profile-name-light {
+  color: #ffffff;
+}
+
+.deco-profile-stats {
+  color: var(--cs-muted, #6b7280);
+  font-size: 24rpx;
+  margin-top: 8rpx;
+  text-align: center;
+  opacity: 0.6;
+}
+
+.deco-profile-stats-light {
+  color: #ffffff;
+  opacity: 0.8;
+}
+
+.deco-profile-avatar {
+  width: 192rpx;
+  height: 192rpx;
+  border-radius: 96rpx;
+  border-width: 6rpx;
+  border-style: solid;
+  border-color: #ffffff;
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.deco-profile-avatar-sm {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 56rpx;
+  border-width: 4rpx;
+}
+
+.deco-profile-avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 96rpx;
+}
+
+.deco-profile-avatar-icon {
+  width: 80rpx;
+  height: 80rpx;
+  font-size: 68rpx;
+  line-height: 80rpx;
+  text-align: center;
+  color: #ffffff;
+}
+
+.deco-profile-arrow {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 36rpx;
+  margin-left: 16rpx;
+}
+
+.deco-profile-arrow-light {
+  color: #ffffff;
+  opacity: 0.8;
+}
+
+.deco-profile-card,
+.deco-profile-row {
+  flex-direction: row;
+  align-items: center;
+}
+
+.deco-profile-card {
+  padding-top: 28rpx;
+  padding-bottom: 28rpx;
+  padding-left: 28rpx;
+  padding-right: 28rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e2e8f0);
+  border-radius: 28rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.deco-profile-row {
+  padding-top: 20rpx;
+  padding-bottom: 20rpx;
+  padding-left: 8rpx;
+  padding-right: 8rpx;
+}
+
+.deco-profile-card .deco-profile-name,
+.deco-profile-row .deco-profile-name {
+  font-size: 30rpx;
+  text-align: left;
+}
+
+.deco-profile-banner {
+  flex-direction: row;
+  align-items: center;
+  padding-top: 36rpx;
+  padding-bottom: 36rpx;
+  padding-left: 36rpx;
+  padding-right: 36rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.deco-profile-banner .deco-profile-avatar {
+  width: 128rpx;
+  height: 128rpx;
+  border-radius: 64rpx;
+  background-color: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.deco-profile-cover {
+  flex-direction: column;
+  align-items: flex-start;
+  padding-top: 0;
+  padding-bottom: 28rpx;
+  padding-left: 0;
+  padding-right: 0;
+  border-radius: 32rpx;
+  overflow: hidden;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.deco-profile-cover-img {
+  width: 100%;
+  height: 240rpx;
+}
+
+.deco-profile-cover-fallback {
+  background-color: #ffb38a;
+}
+
+.deco-profile-cover .deco-profile-avatar {
+  width: 152rpx;
+  height: 152rpx;
+  border-radius: 76rpx;
+  margin-top: -76rpx;
+  margin-left: 32rpx;
+}
+
+.deco-profile-cover .deco-profile-body {
+  align-items: flex-start;
+  padding-left: 32rpx;
+  padding-right: 32rpx;
+  margin-top: 16rpx;
+}
+
+.deco-profile-cover .deco-profile-name {
+  font-size: 32rpx;
+  text-align: left;
+}
+
+/* 点数卡片 */
+.deco-points {
+  margin-top: 24rpx;
+  padding: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #eef1f6);
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+/* 分栏：去掉卡片底，融入页面；宫格：两列并排。 */
+.deco-points-split {
+  padding: 0;
+  border-width: 0;
+  background-color: transparent;
+}
+
+.deco-points-grid {
+  flex-direction: row;
+  flex-wrap: wrap;
+  padding: 0;
+  border-width: 0;
+  background-color: transparent;
+}
+
+.deco-points-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.deco-points-label {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.deco-points-value {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 60rpx;
+  font-weight: bold;
+  margin-top: 4rpx;
+}
+
+.deco-points-btn {
+  background-color: var(--cs-accent, #2f6bff);
+  padding-top: 20rpx;
+  padding-bottom: 20rpx;
+  padding-left: 44rpx;
+  padding-right: 44rpx;
+  border-radius: 1998rpx;
+}
+
+.deco-points-btn-text {
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.deco-points-member {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 28rpx;
+  padding-top: 24rpx;
+  border-top-width: 2rpx;
+  border-top-style: solid;
+  border-top-color: var(--cs-line, #f3f4f6);
+}
+
+.deco-points-member-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.deco-points-redeem {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+}
+
+.deco-points-center {
+  align-items: center;
+}
+
+.deco-points-center .deco-points-head {
+  flex-direction: column;
+  justify-content: center;
+}
+
+.deco-points-center .deco-points-btn {
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  margin-top: 24rpx;
+}
+
+.deco-points-center .deco-points-member {
+  justify-content: center;
+}
+
+/* ---------- 侧边栏 ---------- */
+.deco-sidebar {
+  flex-direction: column;
+  padding-top: 40rpx;
+  padding-bottom: 40rpx;
+  padding-left: 32rpx;
+  padding-right: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #eef1f6);
+  border-radius: 24rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.deco-sidebar-collapsed {
+  padding-left: 16rpx;
+  padding-right: 16rpx;
+}
+
+.deco-sidebar-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 12rpx;
+}
+
+.deco-sidebar-title {
+  flex-direction: row;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+
+.deco-sidebar-title-icon {
+  width: 32rpx;
+  height: 32rpx;
+  margin-right: 12rpx;
+}
+
+.deco-sidebar-title-text {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 26rpx;
+}
+
+.deco-sidebar-toggle {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 16rpx;
+  background-color: var(--cs-surface-soft, #f1f5f9);
+  align-items: center;
+  justify-content: center;
+}
+
+.deco-sidebar-toggle-icon {
+  width: 32rpx;
+  height: 32rpx;
+}
+
+.deco-sidebar-menu {
+  flex-direction: column;
+  margin-top: 12rpx;
+}
+
+.deco-sidebar-item {
+  flex-direction: row;
+  align-items: center;
+  padding-top: 20rpx;
+  padding-bottom: 20rpx;
+  padding-left: 24rpx;
+  padding-right: 24rpx;
+  border-radius: 20rpx;
+  margin-bottom: 8rpx;
+}
+
+.deco-sidebar-item-on {
+  background-color: var(--cs-accent-line, rgba(47, 107, 255, 0.18));
+}
+
+.deco-sidebar-collapsed .deco-sidebar-item {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.deco-sidebar-item-icon {
+  width: 32rpx;
+  height: 32rpx;
+  margin-right: 20rpx;
+}
+
+.deco-sidebar-item-label {
+  color: var(--cs-text, #475569);
+  font-size: 28rpx;
+}
+
+.deco-sidebar-item-label-on {
+  color: var(--cs-accent, #2f6bff);
+  font-weight: bold;
+}
+
+.deco-sidebar-foot {
+  flex-direction: column;
+  margin-top: 24rpx;
+  padding-top: 24rpx;
+  border-top-width: 2rpx;
+  border-top-style: solid;
+  border-top-color: #f3f4f6;
+}
+
+.deco-sidebar-foot-item {
+  padding-top: 16rpx;
+  padding-bottom: 16rpx;
+}
+
+/* ---------- 悬浮按钮 ---------- */
+.deco-float {
+  position: fixed;
+  z-index: 90;
+  border-radius: 1998rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.deco-float-icon {
+  width: 48rpx;
+  height: 48rpx;
+  font-size: 48rpx;
+  line-height: 48rpx;
+  text-align: center;
+  color: #ffffff;
+}
+
+.deco-float-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 1998rpx;
+}
+
+.deco-float-text {
+  color: #ffffff;
+  font-size: 28rpx;
+  font-weight: bold;
+  padding-left: 16rpx;
+  padding-right: 16rpx;
+  text-align: center;
+}
+/* 优惠券纵向排列的局部覆盖：写在基础规则之后，避免被覆盖。 */
+.deco-coupon-amount-column {
+  padding-right: 0;
+  padding-bottom: 20rpx;
+  border-right-width: 0;
+  border-bottom-width: 2rpx;
+  border-bottom-style: dashed;
+  border-bottom-color: #f4b183;
+  align-items: flex-start;
+}
+
+.deco-coupon-btn-column {
+  margin-left: 0;
+  margin-top: 20rpx;
+  align-self: flex-start;
+}
+
+/* ---------- 导航语言 / 风格选择 ---------- */
+.nav-sheet-mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(15, 23, 42, 0.45);
+  z-index: 998;
+}
+
+.nav-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 999;
+  flex-direction: column;
+  padding: 32rpx;
+  padding-bottom: 48rpx;
+  border-top-left-radius: 32rpx;
+  border-top-right-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.nav-sheet-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 24rpx;
+}
+
+.nav-sheet-title {
+  font-size: 30rpx;
+  font-weight: bold;
+  color: var(--cs-text, #1c2837);
+}
+
+.nav-sheet-done {
+  font-size: 26rpx;
+  color: var(--cs-accent, #2f6bff);
+}
+
+.nav-sheet-body {
+  max-height: 840rpx;
+}
+
+.nav-sheet-item {
+  flex-direction: row;
+  align-items: center;
+  padding: 24rpx;
+  margin-bottom: 16rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.nav-sheet-item-on {
+  border-color: var(--cs-accent, #2f6bff);
+  background-color: var(--cs-bg, #f5f8ff);
+}
+
+.nav-sheet-swatch {
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 1998rpx;
+  margin-right: 20rpx;
+}
+
+.nav-sheet-name {
+  flex: 1;
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+}
+
+.nav-sheet-check {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 28rpx;
+}
+
+.app-material-chips {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+/* composer 静态占位：应用交互区由 detail 页面挂载真实组件，这里仅用于未挂载时的展示。 */
+.app-material-composer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 24rpx 28rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-border, #e5e7eb);
+  border-radius: 20rpx;
+}
+
+.app-material-composer-text {
+  flex: 1;
+  font-size: 26rpx;
+  color: var(--cs-muted, #9ca3af);
+}
+
+.app-material-composer-btn {
+  padding: 12rpx 28rpx;
+  border-radius: 16rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.app-material-composer-btn-text {
+  font-size: 24rpx;
+  color: #ffffff;
+}
+
+/* works 封面占位：与 PC 端保持一致的方形网格。 */
+.app-material-grid {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.app-material-thumb {
+  width: 30%;
+  margin-right: 3%;
+  margin-bottom: 16rpx;
+  aspect-ratio: 1;
+  border-radius: 16rpx;
+  background-color: #eef2f8;
+}
+
+.app-material-thumb--img {
+  overflow: hidden;
+}
+
+.app-material-cover {
+  width: 100%;
+  height: 100%;
+}
+
+.app-material-video {
+  background-color: #0f172a;
+}
+
+.app-material-empty {
+  padding: 24rpx 0;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.app-material-chip {
+  margin-right: 16rpx;
+  margin-bottom: 16rpx;
+  padding: 16rpx 28rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: #e2e8f0;
+  background-color: #ffffff;
+}
+
+.app-material-chip-text {
+  color: #475569;
+  font-size: 26rpx;
+}
+
+</style>

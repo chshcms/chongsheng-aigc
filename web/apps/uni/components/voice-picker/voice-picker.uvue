@@ -1,0 +1,397 @@
+<template>
+  <view class="vp">
+    <view class="vp-field" @click="open">
+      <view class="vp-field-main">
+        <text class="vp-value">{{ selectedLabel() }}</text>
+        <text v-if="selectedMeta() != ''" class="vp-field-meta">{{ selectedMeta() }}</text>
+      </view>
+      <text class="vp-caret">▾</text>
+    </view>
+
+    <view v-if="panel" class="vp-mask" @click="close" @touchmove.stop="noop"></view>
+    <view v-if="panel" class="vp-panel" @touchmove.stop="noop">
+      <view class="vp-head">
+        <text class="vp-title">{{ tr(title) }}</text>
+        <text class="vp-done" @click="close">{{ tr('完成') }}</text>
+      </view>
+      <scroll-view class="vp-body" :scroll-y="true">
+        <view
+          v-for="(item, i) in options"
+          :key="i"
+          :class="['vp-item', value == item.value ? 'vp-item-on' : '']"
+          @click="pick(item)"
+        >
+          <view class="vp-item-body">
+            <view class="vp-name-row">
+              <text class="vp-item-name">{{ tr('' + item.label) }}</text>
+              <text v-if="itemMeta(item) != ''" class="vp-item-meta">{{ itemMeta(item) }}</text>
+            </view>
+            <text v-if="itemDesc(item) != ''" class="vp-item-desc">{{ itemDesc(item) }}</text>
+            <view v-if="item.tags != null && item.tags.length > 0" class="vp-tags">
+              <text v-for="(tag, ti) in item.tags" :key="ti" class="vp-tag">{{ tr('' + tag) }}</text>
+            </view>
+          </view>
+          <view class="vp-side">
+            <view :class="['vp-play', previewing == item.value ? 'vp-play-busy' : '']" @click.stop="preview(item)">
+              <text class="vp-play-glyph">{{ previewGlyph(item) }}</text>
+              <text class="vp-play-text">{{ previewText(item) }}</text>
+            </view>
+            <text v-if="value == item.value" class="vp-check">✓</text>
+          </view>
+        </view>
+        <text v-if="options.length == 0" class="vp-empty">{{ tr('暂无可用音色') }}</text>
+      </scroll-view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { previewSpeech } from '../../utils/api.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { fileUrl, toast } from '../../utils/util.uts'
+import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
+
+// 音色选择：点击字段弹出底部选择面板，展示名称、备注、性别/年龄等并支持试听。
+export default {
+  props: {
+    value: { type: String, default: '' },
+    options: { type: Array, default: function () { return [] } },
+    title: { type: String, default: '选择音色' },
+    // 试听使用的语音模型，格式 providerKey::model；为空时由后端选择默认模型。
+    ttsModel: { type: String, default: '' },
+  },
+  emits: ['change'],
+  data() {
+    return {
+      panel: false,
+      // 正在合成试听音频的音色值。
+      previewing: '',
+      // 正在播放试听的音色值。
+      playing: '',
+      audio: null as any,
+      // 试听音频按音色缓存，避免重复合成产生费用。
+      sampleCache: {} as any,
+    }
+  },
+  watch: {
+    panel: function (value: any) {
+      if (value) lockPageScroll()
+      else unlockPageScroll()
+    },
+  },
+  unmounted() {
+    if (this.panel) unlockPageScroll()
+    this.stopPlay()
+    if (this.audio != null) {
+      this.audio.destroy()
+      this.audio = null
+    }
+  },
+  methods: {
+    tr(text: string): string {
+      return translate(text)
+    },
+    noop() {},
+    findSelected(): any {
+      for (var i = 0; i < this.options.length; i++) {
+        if (this.options[i].value == this.value) return this.options[i]
+      }
+      return null
+    },
+    selectedLabel(): string {
+      const item = this.findSelected()
+      if (item != null) return translate('' + item.label)
+      return translate('选择音色')
+    },
+    selectedMeta(): string {
+      const item = this.findSelected()
+      return item != null ? this.itemMeta(item) : ''
+    },
+    // 备注：兼容后端 description 与历史 desc 字段。
+    itemDesc(item: any): string {
+      if (item == null) return ''
+      if (item.description != null && '' + item.description != '') return translate('' + item.description)
+      if (item.desc != null && '' + item.desc != '') return translate('' + item.desc)
+      return ''
+    },
+    // 性别 / 年龄 / 语言合并展示。
+    itemMeta(item: any): string {
+      if (item == null) return ''
+      const parts: string[] = []
+      if (item.age != null && '' + item.age != '') parts.push(translate('' + item.age))
+      if (item.gender != null && '' + item.gender != '') parts.push(translate('' + item.gender))
+      if (item.language != null && '' + item.language != '') parts.push('' + item.language)
+      var out = ''
+      for (var i = 0; i < parts.length; i++) {
+        if (out != '') out += ' · '
+        out += parts[i]
+      }
+      return out
+    },
+    previewGlyph(item: any): string {
+      if (this.previewing == item.value) return '…'
+      if (this.playing == item.value) return '❚❚'
+      return '▶'
+    },
+    previewText(item: any): string {
+      if (this.previewing == item.value) return translate('合成中')
+      if (this.playing == item.value) return translate('停止')
+      return translate('试听')
+    },
+    open() {
+      this.panel = true
+    },
+    close() {
+      this.panel = false
+      this.stopPlay()
+    },
+    pick(item: any) {
+      this.panel = false
+      this.stopPlay()
+      if (item == null) return
+      if (item.value != this.value) this.$emit('change', '' + item.value)
+    },
+    // 试听：首次点击合成一段短文本，之后直接播放缓存。
+    async preview(item: any) {
+      if (item == null || this.previewing != '') return
+      if (this.playing == item.value) {
+        this.stopPlay()
+        return
+      }
+      const cached = this.sampleCache[item.value]
+      if (cached != null && '' + cached != '') {
+        this.playUrl('' + cached, '' + item.value)
+        return
+      }
+      this.previewing = item.value
+      try {
+        const text = '你好，我是' + (item.label != null ? '' + item.label : '') + '，很高兴为你服务。'
+        const payload: any = { text: text, voice: item.value, format: 'mp3' }
+        const parts = ('' + this.ttsModel).split('::')
+        if (parts.length > 1) {
+          payload.providerKey = parts[0]
+          payload.model = parts[1]
+        }
+        const asset = await previewSpeech(payload)
+        if (asset == null || asset.url == null || '' + asset.url == '') {
+          throw new Error(translate('试听合成失败'))
+        }
+        this.sampleCache[item.value] = '' + asset.url
+        this.playUrl('' + asset.url, '' + item.value)
+      } catch (e) {
+        toast((e as Error).message)
+      } finally {
+        this.previewing = ''
+      }
+    },
+    ensureAudio() {
+      if (this.audio != null) return
+      const ctx: any = uni.createInnerAudioContext()
+      const self: any = this
+      ctx.onEnded(function () {
+        self.playing = ''
+      })
+      ctx.onError(function () {
+        self.playing = ''
+        toast(translate('音频播放失败'))
+      })
+      this.audio = ctx
+    },
+    playUrl(url: string, voiceValue: string) {
+      const src = fileUrl(url)
+      if (src == '') return
+      this.ensureAudio()
+      this.audio.stop()
+      this.audio.src = src
+      this.audio.play()
+      this.playing = voiceValue
+    },
+    stopPlay() {
+      if (this.audio != null) this.audio.stop()
+      this.playing = ''
+    },
+  },
+}
+</script>
+
+<style>
+.vp-field {
+  flex-direction: row;
+  align-items: center;
+  padding: 20rpx 24rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.vp-field-main {
+  flex: 1;
+}
+
+.vp-value {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.vp-field-meta {
+  margin-top: 4rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.vp-caret {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.vp-mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background-color: rgba(15, 23, 42, 0.35);
+  z-index: 900;
+}
+
+.vp-panel {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 72vh;
+  border-top-left-radius: 32rpx;
+  border-top-right-radius: 32rpx;
+  z-index: 901;
+  padding-bottom: 24rpx;
+  max-width: 960rpx;
+  margin-left: auto;
+  margin-right: auto;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.vp-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28rpx 32rpx 20rpx;
+}
+
+.vp-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+.vp-done {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 26rpx;
+}
+
+.vp-body {
+  max-height: 60vh;
+}
+
+.vp-item {
+  flex-direction: row;
+  align-items: center;
+  padding: 24rpx 32rpx;
+}
+
+.vp-item-on {
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.vp-item-body {
+  flex: 1;
+  margin-right: 20rpx;
+}
+
+.vp-name-row {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.vp-item-name {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.vp-item-meta {
+  margin-left: 14rpx;
+  padding: 2rpx 12rpx;
+  border-radius: 8rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+  background-color: var(--cs-surface-soft, #f1f5f9);
+}
+
+.vp-item-desc {
+  margin-top: 6rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.vp-tags {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: 8rpx;
+}
+
+.vp-tag {
+  margin-right: 10rpx;
+  margin-top: 6rpx;
+  padding: 2rpx 12rpx;
+  border-radius: 8rpx;
+  color: var(--cs-accent, #2f6bff);
+  font-size: 20rpx;
+  background-color: var(--cs-accent-soft, #eef3ff);
+}
+
+.vp-side {
+  align-items: center;
+}
+
+.vp-play {
+  flex-direction: row;
+  align-items: center;
+  padding: 8rpx 18rpx;
+  border-radius: 24rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-accent, #2f6bff);
+  background-color: var(--cs-accent-soft, #eef3ff);
+}
+
+.vp-play-busy {
+  opacity: 0.6;
+}
+
+.vp-play-glyph {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 20rpx;
+}
+
+.vp-play-text {
+  margin-left: 8rpx;
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+}
+
+.vp-check {
+  margin-top: 10rpx;
+  color: var(--cs-accent, #2f6bff);
+  font-size: 28rpx;
+}
+
+.vp-empty {
+  padding: 60rpx 0;
+  text-align: center;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+</style>

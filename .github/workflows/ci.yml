@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: true
+          cache-dependency-path: server/go.sum
+      - run: go mod download
+      - run: go vet ./...
+      - run: go test ./... -race -coverprofile=cover.out
+      - run: go build -trimpath -ldflags "-s -w" -o bin/server ./cmd/server
+      - run: go build -trimpath -ldflags "-s -w" -o bin/csctl ./cmd/csctl
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test -- --run
+      - run: VITE_PORTAL=platform pnpm build:admin
+      - run: VITE_PORTAL=tenant pnpm build:admin

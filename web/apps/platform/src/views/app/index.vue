@@ -1,0 +1,1169 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { appApi, type AppPayload, type AppStats, type AppVersion, type AppView } from '@cs/api-sdk'
+import { useIsMobile } from '@/composables/useResponsive'
+import TableActions from '@/components/TableActions.vue'
+
+const isMobile = useIsMobile()
+const loading = ref(false)
+const apps = ref<AppView[]>([])
+const stats = ref<Record<string, AppStats>>({})
+
+// 零售价配置：应用信息只读，仅允许调整售卖给站点的价格。
+const priceDialog = ref(false)
+const priceTarget = ref<AppView | null>(null)
+const priceValue = ref(0)
+const submitting = ref(false)
+
+async function load() {
+  loading.value = true
+  try {
+    const [list, statList] = await Promise.all([appApi.list(), appApi.stats()])
+    apps.value = list
+    stats.value = Object.fromEntries(statList.map((item) => [item.appId, item]))
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+// 来源展示文案与配色：接口返回 official/private/builtin/market。
+const SOURCE_LABELS: Record<string, string> = {
+  official: '官方',
+  private: '自建',
+  builtin: '内置',
+  market: '应用市场',
+}
+const SOURCE_TYPES: Record<string, 'primary' | 'success' | 'info' | 'warning' | 'danger'> = {
+  official: 'primary',
+  private: 'success',
+  builtin: 'info',
+  market: 'warning',
+}
+function sourceLabel(source: string) {
+  return SOURCE_LABELS[source] || source || '-'
+}
+function sourceType(source: string) {
+  return SOURCE_TYPES[source] || 'info'
+}
+
+function openPrice(row: AppView) {
+  priceTarget.value = row
+  priceValue.value = row.price || 0
+  priceDialog.value = true
+}
+
+// 新增/编辑应用弹窗：平台自建应用可完整编辑，官方与内置应用只允许改售价。
+const editorVisible = ref(false)
+const editorSaving = ref(false)
+const editorTarget = ref<AppView | null>(null)
+const editorForm = reactive({
+  code: '',
+  name: '',
+  icon: '',
+  category: '',
+  summary: '',
+  description: '',
+  author: '',
+  version: '1.0.0',
+  entryPath: '',
+})
+
+interface ManifestMenuRow {
+  key: string
+  title: string
+  path: string
+  icon: string
+  permission: string
+}
+interface ManifestMaterialRow {
+  type: string
+  label: string
+  group: string
+}
+
+// 插件清单可视化表单：非技术用户按字段填写，未知字段保存在 extra 中原样带回。
+const manifestForm = reactive({
+  runtime: 'none',
+  baseUrl: '',
+  entry: '',
+  healthPath: '/healthz',
+  timeoutSeconds: 5,
+  dailyQuota: 0,
+  command: '',
+  argsText: '',
+  slotsText: '',
+  permissionsText: '',
+  menus: [] as ManifestMenuRow[],
+  materials: [] as ManifestMaterialRow[],
+  extra: {} as Record<string, unknown>,
+})
+const manifestError = ref('')
+
+function resetManifestForm() {
+  Object.assign(manifestForm, {
+    runtime: 'none',
+    baseUrl: '',
+    entry: '',
+    healthPath: '/healthz',
+    timeoutSeconds: 5,
+    dailyQuota: 0,
+    command: '',
+    argsText: '',
+    slotsText: '',
+    permissionsText: '',
+    menus: [],
+    materials: [],
+    extra: {},
+  })
+}
+
+function splitLines(text: string) {
+  return text
+    .split(/[\n,，]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function fillManifestForm(manifest?: Record<string, unknown> | null) {
+  resetManifestForm()
+  if (!manifest) return
+  const {
+    runtime,
+    baseUrl,
+    entry,
+    healthPath,
+    timeoutSeconds,
+    dailyQuota,
+    command,
+    args,
+    slots,
+    permissions,
+    menus,
+    materials,
+    ...rest
+  } = manifest as Record<string, unknown>
+  // 已废弃字段不再回填，避免保存时又写回清单。
+  delete rest.workDir
+  delete rest.routePrefix
+  delete rest.entryPath
+  manifestForm.runtime = typeof runtime === 'string' && runtime ? runtime : 'none'
+  manifestForm.baseUrl = typeof baseUrl === 'string' ? baseUrl : ''
+  manifestForm.entry = typeof entry === 'string' ? entry : ''
+  manifestForm.healthPath = typeof healthPath === 'string' && healthPath ? healthPath : '/healthz'
+  manifestForm.timeoutSeconds = Number(timeoutSeconds) > 0 ? Number(timeoutSeconds) : 5
+  manifestForm.dailyQuota = Number(dailyQuota) > 0 ? Number(dailyQuota) : 0
+  manifestForm.command = typeof command === 'string' ? command : ''
+  manifestForm.argsText = Array.isArray(args) ? args.join('\n') : ''
+  manifestForm.slotsText = Array.isArray(slots) ? slots.join('\n') : ''
+  manifestForm.permissionsText = Array.isArray(permissions) ? permissions.join('\n') : ''
+  manifestForm.menus = Array.isArray(menus)
+    ? menus.map((item) => {
+        const menu = (item || {}) as Record<string, unknown>
+        return {
+          key: String(menu.key ?? ''),
+          title: String(menu.title ?? ''),
+          path: String(menu.path ?? ''),
+          icon: String(menu.icon ?? ''),
+          permission: String(menu.permission ?? ''),
+        }
+      })
+    : []
+  manifestForm.materials = Array.isArray(materials)
+    ? materials.map((item) => {
+        const material = (item || {}) as Record<string, unknown>
+        return {
+          type: String(material.type ?? ''),
+          label: String(material.label ?? ''),
+          group: String(material.group ?? ''),
+        }
+      })
+    : []
+  // 保留表单未覆盖的扩展字段，避免编辑时丢失。
+  manifestForm.extra = rest
+}
+
+function addMenuRow() {
+  manifestForm.menus.push({ key: '', title: '', path: '', icon: '', permission: '' })
+}
+function removeMenuRow(index: number) {
+  manifestForm.menus.splice(index, 1)
+}
+function addMaterialRow() {
+  manifestForm.materials.push({ type: '', label: '', group: '' })
+}
+function removeMaterialRow(index: number) {
+  manifestForm.materials.splice(index, 1)
+}
+
+// 将表单组装为 manifest；空值不写入，避免产生无意义字段。
+function buildManifest(): Record<string, unknown> {
+  const manifest: Record<string, unknown> = { ...manifestForm.extra }
+  // 废弃字段一律不写入。
+  delete manifest.workDir
+  delete manifest.routePrefix
+  delete manifest.entryPath
+  const runtime = manifestForm.runtime || 'none'
+  manifest.runtime = runtime
+
+  const entry = manifestForm.entry.trim()
+  if (entry) manifest.entry = entry
+  else delete manifest.entry
+
+  if (runtime === 'none') {
+    delete manifest.baseUrl
+    delete manifest.healthPath
+    delete manifest.timeoutSeconds
+    delete manifest.command
+    delete manifest.args
+  } else if (runtime === 'process') {
+    // 子进程由平台托管：端口自动分配，无需 baseUrl；启动目录由宿主按存储根推导。
+    delete manifest.baseUrl
+    manifest.healthPath = manifestForm.healthPath.trim() || '/healthz'
+    manifest.timeoutSeconds = Number(manifestForm.timeoutSeconds) || 5
+    manifest.command = manifestForm.command.trim()
+    const args = splitLines(manifestForm.argsText)
+    if (args.length) manifest.args = args
+    else delete manifest.args
+  } else {
+    manifest.baseUrl = manifestForm.baseUrl.trim()
+    manifest.healthPath = manifestForm.healthPath.trim() || '/healthz'
+    manifest.timeoutSeconds = Number(manifestForm.timeoutSeconds) || 5
+    delete manifest.command
+    delete manifest.args
+  }
+
+  const menus = manifestForm.menus
+    .map((item) => ({
+      key: item.key.trim(),
+      title: item.title.trim(),
+      path: item.path.trim(),
+      icon: item.icon.trim(),
+      permission: item.permission.trim(),
+    }))
+    .filter((item) => item.key || item.title || item.path)
+  if (menus.length) manifest.menus = menus
+  else delete manifest.menus
+
+  const materials = manifestForm.materials
+    .map((item) => ({ type: item.type.trim(), label: item.label.trim(), group: item.group.trim() }))
+    .filter((item) => item.type || item.label)
+  if (materials.length) manifest.materials = materials
+  else delete manifest.materials
+
+  const slots = splitLines(manifestForm.slotsText)
+  if (slots.length) manifest.slots = slots
+  else delete manifest.slots
+
+  const permissions = splitLines(manifestForm.permissionsText)
+  if (permissions.length) manifest.permissions = permissions
+  else delete manifest.permissions
+
+  if (Number(manifestForm.dailyQuota) > 0) manifest.dailyQuota = Number(manifestForm.dailyQuota)
+  else delete manifest.dailyQuota
+
+  return manifest
+}
+
+// 校验可视化表单；返回错误文案，空串表示通过。
+function validateManifestForm(): string {
+  if (!['none', 'internal', 'http', 'process'].includes(manifestForm.runtime)) {
+    return '请选择运行方式'
+  }
+  if (manifestForm.runtime === 'internal' || manifestForm.runtime === 'http') {
+    const baseUrl = manifestForm.baseUrl.trim()
+    if (!baseUrl) return '内部服务、外部服务必须填写服务地址（baseUrl）'
+    if (!/^https?:\/\//i.test(baseUrl)) return '服务地址需以 http:// 或 https:// 开头'
+  }
+  if (manifestForm.runtime === 'process' && !manifestForm.command.trim()) {
+    return '宿主子进程应用必须填写启动命令（command）'
+  }
+  const entry = manifestForm.entry.trim()
+  if (entry && !/^https?:\/\//i.test(entry) && !entry.startsWith('/')) {
+    return '前端模块入口需为 http(s) 地址或以 / 开头的路径'
+  }
+  const keys = new Set<string>()
+  for (const menu of manifestForm.menus) {
+    if (!menu.key.trim() && !menu.title.trim() && !menu.path.trim()) continue
+    if (!menu.key.trim() || !menu.title.trim() || !menu.path.trim()) {
+      return '菜单需要同时填写标识、标题与路径'
+    }
+    if (!menu.path.trim().startsWith('/')) return `菜单「${menu.title.trim()}」的路径需以 / 开头`
+    if (keys.has(menu.key.trim())) return `菜单标识重复：${menu.key.trim()}`
+    keys.add(menu.key.trim())
+  }
+  for (const material of manifestForm.materials) {
+    if (!material.type.trim() && !material.label.trim()) continue
+    if (!material.type.trim() || !material.label.trim()) {
+      return '装修物料需要同时填写类型（type）与名称（label）'
+    }
+  }
+  for (const code of splitLines(manifestForm.permissionsText)) {
+    if (/\s/.test(code)) return `权限码不能包含空格：${code}`
+  }
+  return ''
+}
+
+// 只读预览：便于核对最终写入的清单内容。
+const manifestPreview = computed(() => JSON.stringify(buildManifest(), null, 2))
+
+// 插件清单仅对本地私有应用开放；新建应用默认按私有应用创建。
+const showManifest = computed(() => {
+  const target = editorTarget.value
+  if (!target) return true
+  return target.source === 'private' || target.editable === true
+})
+
+function isEditableRow(row: AppView) {
+  return row.source === 'private' || row.editable === true
+}
+
+function openEditor(row?: AppView) {
+  editorTarget.value = row || null
+  Object.assign(editorForm, {
+    code: row?.code || '',
+    name: row?.name || '',
+    icon: row?.icon || '',
+    category: row?.category || '',
+    summary: row?.summary || '',
+    description: row?.description || '',
+    author: row?.author || '',
+    version: row?.version || '1.0.0',
+    entryPath: row?.entryPath || '',
+  })
+  // 编辑时回显已有清单到可视化表单。
+  fillManifestForm(row?.manifest)
+  manifestError.value = ''
+  editorVisible.value = true
+}
+
+async function submitEditor() {
+  if (editorSaving.value) return
+  if (!editorForm.code.trim() || !editorForm.name.trim()) {
+    ElMessage.warning('请填写应用标识与应用名称')
+    return
+  }
+  const target = editorTarget.value
+  let manifest: Record<string, unknown> = {}
+  if (showManifest.value) {
+    const message = validateManifestForm()
+    if (message) {
+      manifestError.value = message
+      ElMessage.warning(message)
+      return
+    }
+    manifestError.value = ''
+    manifest = buildManifest()
+  } else if (target?.manifest) {
+    // 非可编辑应用不会展示清单区域，保存时原样带回避免覆盖。
+    manifest = target.manifest
+  }
+  const payload: AppPayload = {
+    ...editorForm,
+    source: target?.source || 'private',
+    status: target?.status || 'offline',
+    wholesalePrice: target?.wholesalePrice ?? 0,
+    price: target?.price ?? 0,
+    settingsSchema: target?.settingsSchema || [],
+    manifest,
+  }
+  editorSaving.value = true
+  try {
+    await appApi.save(payload, target?.id)
+    ElMessage.success(target ? '应用已更新' : '应用已创建')
+    editorVisible.value = false
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+  } finally {
+    editorSaving.value = false
+  }
+}
+
+const importVisible = ref(false)
+const importFile = ref<File | null>(null)
+const importing = ref(false)
+
+function openImport() {
+  importFile.value = null
+  importVisible.value = true
+}
+
+function onPackageFile(file: { raw?: File }) {
+  importFile.value = file.raw ?? null
+}
+
+async function submitImport() {
+  if (!importFile.value) {
+    ElMessage.warning('请选择 zip 应用包')
+    return
+  }
+  importing.value = true
+  try {
+    const res = await appApi.importZip(importFile.value)
+    ElMessage.success(res.action === 'created' ? '应用已导入' : '应用已升级')
+    importVisible.value = false
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '导入失败')
+  } finally {
+    importing.value = false
+  }
+}
+
+async function savePrice() {
+  const row = priceTarget.value
+  if (!row) return
+  submitting.value = true
+  try {
+    await appApi.save(
+      {
+        code: row.code,
+        name: row.name,
+        icon: row.icon,
+        category: row.category,
+        source: row.source,
+        summary: row.summary,
+        description: row.description,
+        author: row.author,
+        version: row.version,
+        status: row.status,
+        wholesalePrice: row.wholesalePrice,
+        price: Number(priceValue.value) || 0,
+        entryPath: row.entryPath,
+        entitled: row.entitled,
+        entitleReason: row.entitleReason,
+        settingsSchema: row.settingsSchema,
+        manifest: row.manifest,
+      },
+      row.id,
+    )
+    ElMessage.success('零售价已保存')
+    priceDialog.value = false
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function toggleStatus(row: AppView) {
+  const next = row.status === 'published' ? 'offline' : 'published'
+  if (next === 'published' && !row.licensed) {
+    ElMessage.warning('平台尚未获得该应用授权，请先在应用商城购买')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      next === 'published'
+        ? `确认上架应用「${row.name}」？上架后站点可安装并使用该应用。`
+        : `确认下架应用「${row.name}」？下架后站点将无法安装或启用该应用。`,
+      next === 'published' ? '上架应用' : '下架应用',
+      { type: 'warning' },
+    )
+    await appApi.save(
+      {
+        name: row.name,
+        code: row.code,
+        icon: row.icon,
+        category: row.category,
+        source: row.source,
+        summary: row.summary,
+        description: row.description,
+        author: row.author,
+        version: row.version,
+        status: next,
+        wholesalePrice: row.wholesalePrice,
+        price: row.price,
+        entryPath: row.entryPath,
+        settingsSchema: row.settingsSchema,
+        manifest: row.manifest,
+      },
+      row.id,
+    )
+    ElMessage.success(next === 'published' ? '已上架' : '已下架')
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '操作失败')
+  }
+}
+
+// 升级官方应用到官方目录中的最新版本。
+async function upgradeApp(row: AppView) {
+  try {
+    await ElMessageBox.confirm(
+      `确认将「${row.name}」从 ${row.version} 升级到 ${row.latestVersion}？`,
+      '升级应用',
+      { type: 'info' },
+    )
+    await appApi.upgrade(row.id)
+    ElMessage.success('已升级到最新版本')
+    await load()
+  } catch (err) {
+    if (err instanceof Error) ElMessage.error(err.message)
+  }
+}
+
+async function remove(row: AppView) {
+  try {
+    await ElMessageBox.confirm(`确认删除应用「${row.name}」？租户已安装的记录将保留。`, '删除应用', {
+      type: 'warning',
+    })
+    await appApi.remove(row.id)
+    ElMessage.success('已删除')
+    await load()
+  } catch (err) {
+    if (err instanceof Error) ElMessage.error(err.message)
+  }
+}
+
+// 彻底卸载：停止插件进程，删除安装文件、平台授权与所有站点的安装/授权记录，不可恢复。
+async function purge(row: AppView) {
+  try {
+    await ElMessageBox.confirm(
+      `彻底卸载「${row.name}」将停止插件进程，并删除安装文件、平台授权和所有站点的安装/授权记录，且不可恢复。确认继续？`,
+      '彻底卸载应用',
+      { type: 'warning', confirmButtonText: '彻底卸载' },
+    )
+    await appApi.purge(row.id)
+    ElMessage.success('已彻底卸载')
+    await load()
+  } catch (err) {
+    if (err instanceof Error) ElMessage.error(err.message)
+  }
+}
+
+// 版本历史：展示后端保存的版本快照，支持回滚到指定版本。
+const versionVisible = ref(false)
+const versionLoading = ref(false)
+const versionTarget = ref<AppView | null>(null)
+const versions = ref<AppVersion[]>([])
+const expandedVersions = ref<string[]>([])
+const rollbackingId = ref('')
+
+function formatTime(value?: string) {
+  if (!value) return '—'
+  return new Date(value).toLocaleString('zh-CN', { hour12: false })
+}
+
+// 版本快照中的 manifest 以缩进 JSON 展示，便于核对运行配置。
+function formatManifest(manifest?: Record<string, unknown>) {
+  return JSON.stringify(manifest ?? {}, null, 2)
+}
+
+function openVersions(row: AppView) {
+  versionTarget.value = row
+  versions.value = []
+  expandedVersions.value = []
+  versionVisible.value = true
+  void loadVersions(row.id)
+}
+
+async function loadVersions(appId: string) {
+  versionLoading.value = true
+  try {
+    versions.value = await appApi.versions(appId)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '版本加载失败')
+  } finally {
+    versionLoading.value = false
+  }
+}
+
+// 回滚只覆盖版本内容、入口、清单与配置 schema，价格与授权保持不变。
+async function rollbackVersion(version: AppVersion) {
+  const target = versionTarget.value
+  if (!target || rollbackingId.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确认将「${target.name}」回滚到版本 ${version.version}？回滚只覆盖版本内容、入口、清单与配置 schema，不影响价格与授权。`,
+      '回滚版本',
+      { type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  rollbackingId.value = version.id
+  try {
+    await appApi.rollbackVersion(target.id, version.id)
+    ElMessage.success(`已回滚到版本 ${version.version}`)
+    await Promise.all([loadVersions(target.id), load()])
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '回滚失败')
+  } finally {
+    rollbackingId.value = ''
+  }
+}
+
+onMounted(() => {
+  void load()
+})
+</script>
+
+<template>
+  <div>
+    <div class="toolbar">
+      <div>
+        <h2>应用列表</h2>
+        <p class="sub">已开通与平台自建的应用；可设置站点零售价、上下架与导出，站点按授权自助安装。</p>
+      </div>
+      <div class="actions">
+        <el-button @click="openImport">导入应用包</el-button>
+        <el-button type="primary" @click="openEditor()">新增应用</el-button>
+      </div>
+    </div>
+
+    <el-table v-loading="loading" :data="apps" stripe>
+      <el-table-column label="应用" min-width="220">
+        <template #default="{ row }">
+          <div class="app-cell">
+            <div class="icon">
+              <el-icon><component :is="row.icon || 'Grid'" /></el-icon>
+            </div>
+            <div>
+              <div class="name">{{ row.name }}</div>
+              <div class="muted">{{ row.code }}</div>
+            </div>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column prop="category" label="分类" width="100" />
+      <el-table-column label="来源" width="100">
+        <template #default="{ row }">
+          <el-tag size="small" effect="plain" :type="sourceType(row.source)">{{ sourceLabel(row.source) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="version" label="版本" width="90" />
+      <el-table-column label="最新版本" width="110">
+        <template #default="{ row }">
+          <span v-if="row.latestVersion" :class="row.upgradable ? 'upgrade' : 'muted'">
+            {{ row.latestVersion }}
+          </span>
+          <span v-else class="muted">-</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="平台授权" width="110">
+        <template #default="{ row }">
+          <el-tag :type="row.licensed ? 'success' : 'info'" size="small" effect="plain">
+            {{ row.licensed ? '已获得' : '未购买' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="采购价" width="100">
+        <template #default="{ row }">
+          <span class="muted">{{ row.wholesalePrice > 0 ? `¥${row.wholesalePrice}` : '免费' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="零售价" width="110">
+        <template #default="{ row }">
+          <span>{{ row.price > 0 ? `¥${row.price}` : '免费' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="100">
+        <template #default="{ row }">
+          <el-tag :type="row.status === 'published' ? 'success' : 'info'" size="small">
+            {{ row.status === 'published' ? '已上架' : '已下架' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="安装" width="130">
+        <template #default="{ row }">
+          <span class="muted">
+            {{ stats[row.id]?.installs || 0 }} 次 / 启用 {{ stats[row.id]?.enabled || 0 }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column prop="summary" label="简介" min-width="200" show-overflow-tooltip />
+      <el-table-column label="操作" :width="isMobile ? 84 : 340" fixed="right">
+        <template #default="{ row }">
+          <TableActions
+            :actions="[
+              { key: 'edit', label: '编辑', hidden: !isEditableRow(row), onClick: () => openEditor(row) },
+              { key: 'versions', label: '版本', onClick: () => openVersions(row) },
+              { key: 'upgrade', label: '升级', type: 'primary', hidden: !row.upgradable, onClick: () => upgradeApp(row) },
+              { key: 'price', label: '设置零售价', onClick: () => openPrice(row) },
+              { key: 'status', label: row.status === 'published' ? '下架' : '上架', onClick: () => toggleStatus(row) },
+              {
+                key: 'remove',
+                label: '删除',
+                type: 'danger',
+                hidden:
+                  row.status !== 'offline' ||
+                  row.builtin ||
+                  row.source === 'official',
+                onClick: () => remove(row),
+              },
+              {
+                key: 'purge',
+                label: '彻底卸载',
+                type: 'danger',
+                hidden:
+                  row.status !== 'offline' ||
+                  row.builtin ||
+                  row.source === 'official',
+                onClick: () => purge(row),
+              },
+            ]"
+          />
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <el-dialog v-model="priceDialog" title="设置零售价" width="420px">
+      <el-form label-width="110px">
+        <el-form-item label="应用">
+          <span>{{ priceTarget?.name }}</span>
+        </el-form-item>
+        <el-form-item label="零售价（元）">
+          <el-input-number
+            v-model="priceValue"
+            :min="0"
+            :precision="2"
+            :step="10"
+            style="width: 100%"
+          />
+        </el-form-item>
+      </el-form>
+      <p class="price-hint">零售价是站点向平台购买该应用的价格，0 表示免费。</p>
+      <template #footer>
+        <el-button @click="priceDialog = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="savePrice">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="editorVisible"
+      :title="editorTarget ? `编辑应用 · ${editorTarget.name}` : '新增应用'"
+      width="760px"
+      destroy-on-close
+    >
+      <el-form label-position="top" @submit.prevent>
+        <div class="form-section">
+          <h4>基本信息</h4>
+          <div class="form-grid">
+            <el-form-item label="应用标识" required>
+              <el-input v-model="editorForm.code" placeholder="小写字母开头，如 my-plugin" maxlength="64" />
+            </el-form-item>
+            <el-form-item label="应用名称" required>
+              <el-input v-model="editorForm.name" maxlength="64" />
+            </el-form-item>
+            <el-form-item label="图标">
+              <el-input v-model="editorForm.icon" placeholder="Element Plus 图标名，如 Grid" />
+            </el-form-item>
+            <el-form-item label="分类">
+              <el-input v-model="editorForm.category" maxlength="32" />
+            </el-form-item>
+            <el-form-item label="版本">
+              <el-input v-model="editorForm.version" placeholder="1.0.0" />
+            </el-form-item>
+            <el-form-item label="入口路径">
+              <el-input v-model="editorForm.entryPath" placeholder="前端路由或 ESM 入口地址" />
+            </el-form-item>
+            <el-form-item label="作者">
+              <el-input v-model="editorForm.author" maxlength="64" />
+            </el-form-item>
+            <el-form-item label="简介">
+              <el-input v-model="editorForm.summary" maxlength="120" />
+            </el-form-item>
+          </div>
+          <el-form-item label="描述">
+            <el-input v-model="editorForm.description" type="textarea" :rows="3" />
+          </el-form-item>
+        </div>
+
+        <div v-if="showManifest" class="form-section">
+          <h4>插件清单</h4>
+          <el-alert type="info" :closable="false" show-icon class="manifest-tip">
+            按表单填写即可，无需手写 JSON。纯前端应用只需填写前端模块入口；内部服务可填本机/内网地址；外部服务需公网可访问；宿主子进程由平台分配端口并托管启动。
+          </el-alert>
+
+          <el-form-item label="运行方式" required>
+            <el-radio-group v-model="manifestForm.runtime">
+              <el-radio-button value="none">纯前端</el-radio-button>
+              <el-radio-button value="internal">内部服务</el-radio-button>
+              <el-radio-button value="http">外部服务</el-radio-button>
+              <el-radio-button value="process">宿主子进程</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
+
+          <el-form-item label="前端模块入口（entry）">
+            <el-input v-model="manifestForm.entry" placeholder="https://…/entry.js 或 /plugin.js" />
+          </el-form-item>
+
+          <template v-if="manifestForm.runtime !== 'none'">
+            <el-form-item
+              v-if="manifestForm.runtime !== 'process'"
+              label="服务地址（baseUrl）"
+              required
+            >
+              <el-input v-model="manifestForm.baseUrl" placeholder="https://drama.example.com" />
+              <div v-if="manifestForm.runtime === 'internal'" class="form-hint">
+                内部服务允许填写 127.0.0.1、内网 IP 或内网域名，需保证平台服务可直接访问。
+              </div>
+            </el-form-item>
+            <el-alert
+              v-else
+              type="success"
+              :closable="false"
+              show-icon
+              class="manifest-tip"
+            >
+              子进程由平台托管：端口自动分配并注入环境变量 PORT / CS_PLUGIN_PORT，无需填写服务地址。
+            </el-alert>
+            <div class="manifest-grid">
+              <el-form-item label="健康检查路径">
+                <el-input v-model="manifestForm.healthPath" placeholder="/healthz" />
+              </el-form-item>
+              <el-form-item label="请求超时（秒）">
+                <el-input-number
+                  v-model="manifestForm.timeoutSeconds"
+                  :min="1"
+                  :max="600"
+                  controls-position="right"
+                />
+              </el-form-item>
+            </div>
+          </template>
+
+          <template v-if="manifestForm.runtime === 'process'">
+            <el-form-item label="启动命令（command）" required>
+              <el-input v-model="manifestForm.command" placeholder="如 node server.js" />
+            </el-form-item>
+            <el-form-item label="启动参数（每行一个）">
+              <el-input
+                v-model="manifestForm.argsText"
+                type="textarea"
+                :rows="3"
+                placeholder="--port&#10;8080"
+              />
+            </el-form-item>
+          </template>
+
+          <el-form-item label="菜单（menus）">
+            <div class="manifest-table">
+              <el-table :data="manifestForm.menus" size="small" border empty-text="暂未添加菜单">
+                <el-table-column label="标识" min-width="110">
+                  <template #default="{ row }">
+                    <el-input v-model="row.key" size="small" placeholder="home" />
+                  </template>
+                </el-table-column>
+                <el-table-column label="标题" min-width="110">
+                  <template #default="{ row }">
+                    <el-input v-model="row.title" size="small" placeholder="剧场" />
+                  </template>
+                </el-table-column>
+                <el-table-column label="路径" min-width="130">
+                  <template #default="{ row }">
+                    <el-input v-model="row.path" size="small" placeholder="/drama" />
+                  </template>
+                </el-table-column>
+                <el-table-column label="图标" min-width="100">
+                  <template #default="{ row }">
+                    <el-input v-model="row.icon" size="small" placeholder="VideoPlay" />
+                  </template>
+                </el-table-column>
+                <el-table-column label="权限码" min-width="150">
+                  <template #default="{ row }">
+                    <el-input v-model="row.permission" size="small" placeholder="admin:drama:manage" />
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="70" fixed="right">
+                  <template #default="{ $index }">
+                    <el-button link type="danger" size="small" @click="removeMenuRow($index)">删除</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <el-button size="small" class="manifest-add" @click="addMenuRow">新增菜单</el-button>
+            </div>
+          </el-form-item>
+
+          <div class="manifest-grid">
+            <el-form-item label="页面插槽（每行一个）">
+              <el-input
+                v-model="manifestForm.slotsText"
+                type="textarea"
+                :rows="3"
+                placeholder="site.home.bottom"
+              />
+            </el-form-item>
+            <el-form-item label="权限码（每行一个）">
+              <el-input
+                v-model="manifestForm.permissionsText"
+                type="textarea"
+                :rows="3"
+                placeholder="admin:drama:manage"
+              />
+            </el-form-item>
+          </div>
+
+          <el-form-item label="装修物料（materials）">
+            <div class="manifest-table">
+              <el-table :data="manifestForm.materials" size="small" border empty-text="暂未添加物料">
+                <el-table-column label="类型" min-width="140">
+                  <template #default="{ row }">
+                    <el-input v-model="row.type" size="small" placeholder="drama-list" />
+                  </template>
+                </el-table-column>
+                <el-table-column label="名称" min-width="140">
+                  <template #default="{ row }">
+                    <el-input v-model="row.label" size="small" placeholder="短剧列表" />
+                  </template>
+                </el-table-column>
+                <el-table-column label="分组" min-width="120">
+                  <template #default="{ row }">
+                    <el-input v-model="row.group" size="small" placeholder="插件" />
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="70" fixed="right">
+                  <template #default="{ $index }">
+                    <el-button link type="danger" size="small" @click="removeMaterialRow($index)">删除</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <el-button size="small" class="manifest-add" @click="addMaterialRow">新增物料</el-button>
+            </div>
+          </el-form-item>
+
+          <el-form-item label="每日调用额度（dailyQuota）">
+            <el-input-number v-model="manifestForm.dailyQuota" :min="0" controls-position="right" />
+            <span class="form-hint manifest-inline-hint">0 表示不限制</span>
+          </el-form-item>
+
+          <el-alert
+            v-if="manifestError"
+            type="error"
+            :closable="false"
+            show-icon
+            class="manifest-error"
+            :title="manifestError"
+          />
+
+          <el-collapse class="manifest-preview-toggle">
+            <el-collapse-item title="查看生成的清单（只读）" name="preview">
+              <pre class="manifest-json">{{ manifestPreview }}</pre>
+            </el-collapse-item>
+          </el-collapse>
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="editorVisible = false">取消</el-button>
+        <el-button type="primary" :loading="editorSaving" @click="submitEditor">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="importVisible" title="导入应用包" width="560px">
+      <p class="import-hint">
+        支持 zip 插件包：包内需包含 manifest.json（声明 code / name / version 与运行时），
+        其余文件（子进程二进制、module.mjs、module.css）会解压到存储目录；同 code 应用将按包内版本升级。
+      </p>
+      <el-upload
+        drag
+        :auto-upload="false"
+        :show-file-list="true"
+        :limit="1"
+        accept=".zip"
+        :on-change="onPackageFile"
+      >
+        <div class="el-upload__text">将 zip 包拖到此处，或<em>点击选择</em></div>
+      </el-upload>
+      <template #footer>
+        <el-button @click="importVisible = false">取消</el-button>
+        <el-button type="primary" :loading="importing" @click="submitImport">导入</el-button>
+      </template>
+    </el-dialog>
+
+    <el-drawer
+      v-model="versionVisible"
+      :title="`版本历史 · ${versionTarget?.name || ''}`"
+      :size="isMobile ? '100%' : '560px'"
+    >
+      <div v-loading="versionLoading" class="version-panel">
+        <el-empty v-if="!versionLoading && !versions.length" description="暂无版本记录" />
+        <div v-for="item in versions" :key="item.id" class="version-item">
+          <div class="version-head">
+            <div class="version-main">
+              <el-tag size="small" effect="plain">{{ item.version }}</el-tag>
+              <span class="muted">{{ formatTime(item.createdAt) }}</span>
+            </div>
+            <el-button
+              link
+              type="primary"
+              :loading="rollbackingId === item.id"
+              :disabled="!!rollbackingId && rollbackingId !== item.id"
+              @click="rollbackVersion(item)"
+            >
+              回滚到此版本
+            </el-button>
+          </div>
+          <div class="version-entry">
+            <span class="muted">入口路径</span>
+            <span class="entry">{{ item.entryPath || '—' }}</span>
+          </div>
+          <el-collapse v-model="expandedVersions">
+            <el-collapse-item :name="item.id" :title="'插件清单（manifest）'">
+              <pre class="manifest-json">{{ formatManifest(item.manifest) }}</pre>
+            </el-collapse-item>
+          </el-collapse>
+        </div>
+      </div>
+    </el-drawer>
+  </div>
+</template>
+
+<style scoped>
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+.toolbar h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+.sub {
+  margin: 0;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+}
+.import-hint {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  color: var(--el-text-color-secondary);
+}
+.price-hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--el-text-color-secondary);
+}
+.app-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--el-fill-color-light);
+  font-size: 18px;
+}
+.name {
+  font-weight: 600;
+}
+.muted {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.upgrade {
+  color: var(--el-color-warning);
+  font-weight: 600;
+}
+.form-section + .form-section {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--el-border-color);
+}
+.form-section h4 {
+  margin: 4px 0 10px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+.form-hint {
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+}
+.manifest-tip {
+  margin-bottom: 12px;
+}
+/* 插件清单可视化表单：两列布局，小屏自动单列。 */
+.manifest-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+.manifest-table {
+  width: 100%;
+  overflow-x: auto;
+}
+.manifest-add {
+  margin-top: 8px;
+}
+.manifest-inline-hint {
+  margin-left: 8px;
+}
+.manifest-error {
+  margin-bottom: 12px;
+}
+.manifest-preview-toggle {
+  margin-top: 4px;
+}
+.manifest-preview-toggle :deep(.el-collapse-item__content) {
+  padding-bottom: 0;
+}
+.version-panel {
+  min-height: 160px;
+}
+.version-item {
+  padding: 12px 0;
+  border-bottom: 1px dashed var(--el-border-color-lighter);
+}
+.version-item:last-child {
+  border-bottom: none;
+}
+.version-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.version-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.version-entry {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 4px;
+  font-size: 12px;
+}
+.entry {
+  word-break: break-all;
+}
+/* 版本清单同样使用等宽字体，保留原始换行。 */
+.manifest-json {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.version-item :deep(.el-collapse) {
+  border-bottom: none;
+}
+@media (max-width: 720px) {
+  .form-grid,
+  .manifest-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

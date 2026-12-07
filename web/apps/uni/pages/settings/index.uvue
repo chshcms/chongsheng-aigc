@@ -1,0 +1,680 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="账号设置" />
+    <view class="profile">
+      <view class="avatar-wrap" @click="changeAvatar">
+        <image v-if="avatar != ''" class="avatar-img" :src="avatar" mode="aspectFill" />
+        <view v-else class="avatar"><text class="avatar-text">{{ nickFirst() }}</text></view>
+        <text class="avatar-tip">{{ tr('点击更换头像') }}</text>
+      </view>
+      <text class="nickname">{{ nickname }}</text>
+      <text class="account">{{ accountText() }}</text>
+      <view class="badges">
+        <text class="badge">{{ tr('等级') }} {{ levelText() }}</text>
+        <text class="badge">{{ tr('套餐') }} {{ planText() }}</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('基本资料') }}</text>
+      <text class="label">{{ tr('昵称') }}</text>
+      <view class="row">
+        <input class="input" v-model="nickname" :placeholder="tr('请输入昵称')" maxlength="20" />
+        <view class="save-btn" @click="saveNickname"><text class="save-text">{{ tr('保存') }}</text></view>
+      </view>
+      <text class="label">{{ tr('手机号') }}</text>
+      <text class="value">{{ phoneText() }}</text>
+      <text class="label">{{ tr('邮箱') }}</text>
+      <text class="value">{{ emailText() }}</text>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('账户信息') }}</text>
+      <view class="info-row">
+        <text class="info-label">{{ tr('余额') }}</text>
+        <text class="info-value">¥{{ balanceText() }}</text>
+      </view>
+      <view class="info-row info-row-last">
+        <text class="info-label">{{ tr('注册时间') }}</text>
+        <text class="info-value">{{ createdAtText() }}</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('安全设置') }}</text>
+      <view class="menu-row" @click="openPwd">
+        <text class="menu-label">{{ tr('修改密码') }}</text>
+        <text class="menu-arrow">›</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('快捷入口') }}</text>
+      <view class="shortcut-grid">
+        <view v-for="item in shortcuts" :key="item.path" class="shortcut-card" @click="goShortcut(item)">
+          <view class="shortcut-icon">
+            <text class="shortcut-img cs-icon" :style="shortcutStyle(item)">{{ shortcutGlyph(item) }}</text>
+          </view>
+          <text class="shortcut-label">{{ tr(item.label) }}</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="menu card">
+      <view class="menu-row" @click="goPath('/pages/agreement/index?key=terms')">
+        <text class="menu-label">{{ tr('用户协议') }}</text><text class="menu-arrow">›</text>
+      </view>
+      <view class="menu-row" @click="goPath('/pages/agreement/index?key=privacy')">
+        <text class="menu-label">{{ tr('隐私政策') }}</text><text class="menu-arrow">›</text>
+      </view>
+      <view class="menu-row menu-row-last" @click="goPath('/pages/about/index')">
+        <text class="menu-label">{{ tr('关于我们') }}</text><text class="menu-arrow">›</text>
+      </view>
+    </view>
+
+    <view class="logout" @click="logout">
+      <text class="logout-text">{{ tr('退出登录') }}</text>
+    </view>
+
+    <view v-if="pwdVisible" class="mask" @click="closePwd" @touchmove.stop="noop">
+      <view class="dialog" @click.stop="noop">
+        <view class="dialog-head">
+          <text class="dialog-title">{{ tr('修改密码') }}</text>
+          <text class="dialog-close" @click="closePwd">×</text>
+        </view>
+        <text v-if="needsOldPassword()" class="label">{{ tr('当前密码') }}</text>
+        <input v-if="needsOldPassword()" class="input" v-model="oldPassword" :placeholder="tr('请输入当前密码')" />
+        <text v-else class="pwd-tip">{{ tr('当前账号尚未设置密码，可直接设置新密码。') }}</text>
+        <text class="label">{{ tr('新密码') }}</text>
+        <input class="input" v-model="newPassword" :placeholder="tr('请输入新密码（至少 6 位）')" />
+        <text class="label">{{ tr('确认新密码') }}</text>
+        <input class="input" v-model="confirmPassword" :placeholder="tr('请再次输入新密码')" />
+        <view class="dialog-actions">
+          <view class="dialog-btn dialog-btn-cancel" @click="closePwd">
+            <text class="dialog-btn-cancel-text">{{ tr('取消') }}</text>
+          </view>
+          <view :class="['dialog-btn', 'dialog-btn-ok', saving ? 'dialog-btn-disabled' : '']" @click="savePassword">
+            <text class="dialog-btn-ok-text">{{ saving ? tr('提交中…') : tr('确认修改') }}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { fetchProfile, updateProfile, changePassword, logoutApi, uploadAvatar, wallet } from '../../utils/api.uts'
+import { getToken, saveUser, clearAuth, getStoredUser } from '../../utils/storage.uts'
+import { go, toast, fmtTime, money, fileUrl } from '../../utils/util.uts'
+import { iconGlyph } from '../../utils/icon-font.uts'
+import { getAccent, withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
+
+export default {
+  data() {
+    // 快捷入口图标跟随当前装修主色。
+    const accent = getAccent()
+    return {
+      user: null as any,
+      nickname: '',
+      avatar: '',
+      balance: 0,
+      oldPassword: '',
+      newPassword: '',
+      confirmPassword: '',
+      saving: false,
+      pwdVisible: false,
+      shortcuts: [
+        { label: '资产', path: '/pages/assets/index', icon: 'PictureFilled', color: accent },
+        { label: '任务', path: '/pages/tasks/index', icon: 'List', color: accent },
+        { label: '充值', path: '/pages/recharge/index', icon: 'Wallet', color: accent },
+        { label: '流水', path: '/pages/ledger/index', icon: 'Memo', color: accent },
+        { label: '通知', path: '/pages/notices/index', icon: 'Bell', color: accent },
+        //{ label: '协议', path: '/pages/agreement/index', icon: 'Document', color: accent },
+        { label: '联系', path: '/pages/contact/index', icon: 'Phone', color: accent },
+      ],
+    }
+  },
+  onLoad() {
+    if (getToken() == '') {
+      toast(translate('请先登录'))
+      uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/settings/index') })
+      return
+    }
+    const cached = getStoredUser()
+    if (cached != null) this.applyUser(cached)
+    this.load()
+  },
+  watch: {
+    // 修改密码弹窗打开时锁住页面滚动，关闭后恢复。
+    pwdVisible: function (value: any) {
+      if (value) lockPageScroll()
+      else unlockPageScroll()
+    },
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    applyUser(user: any) {
+      this.user = user
+      this.nickname = user.nickname != null ? '' + user.nickname : ''
+      this.avatar = fileUrl(user.avatar)
+      if (user.walletBalance != null) this.balance = parseFloat('' + user.walletBalance)
+    },
+    async load() {
+      try {
+        const data = await fetchProfile()
+        this.applyUser(data)
+        saveUser(data)
+      } catch (e) {
+        // 使用缓存资料
+      }
+      try {
+        const w = await wallet()
+        if (w != null && w.balance != null) this.balance = parseFloat('' + w.balance)
+      } catch (e) {
+        // 余额加载失败时使用资料中的 walletBalance
+      }
+    },
+    nickFirst(): string {
+      if (this.nickname != '') return this.nickname.substring(0, 1)
+      return translate('我')
+    },
+    accountText(): string {
+      if (this.user == null) return ''
+      if (this.user.phone != null && '' + this.user.phone != '') return '' + this.user.phone
+      if (this.user.email != null && '' + this.user.email != '') return '' + this.user.email
+      return ''
+    },
+    phoneText(): string {
+      if (this.user == null || this.user.phone == null || '' + this.user.phone == '') return translate('未绑定')
+      return '' + this.user.phone
+    },
+    emailText(): string {
+      if (this.user == null || this.user.email == null || '' + this.user.email == '') return translate('未绑定')
+      return '' + this.user.email
+    },
+    levelText(): string {
+      if (this.user == null || this.user.level == null) return translate('普通会员')
+      return '' + this.user.level
+    },
+    planText(): string {
+      if (this.user == null || this.user.planName == null || '' + this.user.planName == '') return translate('未开通')
+      return '' + this.user.planName
+    },
+    balanceText(): string {
+      if (this.balance != null && !isNaN(this.balance)) return money(this.balance)
+      if (this.user != null && this.user.walletBalance != null) return money(this.user.walletBalance)
+      return '0.00'
+    },
+    createdAtText(): string {
+      if (this.user == null || this.user.createdAt == null) return '—'
+      const text = fmtTime('' + this.user.createdAt)
+      if (text == '') return '—'
+      return text
+    },
+    shortcutGlyph(item: any): string {
+      if (item == null) return ''
+      return iconGlyph('' + item.icon)
+    },
+    shortcutStyle(item: any): any {
+      const color = item != null && item.color != null ? '' + item.color : ''
+      return { color: color != '' ? color : '#1c2837' }
+    },
+    goShortcut(item: any) {
+      if (item == null || item.path == null) return
+      go('' + item.path)
+    },
+    openPwd() {
+      this.oldPassword = ''
+      this.newPassword = ''
+      this.confirmPassword = ''
+      this.pwdVisible = true
+    },
+    closePwd() {
+      this.pwdVisible = false
+    },
+    noop() {},
+    changeAvatar() {
+      uni.chooseImage({
+        count: 1,
+        success: async (res: any) => {
+          if (res.tempFilePaths == null || res.tempFilePaths.length == 0) return
+          const file = res.tempFiles != null && res.tempFiles.length > 0 ? res.tempFiles[0] : null
+          if (file != null) {
+            const size = file.size != null ? parseFloat('' + file.size) : 0
+            if (size > 5 * 1024 * 1024) {
+              toast(translate('请选择 5MB 以内的图片'))
+              return
+            }
+            if (file.type != null && ('' + file.type).indexOf('image') < 0) {
+              toast(translate('请选择 5MB 以内的图片'))
+              return
+            }
+          }
+          try {
+            const data = await uploadAvatar('' + res.tempFilePaths[0])
+            const url = data != null && data.url != null ? '' + data.url : ''
+            if (url == '') {
+              toast(translate('上传失败'))
+              return
+            }
+            await updateProfile({ avatar: url })
+            this.avatar = fileUrl(url)
+            if (this.user != null) this.user.avatar = url
+            saveUser(this.user)
+            toast(translate('头像已更新'))
+          } catch (err) {
+            toast((err as Error).message)
+          }
+        },
+      })
+    },
+    async saveNickname() {
+      const value = this.nickname.trim()
+      if (value == '') {
+        toast(translate('昵称不能为空'))
+        return
+      }
+      try {
+        await updateProfile({ nickname: value })
+        if (this.user == null) this.user = {}
+        this.user.nickname = value
+        saveUser(this.user)
+        toast(translate('昵称已更新'))
+      } catch (err) {
+        toast((err as Error).message)
+      }
+    },
+    needsOldPassword(): boolean {
+      return this.user != null && this.user.hasPassword === true
+    },
+    async savePassword() {
+      if (this.saving) return
+      if (this.needsOldPassword() && this.oldPassword == '') {
+        toast(translate('请填写当前密码'))
+        return
+      }
+      if (this.newPassword == '') {
+        toast(translate('请填写新密码'))
+        return
+      }
+      if (this.newPassword.length < 6) {
+        toast(translate('新密码至少 6 位'))
+        return
+      }
+      if (this.newPassword != this.confirmPassword) {
+        toast(translate('两次输入的新密码不一致'))
+        return
+      }
+      this.saving = true
+      try {
+        await changePassword(this.oldPassword, this.newPassword)
+        if (this.user != null) this.user.hasPassword = true
+        this.oldPassword = ''
+        this.newPassword = ''
+        this.confirmPassword = ''
+        this.pwdVisible = false
+        toast(translate('密码修改成功'))
+      } catch (err) {
+        toast((err as Error).message)
+      } finally {
+        this.saving = false
+      }
+    },
+    logout() {
+      uni.showModal({
+        title: translate('退出登录'),
+        content: translate('确定要退出当前账号吗？'),
+        success: async (res: any) => {
+          if (!res.confirm) return
+          try {
+            await logoutApi()
+          } catch (e) {
+            // 忽略退出接口异常
+          }
+          clearAuth()
+          uni.reLaunch({ url: '/pages/index/index' })
+        },
+      })
+    },
+    goPath(path: string) {
+      go(path)
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 32rpx 32rpx 80rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.profile {
+  padding: 44rpx;
+  border-radius: 40rpx;
+  background-image: linear-gradient(135deg, #17306b, var(--cs-accent, #2f6bff));
+  align-items: center;
+}
+
+.avatar-wrap {
+  align-items: center;
+}
+
+.avatar {
+  width: 124rpx;
+  height: 124rpx;
+  border-radius: 1998rpx;
+  background-color: rgba(255, 255, 255, 0.2);
+  align-items: center;
+  justify-content: center;
+}
+
+.avatar-img {
+  width: 124rpx;
+  height: 124rpx;
+  border-radius: 1998rpx;
+}
+
+.avatar-text {
+  color: #ffffff;
+  font-size: 44rpx;
+  font-weight: bold;
+}
+
+.avatar-tip {
+  margin-top: 16rpx;
+  color: rgba(255, 255, 255, 0.66);
+  font-size: 20rpx;
+}
+
+.nickname {
+  margin-top: 20rpx;
+  color: #ffffff;
+  font-size: 36rpx;
+  font-weight: bold;
+}
+
+.account {
+  margin-top: 10rpx;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 22rpx;
+}
+
+.badges {
+  margin-top: 20rpx;
+  flex-direction: row;
+}
+
+.badge {
+  margin-right: 16rpx;
+  padding: 8rpx 20rpx;
+  border-radius: 1998rpx;
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 20rpx;
+}
+
+.card {
+  margin-top: 24rpx;
+  padding: 32rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+}
+
+.section-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.label {
+  margin-top: 26rpx;
+  margin-bottom: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.pwd-tip {
+  margin-top: 26rpx;
+  margin-bottom: 12rpx;
+  padding: 18rpx 22rpx;
+  border-radius: 16rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 32rpx;
+}
+
+.input {
+  height: 84rpx;
+  padding: 0 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.row {
+  flex-direction: row;
+  align-items: center;
+}
+
+.row .input {
+  flex: 1;
+}
+
+.save-btn {
+  margin-left: 16rpx;
+  padding: 20rpx 32rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.save-text {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+  font-weight: bold;
+}
+
+.value {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.info-row {
+  height: 88rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom-width: 2rpx;
+  border-bottom-style: solid;
+  border-bottom-color: var(--cs-line, #f6f8fc);
+}
+
+.info-row-last {
+  border-bottom-width: 0;
+}
+
+.info-label {
+  color: var(--cs-muted, #7a8796);
+  font-size: 26rpx;
+}
+
+.info-value {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.menu {
+  margin-top: 24rpx;
+  padding: 0 32rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.menu-row {
+  height: 96rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom-width: 2rpx;
+  border-bottom-style: solid;
+  border-bottom-color: var(--cs-line, #f6f8fc);
+}
+
+.menu-row-last {
+  border-bottom-width: 0;
+}
+
+.menu-label {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.menu-arrow {
+  color: var(--cs-muted, #7a8796);
+  font-size: 32rpx;
+}
+
+.shortcut-grid {
+  margin-top: 8rpx;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.shortcut-card {
+  width: 33.33%;
+  padding: 24rpx 12rpx;
+  align-items: center;
+}
+
+.shortcut-icon {
+  width: 92rpx;
+  height: 92rpx;
+  border-radius: 24rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  align-items: center;
+  justify-content: center;
+}
+
+.shortcut-img {
+  width: 48rpx;
+  height: 48rpx;
+  font-size: 48rpx;
+  line-height: 48rpx;
+  text-align: center;
+}
+
+.shortcut-label {
+  margin-top: 14rpx;
+  color: var(--cs-text, #1c2837);
+  font-size: 22rpx;
+}
+
+.logout {
+  margin-top: 36rpx;
+  height: 88rpx;
+  border-radius: 24rpx;
+  background-color: var(--cs-surface, #ffffff);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  align-items: center;
+  justify-content: center;
+}
+
+.logout-text {
+  color: #ef4444;
+  font-size: 26rpx;
+}
+
+.mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background-color: rgba(15, 27, 45, 0.55);
+  align-items: center;
+  justify-content: center;
+  padding: 48rpx;
+}
+
+.dialog {
+  width: 100%;
+  padding: 40rpx;
+  border-radius: 36rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.dialog-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dialog-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 34rpx;
+  font-weight: bold;
+}
+
+.dialog-close {
+  color: var(--cs-muted, #7a8796);
+  font-size: 44rpx;
+  line-height: 44rpx;
+}
+
+.dialog-actions {
+  margin-top: 36rpx;
+  flex-direction: row;
+}
+
+.dialog-btn {
+  flex: 1;
+  height: 84rpx;
+  border-radius: 22rpx;
+  align-items: center;
+  justify-content: center;
+}
+
+.dialog-btn-cancel {
+  margin-right: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.dialog-btn-cancel-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 26rpx;
+}
+
+.dialog-btn-ok {
+  background-image: linear-gradient(135deg, var(--cs-accent, #2f6bff), var(--cs-accent, #2f6bff));
+}
+
+.dialog-btn-ok-text {
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: bold;
+}
+
+.dialog-btn-disabled {
+  opacity: 0.6;
+}
+</style>

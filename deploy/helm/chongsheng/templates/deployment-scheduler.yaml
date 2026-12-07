@@ -1,0 +1,40 @@
+{{- if .Values.scheduler.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "chongsheng.fullname" . }}-scheduler
+  labels:
+    {{- include "chongsheng.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scheduler
+spec:
+  replicas: {{ .Values.scheduler.replicas }}
+  selector:
+    matchLabels:
+      {{- include "chongsheng.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: scheduler
+  template:
+    metadata:
+      labels:
+        {{- include "chongsheng.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: scheduler
+    spec:
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: scheduler
+          image: {{ include "chongsheng.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["--role=scheduler"]
+          envFrom:
+            - configMapRef:
+                name: {{ include "chongsheng.fullname" . }}-config
+            {{- if or .Values.existingSecret .Values.secret.create .Values.metrics.token }}
+            - secretRef:
+                name: {{ default (printf "%s-secret" (include "chongsheng.fullname" .)) .Values.existingSecret }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.scheduler.resources | nindent 12 }}
+{{- end }}

@@ -1,0 +1,40 @@
+// 站点 API 基础配置。
+// H5 下按当前访问域名动态拼接，便于用 localhost 或局域网 IP（如 192.168.x.x）联调；
+// 非 H5 环境没有 location，继续使用 localhost。
+function resolveHost(): string {
+  // #ifdef H5
+  if (typeof location != 'undefined' && location.hostname != '') {
+    return location.hostname
+  }
+  // #endif
+  return '192.168.0.29'
+}
+
+const host: string = resolveHost()
+
+//export const API_BASE: string = 'http://' + host + ':8080/api/v1'
+export const API_BASE: string = 'https://y56.cdn.dj92.cc/api/v1'
+
+// 服务端域名，用于补齐接口返回的 /storage/... 文件相对地址。
+//export const API_ORIGIN: string = 'http://' + host + ':8080'
+export const API_ORIGIN: string = 'https://y56.cdn.dj92.cc'
+
+// 站点标识：未显式指定时使用 demo，可通过 ?site=xxx 覆盖并缓存。
+export const DEFAULT_SITE_CODE: string = 'demo'
+
+// 站点网页访问地址，用于生成邀请链接等对外地址。
+export const WEB_BASE: string = 'http://' + host + ':5175'
+
+// wap（uni H5）端访问地址：小程序 / APP 的 web-view 直接加载移动端同名应用页。
+//export const WAP_BASE: string = 'http://' + host + ':5176/h5/'
+export const WAP_BASE: string = 'https://y56.cdn.dj92.cc/h5/'
+
+// 终端类型：uni 端固定读取移动端装修。
+export const TERMINAL: string = 'wap'
+
+export const STORAGE_TOKEN: string = 'cs-token'
+export const STORAGE_REFRESH: string = 'cs-refresh-token'
+export const STORAGE_USER: string = 'cs-user'
+export const STORAGE_SITE: string = 'cs-site-code'
+export const STORAGE_INVITE: string = 'cs-invite-code'
+export const STORAGE_NOTICE_POPUP: string = 'cs-notice-popup-dismissed'

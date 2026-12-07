@@ -1,0 +1,897 @@
+<template>
+  <view class="page">
+    <view class="head">
+      <view>
+        <text class="title">{{ title != '' ? title : tr('AI 语音') }}</text>
+        <text class="sub">{{ subtitle != '' ? subtitle : tr('语音合成与音频转写，一次搞定') }}</text>
+      </view>
+    </view>
+
+    <view class="switch">
+      <view :class="['switch-item', tab === 'tts' ? 'switch-active' : '']" @click="tab = 'tts'">
+        <text :class="['switch-text', tab === 'tts' ? 'switch-text-active' : '']">{{ tr('语音合成') }}</text>
+      </view>
+      <view :class="['switch-item', tab === 'asr' ? 'switch-active' : '']" @click="tab = 'asr'">
+        <text :class="['switch-text', tab === 'asr' ? 'switch-text-active' : '']">{{ tr('语音转写') }}</text>
+      </view>
+    </view>
+
+    <view v-if="tab === 'tts'" class="card">
+      <view class="row-between">
+        <text class="label">{{ tr('合成文本') }}</text>
+        <text class="sample-btn" @click="useSample">{{ tr('插入示例') }}</text>
+      </view>
+      <textarea class="textarea" v-model="text" :maxlength="2000" :placeholder="tr('请输入要合成的文字，最多 2000 字')" />
+      <text class="counter">{{ text.length }}/2000</text>
+
+      <text class="label">{{ tr('模型') }}</text>
+      <cs-model-picker capability="tts" :value="model" @change="model = $event" @select="onModelSelect" />
+
+      <text class="label">{{ tr('音色') }}</text>
+      <voice-picker :value="voice" :options="voices" :tts-model="model" @change="voice = $event" />
+
+      <text class="label">{{ tr('格式') }}</text>
+      <view class="chips">
+        <view v-for="item in formats" :key="item.value" :class="['chip', format === item.value ? 'chip-active' : '']" @click="format = item.value">
+          <text :class="['chip-text', format === item.value ? 'chip-text-active' : '']">{{ tr(item.label) }}</text>
+        </view>
+      </view>
+
+      <view v-if="priceLabel() != '' || inputPriceLabel() != ''" class="price-row">
+        <text v-if="priceLabel() != ''" class="price-main">{{ tr('预计') }} {{ priceLabel() }}</text>
+        <text v-if="inputPriceLabel() != ''" class="price-input">{{ inputPriceLabel() }}</text>
+      </view>
+      <view :class="['submit', (!canSubmit() || loading) ? 'submit-disabled' : '']" @click="generate">
+        <text class="submit-text">{{ loading ? tr('合成中…') : tr('开始合成') }}</text>
+      </view>
+
+      <view v-if="asset != null" class="player-row">
+        <view :class="['play-btn', playing ? 'play-btn-active' : '']" @click="togglePlay">
+          <text class="play-glyph">{{ playing ? '❚❚' : '▶' }}</text>
+        </view>
+        <view class="player-info">
+          <text class="player-title">{{ tr('合成结果') }} · {{ resultFormat() }}</text>
+          <text class="player-meta">{{ tr(voiceLabel()) }} · {{ text.length }} {{ tr('字') }}</text>
+        </view>
+        <text class="copy-url" @click="copyUrl">{{ tr('复制链接') }}</text>
+        <text class="report-link" @click="reportTts">{{ tr('举报') }}</text>
+      </view>
+      <view v-else class="empty-result">
+        <text class="empty-text">{{ tr('生成后可在这里试听与下载') }}</text>
+        <text class="empty-sub">{{ tr('演示环境会返回一段提示音。') }}</text>
+      </view>
+    </view>
+
+    <view v-else class="card">
+      <view class="row-between">
+        <text class="label">{{ tr('音频文件') }}</text>
+        <text v-if="fileName != ''" class="sample-btn" @click="clearAudio">{{ tr('清除') }}</text>
+      </view>
+      <view class="file-box" @click="chooseAudio">
+        <text class="file-glyph">♪</text>
+        <text class="file-text">{{ fileName === '' ? tr('点击选择音频文件（mp3/wav/m4a）') : fileName }}</text>
+      </view>
+      <text class="file-tip">{{ tr('支持 MP3 / WAV / M4A 等常见格式，单个文件不超过 25MB') }}</text>
+
+      <text class="label">{{ tr('语言') }}</text>
+      <view class="chips">
+        <view v-for="item in languages" :key="item.value" :class="['chip', language === item.value ? 'chip-active' : '']" @click="language = item.value">
+          <text :class="['chip-text', language === item.value ? 'chip-text-active' : '']">{{ tr(item.label) }}</text>
+        </view>
+      </view>
+
+      <view :class="['submit', (fileName == '' || asrLoading) ? 'submit-disabled' : '']" @click="transcribeAudio">
+        <text class="submit-text">{{ asrLoading ? tr('转写中…') : tr('开始转写') }}</text>
+      </view>
+
+      <view v-if="asrText != ''" class="result-box">
+        <view class="row-between">
+          <text class="result-title">{{ tr('转写结果') }}</text>
+          <view class="row-actions">
+            <text class="copy-url" @click="copyAsr">{{ tr('复制文本') }}</text>
+            <text class="report-link" @click="reportAsr">{{ tr('举报') }}</text>
+          </view>
+        </view>
+        <text class="result-text">{{ asrText }}</text>
+        <view v-if="asrSource() != '' || asrDuration > 0" class="result-meta-row">
+          <text class="result-meta">{{ asrSource() }}</text>
+          <text v-if="asrDuration > 0" class="result-meta">{{ tr('音频时长') }} {{ asrDuration }} {{ tr('秒') }}</text>
+        </view>
+      </view>
+      <view v-else class="empty-result">
+        <text class="empty-text">{{ tr('上传音频后，识别文本会显示在这里') }}</text>
+        <text class="empty-sub">{{ tr('演示环境会返回一段示例转写文本。') }}</text>
+      </view>
+    </view>
+
+    <view v-if="!hideWorks" class="card">
+      <view class="row-between">
+        <text class="section-title">{{ worksTitle != '' ? worksTitle : tr('我的作品') }}</text>
+        <text class="more-link" @click="openAssets">{{ tr('更多') }}</text>
+      </view>
+      <view v-if="worksLoading" class="empty-result">
+        <text class="empty-text">{{ tr('加载中…') }}</text>
+      </view>
+      <view v-else-if="works.length === 0" class="empty-result">
+        <text class="empty-text">{{ tr('还没有配音作品') }}</text>
+      </view>
+      <view v-else>
+        <view v-for="item in works" :key="item.id" class="work-row" @click="openWork(item)">
+          <view class="work-avatar">
+            <text class="work-glyph">♪</text>
+          </view>
+          <view class="work-info">
+            <text class="work-title">{{ item.title }}</text>
+            <text class="work-meta">{{ item.meta }} · {{ item.time }}</text>
+          </view>
+          <text class="work-arrow">›</text>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { generateSpeech, transcribe, aiCatalog, assets as fetchAssets } from '../../utils/api.uts'
+import { requireLogin, toast, fileUrl, fmtTime } from '../../utils/util.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { matchModelPrice, priceText, inputPriceText } from '../../utils/ai-price.uts'
+import { chooseLocalAudio } from '../../utils/attach-picker.uts'
+import { reportContent, reportDetail } from '../../utils/report.uts'
+import { setDetailItem } from '../../utils/detail.uts'
+
+export default {
+  data() {
+    return {
+      tab: 'tts',
+      text: '',
+      voice: 'longanyang',
+      model: '',
+      // 当前选中的模型声明：提供价目。
+      modelItem: null as any,
+      format: 'mp3',
+      loading: false,
+      asset: null as any,
+      playing: false,
+      audio: null as any,
+      fileName: '',
+      filePath: '',
+      language: '',
+      asrLoading: false,
+      asrText: '',
+      asrDuration: 0,
+      asrProvider: '',
+      asrModel: '',
+      catalog: [] as any[],
+      voices: [
+        { value: 'longanyang', label: '龙安洋' },
+        { value: 'longlaobo_v3', label: '龙老伯' },
+        { value: 'longlaoyi_v3', label: '龙老姨' },
+      ] as any[],
+      formats: [
+        { value: 'mp3', label: 'MP3' },
+        { value: 'wav', label: 'WAV' },
+      ],
+      languages: [
+        { value: '', label: '自动识别' },
+        { value: 'zh', label: '中文' },
+        { value: 'en', label: '英文' },
+      ],
+      works: [] as any[],
+      worksLoading: false,
+    }
+  },
+  props: {
+    // 统一应用详情页内嵌时传入的初始文本。
+    initialPrompt: { type: String, default: '' },
+    // 装修应用容器设置的标题 / 副标题，覆盖界面默认文案。
+    title: { type: String, default: '' },
+    subtitle: { type: String, default: '' },
+    // 容器已含「我的作品」时隐藏组件自带的作品区，避免重复。
+    hideWorks: { type: Boolean, default: false },
+    // 装修里配置的作品区标题与展示数量（0 表示使用默认值）。
+    worksTitle: { type: String, default: '' },
+    worksLimit: { type: Number, default: 0 },
+  },
+  mounted() {
+    if (this.initialPrompt != '') {
+      this.text = decodeURIComponent(this.initialPrompt).trim()
+    }
+    this.loadCatalog()
+    // 作品区被隐藏时不再请求作品接口，避免无意义的加载。
+    if (!this.hideWorks) this.loadWorks()
+  },
+  watch: {
+    // 详情页点击推荐文案后把新文案回填到输入框，无需重新挂载组件。
+    initialPrompt: function (value: any) {
+      if (value == null || value == '') return
+      try {
+        this.text = decodeURIComponent('' + value).trim()
+      } catch (e) {
+        this.text = ('' + value).trim()
+      }
+    },
+    // 切换模型后音色跟随该模型的参数定义刷新。
+    model() {
+      this.applyModelVoices()
+    },
+  },
+  unmounted() {
+    if (this.audio != null) {
+      this.audio.destroy()
+      this.audio = null
+    }
+  },
+  methods: {
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    // 「更多」跳转我的资产页，用 reLaunch 避免页面栈叠加。
+    openAssets() {
+      uni.reLaunch({ url: '/pages/assets/index' })
+    },
+    // 读取本人配音作品，展示在「我的作品」区块。
+    async loadWorks() {
+      this.worksLoading = true
+      try {
+        const res = await fetchAssets(1, this.worksLimit > 0 ? this.worksLimit : 12, 'tts')
+        const list: any[] = res != null && res.list != null ? res.list : []
+        const mapped: any[] = []
+        for (var i = 0; i < list.length; i++) {
+          const item = list[i]
+          var voice = translate('语音合成')
+          if (item.meta != null && item.meta.voice != null && '' + item.meta.voice != '') voice = '' + item.meta.voice
+          mapped.push({
+            id: '' + item.id,
+            url: fileUrl(item.url),
+            title: translate('AI 配音作品'),
+            meta: voice,
+            time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
+          })
+        }
+        this.works = mapped
+      } catch (e) {
+        this.works = []
+      } finally {
+        this.worksLoading = false
+      }
+    },
+    // 作品点击统一进入作品详情页。
+    openWork(item: any) {
+      if (item == null) return
+      setDetailItem({
+        id: item.id,
+        kind: 'tts',
+        kindName: translate('语音'),
+        title: item.title,
+        url: item.url,
+        mine: true,
+      }, true)
+      uni.navigateTo({ url: '/pages/asset-detail/index' })
+    },
+    useSample() {
+      this.text = translate('你好，欢迎来到本站点。这里是语音工坊，输入文字即可合成自然流畅的语音。')
+    },
+    // 记录模型声明，用于按音色匹配组合价。
+    onModelSelect(item: any) {
+      this.modelItem = item
+    },
+    priceParams(): any {
+      return { voice: this.voice }
+    },
+    selectedPrice(): any {
+      return matchModelPrice(this.modelItem, this.priceParams())
+    },
+    priceLabel(): string {
+      return priceText(this.selectedPrice(), this.modelItem)
+    },
+    inputPriceLabel(): string {
+      return inputPriceText(this.selectedPrice())
+    },
+    // 读取语音合成目录，音色按模型参数定义动态展示。
+    async loadCatalog() {
+      try {
+        const list = await aiCatalog('tts')
+        this.catalog = list != null ? list : []
+        this.applyModelVoices()
+      } catch (e) {
+        this.catalog = []
+      }
+    },
+    // 从当前模型参数中取 voice 可选值；未配置时保留默认音色。
+    applyModelVoices() {
+      if (this.catalog.length == 0 || this.model == '') return
+      const parts = this.model.split('::')
+      if (parts.length < 2) return
+      var spec: any = null
+      for (var i = 0; i < this.catalog.length; i++) {
+        const provider = this.catalog[i]
+        if (provider.providerKey != parts[0]) continue
+        const models: any[] = provider.models != null ? provider.models : []
+        for (var j = 0; j < models.length; j++) {
+          if (models[j].key == parts[1]) spec = models[j]
+        }
+      }
+      if (spec == null || spec.paramDefs == null) return
+      var def: any = null
+      for (var k = 0; k < spec.paramDefs.length; k++) {
+        if (spec.paramDefs[k].key == 'voice') def = spec.paramDefs[k]
+      }
+      if (def == null) return
+      const next: any[] = []
+      const items: any[] = def.items != null ? def.items : []
+      for (var m = 0; m < items.length; m++) {
+        next.push({
+          value: '' + items[m].value,
+          label: items[m].label != null ? '' + items[m].label : '' + items[m].value,
+          description: items[m].description != null ? '' + items[m].description : '',
+          age: items[m].age != null ? '' + items[m].age : '',
+          gender: items[m].gender != null ? '' + items[m].gender : '',
+          language: items[m].language != null ? '' + items[m].language : '',
+          tags: items[m].tags != null ? items[m].tags : [],
+        })
+      }
+      const options: any[] = def.options != null ? def.options : []
+      if (next.length == 0) {
+        for (var n = 0; n < options.length; n++) {
+          next.push({ value: '' + options[n], label: '' + options[n] })
+        }
+      }
+      if (next.length == 0) return
+      this.voices = next
+      var matched = false
+      for (var p = 0; p < next.length; p++) {
+        if (next[p].value == this.voice) matched = true
+      }
+      if (!matched) {
+        const preferred = def.default != null ? '' + def.default : ''
+        var picked = next[0].value
+        for (var q = 0; q < next.length; q++) {
+          if (preferred != '' && next[q].value == preferred) picked = next[q].value
+        }
+        this.voice = picked
+      }
+    },
+    canSubmit(): boolean {
+      return this.text.trim() != '' && !this.loading
+    },
+    voiceLabel(): string {
+      for (var i = 0; i < this.voices.length; i++) {
+        if (this.voices[i].value == this.voice) return this.voices[i].label
+      }
+      return this.voice
+    },
+    resultFormat(): string {
+      if (this.asset == null || this.asset.mime == null) return this.format.toUpperCase()
+      const mime = '' + this.asset.mime
+      if (mime.indexOf('wav') >= 0) return 'WAV'
+      if (mime.indexOf('ogg') >= 0) return 'OGG'
+      if (mime.indexOf('aac') >= 0) return 'AAC'
+      if (mime.indexOf('flac') >= 0) return 'FLAC'
+      return 'MP3'
+    },
+    asrSource(): string {
+      if (this.asrProvider != '' && this.asrModel != '') return this.asrProvider + ' · ' + this.asrModel
+      if (this.asrProvider != '') return this.asrProvider
+      return this.asrModel
+    },
+    async generate() {
+      if (this.loading) return
+      const text = this.text.trim()
+      if (text == '') {
+        toast(translate('请输入需要合成的文字'))
+        return
+      }
+      if (!requireLogin('/pages/apps/detail?code=voice-studio')) return
+      this.loading = true
+      try {
+        const payload: any = { text: text, voice: this.voice, format: this.format }
+        // 模型选择值 providerKey::model 拆成后端入参。
+        const parts = this.model.split('::')
+        if (parts.length > 1) {
+          payload.providerKey = parts[0]
+          payload.model = parts[1]
+        }
+        this.asset = await generateSpeech(payload)
+        toast(translate('语音已生成'))
+        this.playUrl(this.asset.url)
+      } catch (err) {
+        toast((err as Error).message)
+      } finally {
+        this.loading = false
+      }
+    },
+    ensureAudio() {
+      if (this.audio != null) return
+      this.audio = uni.createInnerAudioContext()
+      this.audio.onEnded(() => {
+        this.playing = false
+      })
+      this.audio.onError(() => {
+        this.playing = false
+        toast(translate('音频播放失败'))
+      })
+    },
+    playUrl(url: string) {
+      const src = fileUrl(url)
+      if (src == '') return
+      this.ensureAudio()
+      this.audio.stop()
+      this.audio.src = src
+      this.audio.play()
+      this.playing = true
+    },
+    togglePlay() {
+      if (this.asset == null) return
+      if (this.playing) {
+        this.audio.pause()
+        this.playing = false
+        return
+      }
+      this.playUrl(this.asset.url)
+    },
+    copyUrl() {
+      if (this.asset == null) return
+      uni.setClipboardData({ data: '' + this.asset.url })
+      toast(translate('链接已复制'))
+    },
+    chooseAudio() {
+      const self: any = this
+      // #ifdef H5
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.accept = 'audio/*'
+      input.onchange = function (e: any) {
+        const target: any = e.target
+        const file = target.files != null && target.files.length > 0 ? target.files[0] : null
+        if (file == null) return
+        self.applyAudio('' + file.name, URL.createObjectURL(file))
+      }
+      input.click()
+      // #endif
+      // #ifndef H5
+      chooseLocalAudio(1, function (files: any[]) {
+        if (files.length == 0) return
+        const file = files[0]
+        self.applyAudio(file.name != '' ? file.name : translate('音频文件'), file.path)
+      })
+      // #endif
+    },
+    applyAudio(name: string, path: string) {
+      this.fileName = name
+      this.filePath = path
+      this.asrText = ''
+      this.asrDuration = 0
+      this.asrProvider = ''
+      this.asrModel = ''
+    },
+    clearAudio() {
+      this.fileName = ''
+      this.filePath = ''
+      this.asrText = ''
+      this.asrDuration = 0
+      this.asrProvider = ''
+      this.asrModel = ''
+    },
+    async transcribeAudio() {
+      if (this.asrLoading) return
+      if (this.filePath == '') {
+        toast(translate('请先选择音频文件'))
+        return
+      }
+      if (!requireLogin('/pages/apps/detail?code=voice-studio')) return
+      this.asrLoading = true
+      try {
+        const data = await transcribe(this.filePath, this.language)
+        this.asrText = data != null && data.text != null ? '' + data.text : ''
+        this.asrDuration = data != null && data.duration != null ? data.duration : 0
+        this.asrProvider = data != null && data.provider != null ? '' + data.provider : ''
+        this.asrModel = data != null && data.model != null ? '' + data.model : ''
+        toast(translate('转写完成'))
+      } catch (err) {
+        toast((err as Error).message)
+      } finally {
+        this.asrLoading = false
+      }
+    },
+    copyAsr() {
+      if (this.asrText == '') return
+      uni.setClipboardData({ data: this.asrText })
+      toast(translate('文本已复制'))
+    },
+    // 举报本次语音合成结果。
+    reportTts() {
+      const urls: string[] = []
+      if (this.asset != null && this.asset.url != null) urls.push('' + this.asset.url)
+      reportContent('AI语音', reportDetail(this.text, urls))
+    },
+    // 举报语音转写结果。
+    reportAsr() {
+      reportContent('AI语音转写', '转写文本：' + this.asrText)
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  /* 页面留白由应用容器统一绘制，避免与外层容器叠加。 */
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.head {
+  padding: 8rpx 4rpx 28rpx;
+}
+
+.title {
+  color: var(--cs-text, #1c2837);
+  font-size: 44rpx;
+  font-weight: bold;
+}
+
+.sub {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.switch {
+  flex-direction: row;
+  padding: 8rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.switch-item {
+  flex: 1;
+  height: 72rpx;
+  border-radius: 20rpx;
+  align-items: center;
+  justify-content: center;
+}
+
+.switch-active {
+  background-color: var(--cs-surface, #ffffff);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+}
+
+.switch-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.switch-text-active {
+  color: var(--cs-accent, #2f6bff);
+  font-weight: bold;
+}
+
+.card {
+  margin-top: 24rpx;
+  padding: 32rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.row-between {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.label {
+  margin-top: 24rpx;
+  margin-bottom: 14rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.sample-btn {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+}
+
+.textarea {
+  width: 100%;
+  height: 224rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  line-height: 40rpx;
+}
+
+.counter {
+  margin-top: 8rpx;
+  align-self: flex-end;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.chips {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.chip {
+  margin-right: 16rpx;
+  margin-bottom: 16rpx;
+  padding: 14rpx 26rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.chip-active {
+  border-color: var(--cs-accent, #2f6bff);
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.chip-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.chip-text-active {
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.price-row {
+  margin-top: 28rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.price-main {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+  font-weight: bold;
+}
+
+.price-input {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.submit {
+  margin-top: 32rpx;
+  height: 88rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+  justify-content: center;
+}
+
+.submit-disabled {
+  opacity: 0.6;
+}
+
+.submit-text {
+  color: #ffffff;
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.player-row {
+  margin-top: 28rpx;
+  flex-direction: row;
+  align-items: center;
+  padding: 24rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.play-btn {
+  width: 84rpx;
+  height: 84rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+  justify-content: center;
+}
+
+.play-btn-active {
+  background-color: var(--cs-text, #1c2837);
+}
+
+.play-glyph {
+  color: #ffffff;
+  font-size: 24rpx;
+}
+
+.player-info {
+  flex: 1;
+  margin-left: 24rpx;
+}
+
+.player-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  font-weight: bold;
+}
+
+.player-meta {
+  margin-top: 8rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.copy-url {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+}
+
+.report-link {
+  margin-left: 24rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.row-actions {
+  flex-direction: row;
+  align-items: center;
+}
+
+.empty-result {
+  margin-top: 28rpx;
+  padding: 52rpx 0;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.empty-sub {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.file-box {
+  height: 184rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: dashed;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  align-items: center;
+  justify-content: center;
+}
+
+.file-glyph {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 40rpx;
+}
+
+.file-text {
+  margin-top: 14rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.file-tip {
+  margin-top: 14rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.result-box {
+  margin-top: 28rpx;
+  padding: 28rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.result-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  font-weight: bold;
+}
+
+.result-text {
+  margin-top: 18rpx;
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  line-height: 44rpx;
+}
+
+.result-meta-row {
+  margin-top: 20rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.result-meta {
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.section-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.more-link {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+}
+
+.work-row {
+  margin-top: 20rpx;
+  flex-direction: row;
+  align-items: center;
+  padding: 20rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.work-avatar {
+  width: 68rpx;
+  height: 68rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+  justify-content: center;
+}
+
+.work-glyph {
+  color: #ffffff;
+  font-size: 26rpx;
+}
+
+.work-arrow {
+  color: var(--cs-muted, #7a8796);
+  font-size: 32rpx;
+}
+
+.work-info {
+  flex: 1;
+  margin-left: 20rpx;
+}
+
+.work-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+}
+
+.work-meta {
+  margin-top: 6rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+</style>

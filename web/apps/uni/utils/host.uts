@@ -1,0 +1,99 @@
+// 小程序 / APP 的 web-view 与内嵌 H5 之间的通信桥。
+// 宿主打开 web-view 时在 URL 上带 from=webview 声明来源；H5 侧通过 uni.webView.postMessage 回报事件，
+// 宿主在 <web-view @message> 中接收（如 401 需要登录时跳回宿主自己的登录页）。
+
+let inHostWebview = false
+let bridgeLoading = false
+// SDK 尚未就绪时缓存待发送的登录事件，就绪后补发，避免 web-view 内误跳 H5 登录页。
+let pendingLogin = false
+let pendingLoginCode = ''
+
+export function setHostWebview(flag: boolean) {
+  inHostWebview = flag
+}
+
+export function isHostWebview(): boolean {
+  return inHostWebview
+}
+
+// 直接发送一条事件；SDK 未就绪时返回 false。
+function sendMessage(data: any): boolean {
+  // #ifdef H5
+  try {
+    const u: any = uni as any
+    if (u != null && u.webView != null && u.webView.postMessage != null) {
+      u.webView.postMessage({ data: data })
+      return true
+    }
+    // 兼容老版本 uni.webview.js 的全局方法。
+    if (u != null && u.postMessage != null) {
+      u.postMessage({ data: data })
+      return true
+    }
+  } catch (e) {
+    return false
+  }
+  // #endif
+  return false
+}
+
+function flushPending() {
+  if (!pendingLogin) return
+  if (sendMessage({ type: 'login-required', code: pendingLoginCode })) {
+    pendingLogin = false
+    pendingLoginCode = ''
+  }
+}
+
+// 预加载 uni.webview 通信 SDK：uni-app x 的 H5 运行时不内置 uni.postMessage，
+// 需要引入 uni.webview.js 才有 uni.webView.postMessage；微信环境还需先加载 jweixin 才能拿到 wx.miniProgram。
+export function ensureHostBridge() {
+  if (!inHostWebview || bridgeLoading) return
+  bridgeLoading = true
+  // #ifdef H5
+  if (typeof document == 'undefined') return
+  const ua: string = typeof navigator != 'undefined' ? navigator.userAgent : ''
+  const isWechat: boolean = ua.indexOf('miniProgram') >= 0
+  const loadUniWebview = function () {
+    const script: any = document.createElement('script')
+    script.src = '/h5/static/uni.webview.1.5.4.js'
+    script.onload = function () {
+      flushPending()
+    }
+    script.onerror = function () {
+      // 加载失败时稍后重试一次，避免通信桥一直不可用。
+      bridgeLoading = false
+    }
+    document.head.appendChild(script)
+  }
+  // uni.webview.js 初始化完成事件（部分小程序端异步就绪）。
+  document.addEventListener('UniAppJSBridgeReady', function () {
+    flushPending()
+  })
+  if (isWechat) {
+    const wxScript: any = document.createElement('script')
+    wxScript.src = 'https://res.wx.qq.com/open/js/jweixin-1.6.0.js'
+    wxScript.onload = loadUniWebview
+    wxScript.onerror = loadUniWebview
+    document.head.appendChild(wxScript)
+  } else {
+    loadUniWebview()
+  }
+  // #endif
+}
+
+// 通知宿主当前登录态无效、需要登录。返回 true 表示事件已交给宿主，
+// 调用方不应再在 H5 内跳登录页（web-view 里应该由宿主跳原生登录页）。
+export function notifyHostLoginRequired(code: string): boolean {
+  if (!inHostWebview) return false
+  // #ifdef H5
+  const data: any = { type: 'login-required', code: code }
+  if (sendMessage(data)) return true
+  // SDK 未就绪：缓存事件并加载 SDK，就绪后补发；仍返回 true，避免在 web-view 内跳 H5 登录页。
+  pendingLogin = true
+  pendingLoginCode = code
+  ensureHostBridge()
+  return true
+  // #endif
+  return false
+}

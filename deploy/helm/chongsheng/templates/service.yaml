@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "chongsheng.fullname" . }}-server
+  labels:
+    {{- include "chongsheng.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "chongsheng.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+---
+{{- if .Values.web.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "chongsheng.fullname" . }}-web
+  labels:
+    {{- include "chongsheng.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  type: {{ .Values.webService.type }}
+  ports:
+    - name: http
+      port: {{ .Values.webService.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "chongsheng.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+{{- end }}

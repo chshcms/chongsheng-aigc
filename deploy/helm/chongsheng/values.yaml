@@ -1,0 +1,135 @@
+# ===== 崇胜AIGC Helm 默认值 =====
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/chongsheng-aigc/server
+  # 留空时使用 Chart.appVersion
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# ---- 服务端（API + 队列角色）----
+server:
+  replicas: 2
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: 1
+
+worker:
+  enabled: true
+  replicas: 1
+  resources:
+    requests:
+      cpu: "500m"
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+
+scheduler:
+  enabled: true
+  replicas: 1
+  resources:
+    requests:
+      cpu: "100m"
+      memory: 256Mi
+    limits:
+      cpu: "500m"
+      memory: 512Mi
+
+# ---- 控制台（platform/tenant 静态资源，Nginx）----
+web:
+  enabled: true
+  image:
+    repository: ghcr.io/chongsheng-aigc/console
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicas: 1
+  resources:
+    requests:
+      cpu: "100m"
+      memory: 128Mi
+    limits:
+      cpu: "500m"
+      memory: 512Mi
+
+service:
+  type: ClusterIP
+  port: 8080
+
+webService:
+  type: ClusterIP
+  port: 80
+
+# ---- 非敏感环境变量 ----
+env:
+  CS_ENV: prod
+  CS_HTTP_ADDR: ":8080"
+  CS_DB_DRIVER: postgres
+  CS_DB_DSN: "host=postgres user=chongsheng password=chongsheng dbname=chongsheng port=5432 sslmode=disable TimeZone=UTC"
+  CS_REDIS_ADDR: "redis:6379"
+  CS_STORAGE_DRIVER: minio
+  CS_STORAGE_ENDPOINT: "minio:9000"
+  CS_STORAGE_BUCKET: chongsheng
+  CS_STORAGE_USE_SSL: "false"
+  CS_AUTO_MIGRATE: "true"
+  CS_LOG_LEVEL: info
+  CS_TENANT_DEFAULT_CODE: ""
+
+# ---- 敏感信息：优先引用外部 Secret ----
+# existingSecret 非空时直接引用；否则 secret.create=true 时按 secret.data 创建。
+existingSecret: ""
+secret:
+  create: false
+  data: {}
+  # CS_JWT_SECRET: ""
+  # CS_CRYPTO_MASTER_KEY: ""
+  # CS_STORAGE_ACCESS_KEY: ""
+  # CS_STORAGE_SECRET_KEY: ""
+  # CS_DB_DSN: ""
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+
+ingress:
+  enabled: false
+  className: nginx
+  annotations:
+    # SSE 必须关闭缓冲
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+  hosts:
+    - host: aigc.example.com
+      paths:
+        - path: /api
+          pathType: Prefix
+          service: server
+        - path: /storage
+          pathType: Prefix
+          service: server
+        - path: /
+          pathType: Prefix
+          service: web
+  tls: []
+
+# 指标端点（/api/metrics）访问令牌，写入 Secret 的 CS_METRICS_TOKEN
+metrics:
+  token: ""

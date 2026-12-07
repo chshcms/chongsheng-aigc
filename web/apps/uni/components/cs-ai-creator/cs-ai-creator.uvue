@@ -1,0 +1,3308 @@
+<template>
+  <view :class="['ai', isDark() ? 'ai-dark' : '']" :style="wrapStyle()">
+    <text class="ai-title" :style="titleStyle()">{{ title() }}</text>
+
+    <view class="ai-box" :style="boxStyle()">
+      <!-- 创作模式：Agent + 装修配置的固定能力标签 -->
+      <scroll-view
+        id="ai-modes"
+        class="ai-modes"
+        direction="horizontal"
+        :scroll-x="true"
+        :show-scrollbar="false"
+        :scroll-left="modeScrollLeft"
+        :scroll-with-animation="true"
+        :scroll-into-view="modeIntoView"
+        @scroll="onModesScroll"
+      >
+        <view class="ai-modes-inner">
+          <view id="ai-mode-0" :class="['ai-mode', activeMode == '' ? 'ai-mode-on' : '']" :style="modeStyle(activeMode == '')" @click="selectMode('')">
+            <text :class="['ai-mode-text', activeMode == '' ? 'ai-mode-text-on' : '']" :style="modeTextStyle(activeMode == '')">Agent</text>
+          </view>
+          <view
+            v-for="(label, i) in modesOf()"
+            :key="i"
+            :id="'ai-mode-' + (i + 1)"
+            :class="['ai-mode', activeMode == label ? 'ai-mode-on' : '']"
+            :style="modeStyle(activeMode == label)"
+            @click="selectMode(label)"
+          >
+            <text :class="['ai-mode-text', activeMode == label ? 'ai-mode-text-on' : '']" :style="modeTextStyle(activeMode == label)">{{ modeLabel(label) }}</text>
+          </view>
+        </view>
+      </scroll-view>
+
+      <!-- 输入区：附件在文字上方，可逐个删除 -->
+      <view class="ai-input-wrap">
+        <view v-if="attachments.length > 0" class="ai-files">
+          <view v-for="(item, i) in attachments" :key="i" class="ai-file" :style="softStyle()">
+            <image v-if="item.kind == 'image' && item.dataUrl != ''" class="ai-file-img" :src="item.dataUrl" mode="aspectFill" />
+            <text v-else class="ai-file-type" :style="accentTextStyle()">{{ attachLabel(item.kind) }}</text>
+            <text class="ai-file-name" :style="mutedStyle()">{{ item.name }}</text>
+            <text class="ai-file-del" :style="mutedStyle()" @click="removeAttachment(item.id)">×</text>
+          </view>
+        </view>
+        <textarea v-model="prompt" class="ai-input" :style="inputStyle()" :placeholder="placeholder()" :maxlength="2000" />
+      </view>
+
+      <view class="ai-footer">
+        <!-- 参数工具栏：默认（Agent）隐藏，选择能力后才显示模型 / 参数 -->
+        <scroll-view v-if="kind != 'auto'" class="ai-tools" direction="horizontal" :scroll-x="true" :show-scrollbar="false">
+          <view class="ai-tools-inner">
+            <view class="ai-field" :style="fieldStyle()" @click="togglePanel('model')">
+              <image v-if="selectedLogo() != '' && !logoFailed(modelValue())" class="ai-field-logo" :src="selectedLogo()" mode="aspectFit" @error="onLogoError(modelValue())" />
+              <text class="ai-field-text" :style="mutedStyle()">{{ tr('模型') }} {{ modelLabel() }}</text>
+              <text class="ai-caret" :style="mutedStyle()">▾</text>
+            </view>
+
+            <view v-if="kind != 'chat'" class="ai-field" :style="fieldStyle()" @click="togglePanel('params')">
+              <text class="ai-field-text" :style="mutedStyle()">{{ paramSummary() }}</text>
+              <text class="ai-caret" :style="mutedStyle()">▾</text>
+            </view>
+
+            <text v-if="kind == 'chat'" class="ai-hint" :style="esStyle('hint')">{{ busy ? tr('正在生成…') : hintText() }}</text>
+          </view>
+        </scroll-view>
+
+        <!-- 操作行：附件与价格靠左，提交按钮靠右 -->
+        <view class="ai-actions" style="margin-top: 0;">
+          <text
+            v-if="showAttach()"
+            :class="['ai-attach', supportsAttach() ? '' : 'ai-attach-off']"
+            :style="attachStyle()"
+            @click="chooseAttach"
+          >＋ {{ attachText() }}</text>
+          <view class="ai-spacer"></view>
+          <text v-if="kind != 'auto' && priceLabel() != ''" class="ai-price" :style="accentTextStyle()">≈ {{ priceLabel() }}</text>
+          <text v-if="inputPriceLabel() != ''" class="ai-price" :style="accentTextStyle()">{{ inputPriceLabel() }}</text>
+          <view v-if="needLogin" class="ai-submit" :style="submitStyle()" @click="goLogin">
+            <text class="ai-submit-text" :style="submitTextStyle()">{{ tr('登录后创作') }}</text>
+          </view>
+          <view v-else :class="['ai-submit', busy ? 'ai-submit-busy' : '']" :style="submitStyle()" @click="submit">
+            <text class="ai-submit-text" :style="submitTextStyle()">{{ busy ? tr('生成中…') : submitText() }}</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 底部弹窗遮罩：点击关闭模型/参数选择 -->
+      <view v-if="panel != ''" class="ai-mask" @click="closePanel" @touchmove.stop="noop"></view>
+
+      <!-- 模型面板（底部弹窗） -->
+      <view v-if="panel == 'model'" class="ai-panel" :style="panelStyle()" @touchmove.stop="noop">
+        <view class="ai-sheet-head">
+          <text class="ai-sheet-title" :style="strongTextStyle()">{{ tr('选择模型') }}</text>
+          <text class="ai-sheet-done" :style="accentTextStyle()" @click="closePanel">{{ tr('完成') }}</text>
+        </view>
+        <scroll-view class="ai-sheet-body" :scroll-y="true">
+          <text v-if="modelLoading" class="ai-panel-empty">{{ tr('正在加载模型…') }}</text>
+        <view
+          v-for="(item, i) in modelChoices"
+          :key="i"
+          :class="['ai-model', modelValue() == item.value ? 'ai-model-on' : '']"
+          :style="pickStyle(modelValue() == item.value)"
+          @click="selectModel(item)"
+        >
+          <image
+            v-if="item.logo != '' && !logoFailed(item.value)"
+            class="ai-model-logo"
+            :src="item.logo"
+            mode="aspectFit"
+            @error="onLogoError(item.value)"
+          />
+          <view v-else class="ai-model-logo ai-model-logo-fb" :style="softStyle()">
+            <text class="ai-model-logo-char" :style="accentTextStyle()">{{ firstChar(item.providerName) }}</text>
+          </view>
+          <view class="ai-model-body">
+            <view class="ai-model-row">
+              <text class="ai-model-name" :style="strongTextStyle()">{{ item.name }}</text>
+              <text v-if="item.badge != ''" class="ai-model-badge" :style="badgeStyle()">{{ item.badge }}</text>
+            </view>
+            <view class="ai-model-sub">
+              <text class="ai-model-provider">{{ item.providerName }}</text>
+              <text v-if="modelPriceText(item) != ''" class="ai-model-price" :style="accentTextStyle()">{{ modelPriceText(item) }}</text>
+            </view>
+          </view>
+          <text v-if="modelValue() == item.value" class="ai-model-check" :style="accentTextStyle()">✓</text>
+        </view>
+          <text v-if="!modelLoading && modelChoices.length == 0" class="ai-panel-empty">{{ tr('暂无可用模型') }}</text>
+        </scroll-view>
+      </view>
+
+      <!-- 能力参数面板（底部弹窗） -->
+      <view v-if="panel == 'params'" class="ai-panel" :style="panelStyle()" @touchmove.stop="noop">
+        <view class="ai-sheet-head">
+          <text class="ai-sheet-title" :style="strongTextStyle()">{{ tr('创作参数') }}</text>
+          <text class="ai-sheet-done" :style="accentTextStyle()" @click="closePanel">{{ tr('完成') }}</text>
+        </view>
+        <scroll-view class="ai-sheet-body" :scroll-y="true">
+        <view v-if="kind == 'image'" class="ai-param-group">
+          <text class="ai-panel-title">{{ tr('清晰度') }}</text>
+          <view class="ai-grid">
+            <view
+              v-for="(item, i) in imageSizeOptions()"
+              :key="i"
+              :class="['ai-card', imageSize == item.value ? 'ai-card-on' : '']"
+              :style="pickStyle(imageSize == item.value)"
+              @click="imageSize = item.value"
+            >
+              <text class="ai-card-text" :style="pickTextStyle(imageSize == item.value)">{{ item.label }}</text>
+            </view>
+          </view>
+        </view>
+        <view v-if="kind == 'image' && !imageTierOnly()" class="ai-param-group">
+          <text class="ai-panel-title">{{ tr('比例') }}</text>
+          <view class="ai-grid">
+            <view
+              v-for="(item, i) in imageRatioOptions()"
+              :key="i"
+              :class="['ai-card', imageRatio == item.value ? 'ai-card-on' : '']"
+              :style="pickStyle(imageRatio == item.value)"
+              @click="imageRatio = item.value"
+            >
+              <text class="ai-card-text" :style="pickTextStyle(imageRatio == item.value)">{{ item.label }}</text>
+            </view>
+          </view>
+        </view>
+
+        <view v-if="kind == 'video'" class="ai-param-group">
+          <text class="ai-panel-title">{{ tr('清晰度') }}</text>
+          <view class="ai-grid">
+            <view
+              v-for="(item, i) in videoResolutionOptions()"
+              :key="i"
+              :class="['ai-card', videoResolution == item.value ? 'ai-card-on' : '']"
+              :style="pickStyle(videoResolution == item.value)"
+              @click="videoResolution = item.value"
+            >
+              <text class="ai-card-text" :style="pickTextStyle(videoResolution == item.value)">{{ item.label }}</text>
+            </view>
+          </view>
+        </view>
+        <view v-if="kind == 'video'" class="ai-param-group">
+          <text class="ai-panel-title">{{ tr('比例') }}</text>
+          <view class="ai-grid">
+            <view
+              v-for="(item, i) in videoRatioOptions()"
+              :key="i"
+              :class="['ai-card', videoRatio == item.value ? 'ai-card-on' : '']"
+              :style="pickStyle(videoRatio == item.value)"
+              @click="videoRatio = item.value"
+            >
+              <text class="ai-card-text" :style="pickTextStyle(videoRatio == item.value)">{{ item.label }}</text>
+            </view>
+          </view>
+        </view>
+        <view v-if="kind == 'video'" class="ai-param-group">
+          <text class="ai-panel-title">{{ tr('时长') }}</text>
+          <view class="ai-grid">
+            <view
+              v-for="(item, i) in videoDurationOptions()"
+              :key="i"
+              :class="['ai-card', videoDuration == item.value ? 'ai-card-on' : '']"
+              :style="pickStyle(videoDuration == item.value)"
+              @click="videoDuration = item.value"
+            >
+              <text class="ai-card-text" :style="pickTextStyle(videoDuration == item.value)">{{ item.label }}</text>
+            </view>
+          </view>
+        </view>
+
+        <view v-if="kind == 'digital_human'" class="ai-param-group">
+          <text class="ai-panel-title">{{ tr('驱动方式') }}</text>
+          <view class="ai-grid">
+            <view
+              v-for="(item, i) in digitalHumanDriveOptions()"
+              :key="i"
+              :class="['ai-card', digitalHumanDrive == item.value ? 'ai-card-on' : '']"
+              :style="pickStyle(digitalHumanDrive == item.value)"
+              @click="digitalHumanDrive = item.value"
+            >
+              <text class="ai-card-text" :style="pickTextStyle(digitalHumanDrive == item.value)">{{ item.label }}</text>
+            </view>
+          </view>
+        </view>
+        <view v-if="kind == 'digital_human' && digitalHumanDrive == 'text'" class="ai-param-group">
+          <text class="ai-panel-title">{{ tr('音色') }}</text>
+          <view class="ai-voices">
+            <view
+              v-for="(item, i) in digitalVoiceOptions"
+              :key="i"
+              :class="['ai-voice', digitalVoice == item.value ? 'ai-card-on' : '']"
+              :style="pickStyle(digitalVoice == item.value)"
+              @click="digitalVoice = item.value"
+            >
+              <view class="ai-voice-head">
+                <text class="ai-voice-name" :style="pickTextStyle(digitalVoice == item.value)">{{ item.label }}</text>
+                <text class="ai-voice-listen" :style="accentTextStyle()" @click.stop="previewDigitalVoice(item)">{{ voicePreviewText(item) }}</text>
+              </view>
+              <text v-if="item.desc != ''" class="ai-voice-desc">{{ item.desc }}</text>
+              <text v-if="item.meta != ''" class="ai-voice-meta">{{ item.meta }}</text>
+              <view v-if="item.tags.length > 0" class="ai-voice-tags">
+                <text v-for="(tag, ti) in item.tags" :key="ti" class="ai-voice-tag">{{ tag }}</text>
+              </view>
+            </view>
+          </view>
+          <text v-if="digitalVoiceOptions.length == 0" class="ai-voice-meta">{{ tr('暂无可用音色') }}</text>
+        </view>
+
+        <view v-if="kind == 'digital_human'" class="ai-param-group">
+          <text class="ai-panel-title">{{ tr('清晰度') }}</text>
+          <view class="ai-grid">
+            <view
+              v-for="(item, i) in digitalHumanModeOptions()"
+              :key="i"
+              :class="['ai-card', digitalHumanMode == item.value ? 'ai-card-on' : '']"
+              :style="pickStyle(digitalHumanMode == item.value)"
+              @click="digitalHumanMode = item.value"
+            >
+              <text class="ai-card-text" :style="pickTextStyle(digitalHumanMode == item.value)">{{ item.label }}</text>
+            </view>
+          </view>
+        </view>
+
+        <view v-if="kind == 'music'" class="ai-param-group">
+          <text class="ai-panel-title">{{ tr('类型') }}</text>
+          <view class="ai-grid">
+            <view
+              v-for="(item, i) in musicTypeOptions()"
+              :key="i"
+              :class="['ai-card', musicType == item.value ? 'ai-card-on' : '']"
+              :style="pickStyle(musicType == item.value)"
+              @click="musicType = item.value"
+            >
+              <text class="ai-card-text" :style="pickTextStyle(musicType == item.value)">{{ item.label }}</text>
+            </view>
+          </view>
+        </view>
+        <view v-if="kind == 'music'" class="ai-param-group">
+          <text class="ai-panel-title">{{ tr('风格') }}</text>
+          <view class="ai-grid">
+            <view
+              v-for="(item, i) in musicStyleOptions()"
+              :key="i"
+              :class="['ai-card', musicStyle == item ? 'ai-card-on' : '']"
+              :style="pickStyle(musicStyle == item)"
+              @click="musicStyle = item"
+            >
+              <text class="ai-card-text" :style="pickTextStyle(musicStyle == item)">{{ tr(item) }}</text>
+            </view>
+          </view>
+        </view>
+        <view v-if="kind == 'music'" class="ai-param-group">
+          <text class="ai-panel-title">{{ tr('时长') }}</text>
+          <view class="ai-grid">
+            <view
+              v-for="(item, i) in musicDurationOptions()"
+              :key="i"
+              :class="['ai-card', musicDuration == item.value ? 'ai-card-on' : '']"
+              :style="pickStyle(musicDuration == item.value)"
+              @click="musicDuration = item.value"
+            >
+              <text class="ai-card-text" :style="pickTextStyle(musicDuration == item.value)">{{ item.label }}</text>
+            </view>
+          </view>
+        </view>
+
+        <view v-if="kind == 'speech'" class="ai-param-group">
+          <text class="ai-panel-title">{{ tr('音色') }}</text>
+          <view class="ai-voices">
+            <view
+              v-for="(item, i) in voiceOptions()"
+              :key="i"
+              :class="['ai-voice', speechVoice == item.value ? 'ai-card-on' : '']"
+              :style="pickStyle(speechVoice == item.value)"
+              @click="speechVoice = item.value"
+            >
+              <view class="ai-voice-head">
+                <text class="ai-voice-name" :style="pickTextStyle(speechVoice == item.value)">{{ item.label }}</text>
+                <text class="ai-voice-listen" :style="accentTextStyle()" @click.stop="previewVoice(item)">{{ voicePreviewText(item) }}</text>
+              </view>
+              <text v-if="item.desc != ''" class="ai-voice-desc">{{ item.desc }}</text>
+              <text v-if="item.meta != ''" class="ai-voice-meta">{{ item.meta }}</text>
+              <view v-if="item.tags.length > 0" class="ai-voice-tags">
+                <text v-for="(tag, ti) in item.tags" :key="ti" class="ai-voice-tag">{{ tag }}</text>
+              </view>
+            </view>
+          </view>
+        </view>
+        </scroll-view>
+      </view>
+
+      <view v-if="busy && kind != 'chat' && !agentChatStream" class="ai-progress" :style="progressTrackStyle()">
+        <view class="ai-progress-bar" :style="barStyle()"></view>
+      </view>
+      <text v-if="error != ''" class="ai-error">{{ error }}</text>
+    </view>
+
+    <!-- 对话结果 -->
+    <view v-if="chatMessages.length > 0" class="ai-result ai-chat" :style="resultStyle()">
+      <view
+        v-for="(msg, i) in chatMessages"
+        :key="i"
+        :class="['ai-bubble', msg.role == 'user' ? 'ai-bubble-user' : 'ai-bubble-assistant']"
+        :style="bubbleStyle(msg.role == 'user')"
+      >
+        <view v-if="msg.images != null && msg.images.length > 0" class="ai-bubble-imgs">
+          <image v-for="(src, k) in msg.images" :key="k" class="ai-bubble-img" :src="src" mode="aspectFill" />
+        </view>
+        <text class="ai-bubble-text" :style="bubbleTextStyle(msg.role == 'user')">{{ msg.content != '' ? msg.content : tr('正在思考…') }}</text>
+      </view>
+      <text class="ai-clear" :style="mutedStyle()" @click="clearResult">{{ tr('清空') }}</text>
+    </view>
+
+    <!-- 生成结果 -->
+    <view v-if="asset != null" class="ai-result" :style="resultStyle()">
+      <image
+        v-if="assetIsImage()"
+        class="ai-media"
+        :src="assetUrl()"
+        mode="widthFix"
+        @click="previewAsset"
+      />
+      <video
+        v-else-if="assetIsVideo()"
+        class="ai-media-video"
+        :src="assetUrl()"
+        :controls="true"
+        :autoplay="true"
+        object-fit="contain"
+      />
+      <view v-else class="ai-audio" :style="softStyle()" @click="toggleAudio">
+        <text class="ai-audio-icon" :style="accentTextStyle()">{{ audioPlaying ? '❚❚' : '▶' }}</text>
+        <text class="ai-audio-text" :style="mutedStyle()">{{ tr('播放生成音频') }}</text>
+      </view>
+      <view class="ai-actions">
+        <view class="ai-action" :style="actionStyle()" @click="downloadAsset">
+          <text class="ai-action-text" :style="actionTextStyle()">{{ tr('下载') }}</text>
+        </view>
+        <view class="ai-action ai-action-primary" :style="primaryActionStyle()" @click="clearResult">
+          <text class="ai-action-text ai-action-text-primary">{{ tr('再来一次') }}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import {
+  aiCatalog,
+  autoStreamLive,
+  chatStreamLive,
+  generateDigitalHuman,
+  generateImage,
+  generateMusic,
+  generateSpeech,
+  previewSpeech,
+  generateVideo,
+  taskDetail,
+} from '../../utils/api.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { localizedText, onContentTranslated, offContentTranslated } from '../../utils/content-i18n.uts'
+import { getToken } from '../../utils/storage.uts'
+import { isDarkColor } from '../../utils/site-theme.uts'
+import { fileUrl, toast, bindHorizontalDrag } from '../../utils/util.uts'
+import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
+import { hasComboMatch } from '../../utils/ai-price.uts'
+
+// 装修区默认模式：与 PC 端 AI_CREATOR_MODES 保持一致。
+const AI_MODES: string[] = ['AI 对话', '图片创作', '视频创作', '数字人', '音乐创作', '语音配音']
+const IMAGE_TIERS: string[] = ['1K', '2K', '4K']
+const IMAGE_RATIOS: string[] = ['1:1', '3:4', '4:3', '16:9', '9:16', '2:3', '3:2']
+const VIDEO_RESOLUTIONS: string[] = ['480p', '720p', '1080p', '4K']
+const VIDEO_RATIOS: string[] = ['16:9', '9:16', '1:1']
+const VIDEO_RATIO_SIZES: any = { '16:9': '960x540', '9:16': '540x960', '1:1': '720x720', '4:3': '960x720', '3:4': '720x960' }
+const VIDEO_DURATIONS: string[] = ['5', '10']
+const MUSIC_STYLES: string[] = ['流行', '轻音乐', '摇滚', '电子', '民谣', '古风']
+const MUSIC_DURATIONS: string[] = ['10', '20', '30']
+const VOICES: string[] = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer']
+const TEXT_EXTS: string[] = ['txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'xml', 'yml', 'yaml', 'html', 'css', 'js', 'ts', 'vue', 'go', 'py', 'java', 'php', 'rb', 'rs', 'sql', 'log', 'ini', 'conf', 'toml', 'env']
+const AUDIO_EXTS: string[] = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'amr']
+// 模型选择缓存的固定能力键与价目组合维度，避免遍历对象键。
+const CAPABILITIES: string[] = ['chat', 'image', 'video', 'digital_human', 'music', 'tts']
+const PRICE_KEYS: string[] = ['size', 'resolution', 'duration', 'mode', 'style', 'voice']
+const MAX_ATTACH_BYTES = 5 * 1024 * 1024
+const MAX_ATTACH_CHARS = 12000
+const MAX_IMAGE_EDGE = 1280
+const MAX_VIDEO_BYTES = 20 * 1024 * 1024
+const MAX_AUDIO_BYTES = 10 * 1024 * 1024
+
+// AI 创作区：在装修区块内直接完成对话、图片、视频、音乐与语音创作。
+export default {
+  props: {
+    block: { type: Object, default: function () { return {} } },
+    // 页面级装修样式（已合并浏览者选择的配色方案）。
+    pageStyle: { type: Object, default: function () { return {} } },
+    // 浏览者选择的配色方案；'' 跟随时为 null。
+    scheme: { type: Object, default: function () { return {} } },
+  },
+  data() {
+    return {
+      prompt: '',
+      // 空字符串表示 Agent 模式：交给后台按输入内容自动选择能力。
+      activeMode: '',
+      panel: '',
+      // 点击标签后让横向列表自动把该标签滚动到可见区域。
+      modeScroll: '',
+      // 仅在小程序 / App 测量失败时作为兜底：scroll-into-view 只滚到最近边缘，不能常态使用。
+      modeIntoView: '',
+      // 能力标签条的滚动位置：小程序 / App 点击标签后按实际位置滚动到中间。
+      modeScrollLeft: 0,
+      modeScrollNow: 0,
+      attachments: [] as any[],
+      busy: false,
+      error: '',
+      progress: 0,
+      asset: null,
+      chatMessages: [] as any[],
+      // Agent 判定为对话时隐藏进度条，改用文字气泡展示。
+      agentChatStream: false,
+      conversationId: '',
+      // 模型目录按能力缓存，切换能力时直接复用。
+      modelCache: {} as any,
+      modelChoices: [] as any[],
+      modelSelections: {} as any,
+      modelLoading: false,
+      modelSeq: 0,
+      // 加载失败的厂商 logo，回退到首字母方块。
+      logoErrors: [] as any[],
+      // 参数选择统一用字符串保存，'' / '0' 表示自动。
+      imageSize: '',
+      imageRatio: '',
+      videoResolution: '',
+      videoRatio: '',
+      videoDuration: '',
+      digitalHumanDrive: 'text',
+      digitalHumanMode: 'standard',
+      musicStyle: '',
+      musicType: 'song',
+      musicDuration: '0',
+      speechVoice: '',
+      // 音色试听：正在合成/播放的音色、音频上下文与按音色缓存的试听地址。
+      voicePreviewing: '',
+      voicePlayingValue: '',
+      voicePreviewBox: {} as any,
+      voicePreviewCache: {} as any,
+      // 数字人文本驱动音色：取自语音合成目录的默认模型。
+      digitalVoice: '',
+      digitalVoiceOptions: [] as any[],
+      digitalVoiceModel: '',
+      digitalVoicesLoaded: false,
+      progressTimer: 0,
+      audioBox: {} as any,
+      audioPlaying: false,
+      // 装修文案翻译版本号：服务端译文返回后自增，触发重新渲染。
+      contentI18nVersion: 0,
+      contentI18nListener: null as any,
+    }
+  },
+  computed: {
+    kind(): string {
+      if (this.activeMode == '') return 'auto'
+      return this.modeKind(this.activeMode)
+    },
+    needLogin(): boolean {
+      return getToken() == ''
+    },
+  },
+  watch: {
+    kind: function (value: any) {
+      this.panel = ''
+      // 切换能力后移除新能力 / 新模型不支持或超出数量的附件。
+      this.syncAttachmentsWithModel()
+      this.normalizeParams()
+      this.loadModels(value)
+      if (value == 'digital_human') this.loadDigitalVoices()
+    },
+    // 弹窗打开时锁住页面滚动，关闭后恢复。
+    panel: function (value: any, oldValue: any) {
+      const wasOpen = oldValue != null && oldValue != ''
+      const isOpen = value != null && value != ''
+      if (isOpen && !wasOpen) lockPageScroll()
+      else if (!isOpen && wasOpen) {
+        unlockPageScroll()
+        this.stopVoicePreview()
+      }
+    },
+  },
+  mounted() {
+    this.normalizeParams()
+    this.loadModels(this.kind)
+    // #ifdef H5
+    // 创作模式标签支持按住鼠标左右拖动滑动。
+    bindHorizontalDrag()
+    // #endif
+    // 订阅装修文案的译文更新，译文到达后刷新标题、占位文案等。
+    const listener = () => {
+      this.contentI18nVersion = this.contentI18nVersion + 1
+    }
+    this.contentI18nListener = listener
+    onContentTranslated(listener)
+  },
+  beforeUnmount() {
+    // uni-app x（Vue3）卸载钩子：停止定时器与音频，并解除全局订阅。
+    this.stopFakeProgress(false)
+    this.stopAudio()
+    this.stopVoicePreview()
+    if (this.voicePreviewBox.ctx != null) {
+      this.voicePreviewBox.ctx.destroy()
+      this.voicePreviewBox.ctx = null
+    }
+    if (this.contentI18nListener != null) {
+      offContentTranslated(this.contentI18nListener)
+      this.contentI18nListener = null
+    }
+  },
+  methods: {
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    // 浮层上的 touchmove 占位：阻止触摸滚动页面。
+    noop() {},
+    // 装修文案翻译：内置词典优先，未收录的自定义文案走服务端翻译缓存。
+    localized(value: string): string {
+      // 读取版本号建立响应式依赖，译文返回后触发重新渲染。
+      if (this.contentI18nVersion < 0) return ''
+      return localizedText(value)
+    },
+    // ---------- 装修配置读取 ----------
+    blockData(): any {
+      const b: any = this.block
+      return b != null ? b : {}
+    },
+    propsOf(): any {
+      const b: any = this.blockData()
+      const p = b.props
+      return p != null ? p : {}
+    },
+    propText(key: string): string {
+      const p: any = this.propsOf()
+      const v = p[key]
+      return v == null ? '' : '' + v
+    },
+    propBool(key: string, def: boolean): boolean {
+      const p: any = this.propsOf()
+      const v = p[key]
+      if (v == null) return def
+      if (v == true || '' + v == 'true') return true
+      if (v == false || '' + v == 'false') return false
+      return def
+    },
+    styleOf(): any {
+      const p: any = this.propsOf()
+      const s = p.style
+      return s != null ? s : {}
+    },
+    // ---------- 主题：跟随页面装修配色与浏览者选择的风格 ----------
+    pageStyleObj(): any {
+      const p: any = this.pageStyle
+      return p != null ? p : {}
+    },
+    schemeObj(): any {
+      const s: any = this.scheme
+      return s != null ? s : {}
+    },
+    themeBg(): string {
+      const p: any = this.pageStyleObj()
+      const s: any = this.schemeObj()
+      const bg = p['background'] != null ? ('' + p['background']).trim() : ''
+      if (bg != '') return bg
+      return s['background'] != null ? ('' + s['background']).trim() : ''
+    },
+    // 主色优先级：页面装修（已合并风格）> 配色方案 > 区块样式 > 默认蓝。
+    accent(): string {
+      const p: any = this.pageStyleObj()
+      const s: any = this.schemeObj()
+      var c = p['accent'] != null ? ('' + p['accent']).trim() : ''
+      if (c == '') c = s['accent'] != null ? ('' + s['accent']).trim() : ''
+      if (c == '') {
+        const st: any = this.styleOf()
+        c = st['accent'] != null ? ('' + st['accent']).trim() : ''
+      }
+      return c != '' ? c : '#2f6bff'
+    },
+    // 把主色转成带透明度的 rgba，用于选中底色与浅色块。
+    accentAlpha(alpha: number): string {
+      const c = this.accent()
+      if (c.indexOf('#') != 0) return c
+      const hex = c.substring(1)
+      if (hex.length != 3 && hex.length != 6) return c
+      var r = 0
+      var g = 0
+      var b = 0
+      if (hex.length == 3) {
+        r = parseInt(hex.substring(0, 1) + hex.substring(0, 1), 16)
+        g = parseInt(hex.substring(1, 2) + hex.substring(1, 2), 16)
+        b = parseInt(hex.substring(2, 3) + hex.substring(2, 3), 16)
+      } else {
+        r = parseInt(hex.substring(0, 2), 16)
+        g = parseInt(hex.substring(2, 4), 16)
+        b = parseInt(hex.substring(4, 6), 16)
+      }
+      if (isNaN(r) || isNaN(g) || isNaN(b)) return c
+      return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')'
+    },
+    isDark(): boolean {
+      const p: any = this.pageStyleObj()
+      const s: any = this.schemeObj()
+      const bg = this.themeBg()
+      if (bg != '' && bg.indexOf('gradient') < 0) return isDarkColor(bg)
+      const color = p['color'] != null ? ('' + p['color']).trim() : (s['color'] != null ? ('' + s['color']).trim() : '')
+      if (color != '') return isDarkColor(color)
+      const st: any = this.styleOf()
+      const sc = st['color'] != null ? ('' + st['color']).trim() : ''
+      return sc != '' ? isDarkColor(sc) : false
+    },
+    textColor(): string {
+      const p: any = this.pageStyleObj()
+      const s: any = this.schemeObj()
+      var c = p['color'] != null ? ('' + p['color']).trim() : ''
+      if (c == '') c = s['color'] != null ? ('' + s['color']).trim() : ''
+      if (c == '') {
+        const st: any = this.styleOf()
+        c = st['color'] != null ? ('' + st['color']).trim() : ''
+      }
+      if (c != '') return c
+      return this.isDark() ? '#e8eefc' : '#1c2837'
+    },
+    mutedColor(): string {
+      return this.isDark() ? 'rgba(232,238,252,0.62)' : '#64748b'
+    },
+    surface(): string {
+      return this.isDark() ? 'rgba(255,255,255,0.07)' : '#ffffff'
+    },
+    chipBg(): string {
+      return this.isDark() ? 'rgba(255,255,255,0.10)' : '#f1f5f9'
+    },
+    borderColor(): string {
+      return this.isDark() ? 'rgba(255,255,255,0.16)' : '#e7ebf2'
+    },
+    softStyle(): any {
+      return { backgroundColor: this.accentAlpha(this.isDark() ? 0.22 : 0.10) }
+    },
+    accentTextStyle(): any {
+      return { color: this.accent() }
+    },
+    mutedStyle(): any {
+      return { color: this.mutedColor() }
+    },
+    strongTextStyle(): any {
+      return { color: this.textColor(), fontWeight: 'bold' }
+    },
+    modeStyle(active: boolean): any {
+      return { backgroundColor: active ? this.accent() : this.chipBg() }
+    },
+    modeTextStyle(active: boolean): any {
+      return { color: active ? '#ffffff' : this.mutedColor() }
+    },
+    pickStyle(active: boolean): any {
+      return {
+        borderWidth: '1px',
+        borderStyle: 'solid',
+        borderColor: active ? this.accent() : this.borderColor(),
+        backgroundColor: active ? this.accentAlpha(this.isDark() ? 0.22 : 0.10) : this.surface(),
+      }
+    },
+    pickTextStyle(active: boolean): any {
+      return { color: active ? this.accent() : this.textColor() }
+    },
+    fieldStyle(): any {
+      return { backgroundColor: this.chipBg() }
+    },
+    badgeStyle(): any {
+      return { backgroundColor: this.accentAlpha(this.isDark() ? 0.22 : 0.10), color: this.accent() }
+    },
+    attachStyle(): any {
+      const e = this.esStyle('attach')
+      if (e['color'] == null && !this.supportsAttach()) e['color'] = this.mutedColor()
+      return e
+    },
+    inputStyle(): any {
+      const e = this.esStyle('placeholder')
+      e['backgroundColor'] = this.chipBg()
+      if (e['color'] == null) e['color'] = this.textColor()
+      return e
+    },
+    panelStyle(): any {
+      return { backgroundColor: this.isDark() ? '#111d33' : '#ffffff' }
+    },
+    resultStyle(): any {
+      return { backgroundColor: this.surface(), borderColor: this.borderColor() }
+    },
+    bubbleStyle(user: boolean): any {
+      return { backgroundColor: user ? this.accent() : this.chipBg() }
+    },
+    bubbleTextStyle(user: boolean): any {
+      return { color: user ? '#ffffff' : this.textColor() }
+    },
+    actionStyle(): any {
+      return { borderColor: this.borderColor() }
+    },
+    primaryActionStyle(): any {
+      return { borderColor: this.accent(), backgroundColor: this.accent() }
+    },
+    actionTextStyle(): any {
+      return { color: this.mutedColor() }
+    },
+    progressTrackStyle(): any {
+      return { backgroundColor: this.accentAlpha(0.14) }
+    },
+    numOf(key: string, def: number): number {
+      const s: any = this.styleOf()
+      const v = s[key]
+      if (v == null || '' + v == '') return def
+      const n = Number(v)
+      return isNaN(n) ? def : n
+    },
+    // 元素级样式：与后台装修预览使用同一套规则。
+    esStyle(key: string): any {
+      const out: any = {}
+      const p: any = this.propsOf()
+      const elements = p.elements
+      if (elements == null) return out
+      const raw = elements[key]
+      if (raw == null) return out
+      const has = function (value: any): boolean {
+        return value != null && '' + value != ''
+      }
+      const color = raw.color != null ? ('' + raw.color).trim() : ''
+      if (color != '') out['color'] = color
+      if (has(raw.fontSize) && !isNaN(Number(raw.fontSize))) out['fontSize'] = Number(raw.fontSize) + 'px'
+      const background = raw.background != null ? ('' + raw.background).trim() : ''
+      if (background != '') out['background'] = background
+      if (has(raw.borderWidth) && !isNaN(Number(raw.borderWidth))) {
+        out['borderWidth'] = Number(raw.borderWidth) + 'px'
+        out['borderStyle'] = 'solid'
+      }
+      const borderColor = raw.borderColor != null ? ('' + raw.borderColor).trim() : ''
+      if (borderColor != '') out['borderColor'] = borderColor
+      if (has(raw.radius) && !isNaN(Number(raw.radius))) out['borderRadius'] = Number(raw.radius) + 'px'
+      if (has(raw.paddingX) && !isNaN(Number(raw.paddingX))) {
+        out['paddingLeft'] = Number(raw.paddingX) + 'px'
+        out['paddingRight'] = Number(raw.paddingX) + 'px'
+      }
+      if (has(raw.paddingY) && !isNaN(Number(raw.paddingY))) {
+        out['paddingTop'] = Number(raw.paddingY) + 'px'
+        out['paddingBottom'] = Number(raw.paddingY) + 'px'
+      }
+      // 四向内边距：单边设置覆盖上下 / 左右成对值。
+      if (has(raw.paddingTop) && !isNaN(Number(raw.paddingTop))) out['paddingTop'] = Number(raw.paddingTop) + 'px'
+      if (has(raw.paddingRight) && !isNaN(Number(raw.paddingRight))) out['paddingRight'] = Number(raw.paddingRight) + 'px'
+      if (has(raw.paddingBottom) && !isNaN(Number(raw.paddingBottom))) out['paddingBottom'] = Number(raw.paddingBottom) + 'px'
+      if (has(raw.paddingLeft) && !isNaN(Number(raw.paddingLeft))) out['paddingLeft'] = Number(raw.paddingLeft) + 'px'
+      if (has(raw.marginTop) && !isNaN(Number(raw.marginTop))) out['marginTop'] = Number(raw.marginTop) + 'px'
+      if (has(raw.marginBottom) && !isNaN(Number(raw.marginBottom))) out['marginBottom'] = Number(raw.marginBottom) + 'px'
+      if (has(raw.marginLeft) && !isNaN(Number(raw.marginLeft))) out['marginLeft'] = Number(raw.marginLeft) + 'px'
+      if (has(raw.marginRight) && !isNaN(Number(raw.marginRight))) out['marginRight'] = Number(raw.marginRight) + 'px'
+      if (raw.align != null && '' + raw.align != '') out['textAlign'] = '' + raw.align
+      if (raw.bold == true) out['fontWeight'] = 'bold'
+      return out
+    },
+    wrapStyle(): any {
+      const px = this.numOf('paddingX', 32)
+      const py = this.numOf('paddingY', 56)
+      const mx = this.numOf('marginX', 0)
+      const my = this.numOf('marginY', 0)
+      // 四向间距：单边优先，未设置时回退到上下 / 左右成对值。
+      const pt = this.numOf('paddingTop', py)
+      const pr = this.numOf('paddingRight', px)
+      const pb = this.numOf('paddingBottom', py)
+      const pl = this.numOf('paddingLeft', px)
+      const mt = this.numOf('marginTop', my)
+      const mr = this.numOf('marginRight', mx)
+      const mb = this.numOf('marginBottom', my)
+      const ml = this.numOf('marginLeft', mx)
+      const radius = this.numOf('radius', 0)
+      const s: any = this.styleOf()
+      const bgRaw = s['background'] == null ? '' : '' + s['background']
+      const isGradient = bgRaw.indexOf('gradient') >= 0
+      const out: any = {
+        paddingTop: pt + 'px',
+        paddingBottom: pb + 'px',
+        paddingLeft: pl + 'px',
+        paddingRight: pr + 'px',
+        marginTop: mt + 'px',
+        marginBottom: mb + 'px',
+        marginLeft: ml + 'px',
+        marginRight: mr + 'px',
+        backgroundColor: isGradient || bgRaw == '' ? 'transparent' : bgRaw,
+        borderRadius: radius + 'px',
+      }
+      if (isGradient) out['backgroundImage'] = bgRaw
+      return out
+    },
+    titleStyle(): any {
+      const out = this.esStyle('title')
+      if (out['fontSize'] == null) out['fontSize'] = '24px'
+      if (out['color'] == null) out['color'] = this.textColor()
+      // 暗夜黑风格：装修里配置的近黑色标题在深色底上看不清，切换为浅色文字；品牌彩色保持原样。
+      if (this.isDark() && this.isNearBlack('' + out['color'])) out['color'] = '#e8eefc'
+      if (out['fontWeight'] == null) out['fontWeight'] = 'bold'
+      return out
+    },
+    // 计算颜色亮度（0-255），无法识别时返回 -1。仅用于判断标题是否为近黑色。
+    colorBrightness(value: string): number {
+      const text = value != null ? ('' + value).trim() : ''
+      if (text == '') return -1
+      var r = 0
+      var g = 0
+      var b = 0
+      if (text.indexOf('#') == 0) {
+        var hex = text.substring(1)
+        if (hex.length == 3) hex = hex.substring(0, 1) + hex.substring(0, 1) + hex.substring(1, 2) + hex.substring(1, 2) + hex.substring(2, 3) + hex.substring(2, 3)
+        if (hex.length < 6) return -1
+        r = parseInt(hex.substring(0, 2), 16)
+        g = parseInt(hex.substring(2, 4), 16)
+        b = parseInt(hex.substring(4, 6), 16)
+      } else if (text.indexOf('rgb') == 0) {
+        const nums = text.replace('rgba', '').replace('rgb', '').replace('(', '').replace(')', '').split(',')
+        if (nums.length < 3) return -1
+        r = Number(nums[0].trim())
+        g = Number(nums[1].trim())
+        b = Number(nums[2].trim())
+      } else {
+        return -1
+      }
+      if (isNaN(r) || isNaN(g) || isNaN(b)) return -1
+      return r * 0.299 + g * 0.587 + b * 0.114
+    },
+    // 近黑色：亮度过低（如装修默认的 #0f172a）；品牌彩色亮度更高，不会被误判。
+    isNearBlack(value: string): boolean {
+      const brightness = this.colorBrightness(value)
+      return brightness >= 0 && brightness < 90
+    },
+    boxStyle(): any {
+      const e = this.esStyle('box')
+      const dark = this.isDark()
+      return {
+        paddingTop: e['paddingTop'] != null ? e['paddingTop'] : '16px',
+        paddingBottom: e['paddingBottom'] != null ? e['paddingBottom'] : '16px',
+        paddingLeft: e['paddingLeft'] != null ? e['paddingLeft'] : '16px',
+        paddingRight: e['paddingRight'] != null ? e['paddingRight'] : '16px',
+        borderWidth: e['borderWidth'] != null ? e['borderWidth'] : '1px',
+        borderStyle: 'solid',
+        borderColor: e['borderColor'] != null ? e['borderColor'] : this.borderColor(),
+        borderRadius: e['borderRadius'] != null ? e['borderRadius'] : '18px',
+        backgroundColor: e['background'] != null ? e['background'] : this.surface(),
+        boxShadow: dark ? '0 18px 50px rgba(0,0,0,0.45)' : '0 18px 50px ' + this.accentAlpha(0.12),
+      }
+    },
+    submitStyle(): any {
+      const e = this.esStyle('submit')
+      return {
+        paddingLeft: e['paddingLeft'] != null ? e['paddingLeft'] : '22px',
+        paddingRight: e['paddingRight'] != null ? e['paddingRight'] : '22px',
+        paddingTop: e['paddingTop'] != null ? e['paddingTop'] : '10px',
+        paddingBottom: e['paddingBottom'] != null ? e['paddingBottom'] : '10px',
+        borderRadius: e['borderRadius'] != null ? e['borderRadius'] : '10px',
+        backgroundColor: e['background'] != null ? e['background'] : this.accent(),
+      }
+    },
+    submitTextStyle(): any {
+      const e = this.esStyle('submit')
+      return {
+        color: e['color'] != null ? e['color'] : '#ffffff',
+        fontSize: e['fontSize'] != null ? e['fontSize'] : '14px',
+      }
+    },
+    barStyle(): any {
+      return { width: this.progress + '%', backgroundColor: this.accent() }
+    },
+    // 厂商 logo 加载失败时记录，模板回退到首字母方块。
+    logoFailed(value: string): boolean {
+      return this.logoErrors.indexOf(value) >= 0
+    },
+    onLogoError(value: string) {
+      if (value == '' || this.logoErrors.indexOf(value) >= 0) return
+      const next: any[] = []
+      for (var i = 0; i < this.logoErrors.length; i++) next.push(this.logoErrors[i])
+      next.push(value)
+      this.logoErrors = next
+    },
+    firstChar(value: any): string {
+      const text = value == null ? '' : '' + value
+      return text.length > 0 ? text.substring(0, 1) : 'AI'
+    },
+
+    // ---------- 模式 ----------
+    modesOf(): string[] {
+      const out: string[] = []
+      const p: any = this.propsOf()
+      const list = p.modes
+      if (list != null && list.length != null) {
+        for (var i = 0; i < list.length; i++) {
+          const item = list[i]
+          if (item == null) continue
+          const label = item.label != null ? '' + item.label : '' + item
+          if (label != '' && label != '[object Object]') out.push(label)
+        }
+      }
+      // 老装修数据没有保存模式时回退到固定模式，避免标签整块消失。
+      if (out.length == 0) for (var k = 0; k < AI_MODES.length; k++) out.push(AI_MODES[k])
+      return out
+    },
+    modeKind(label: string): string {
+      if (label.indexOf('图片') >= 0 || label.indexOf('绘画') >= 0 || label.indexOf('图像') >= 0) return 'image'
+      if (label.indexOf('数字人') >= 0) return 'digital_human'
+      if (label.indexOf('视频') >= 0 || label.indexOf('短片') >= 0) return 'video'
+      if (label.indexOf('音乐') >= 0 || label.indexOf('歌曲') >= 0) return 'music'
+      if (label.indexOf('语音') >= 0 || label.indexOf('配音') >= 0 || label.indexOf('播报') >= 0) return 'speech'
+      return 'chat'
+    },
+    selectMode(label: string) {
+      if (this.busy) return
+      this.activeMode = label
+      this.scrollActiveMode()
+      const index = this.modeIndex(label)
+      this.modeScroll = 'ai-mode-' + index
+      // #ifndef H5
+      // 小程序 / App：按标签实际位置把它滚到可视区中间。
+      if (index > 2) {
+        this.modeIntoView = 'ai-mode-' + (index-1)
+      } else {
+        this.modeIntoView = 'ai-mode-0'
+      }
+      // #endif
+      this.error = ''
+      this.asset = null
+      this.panel = ''
+    },
+    // 记录能力标签条的滚动位置：居中计算需要以当前偏移为基准。
+    onModesScroll(e: any) {
+      const detail: any = e != null ? e.detail : null
+      if (detail != null && detail.scrollLeft != null) this.modeScrollNow = parseFloat('' + detail.scrollLeft)
+    },
+    // H5 的 scroll-view 对横向 scroll-into-view 支持不稳定：这里直接定位标签条的真实
+    // 滚动容器，把当前标签滚到中间，保证只露出一角的标签也能自动进入可视区域。
+    scrollActiveMode() {
+      // #ifdef H5
+      const self: any = this
+      setTimeout(function () {
+        const id = self.modeScroll
+        if (id == '') return
+        const node: any = document.getElementById(id)
+        if (node == null) return
+        // 标签条根节点即 scroll-view 宿主，滚动容器可能是它自身或内部节点。
+        const host: any = node.closest != null ? node.closest('.ai-modes') : null
+        // 定位真正可横向滚动的节点（scroll-view 内部 overflow-x 为 auto 的元素）。
+        var scroller: any = null
+        if (host != null) {
+          const children: any = host.querySelectorAll('*')
+          for (var i = 0; i < children.length; i++) {
+            const el: any = children[i]
+            const cs: any = getComputedStyle(el)
+            if ((cs.overflowX == 'auto' || cs.overflowX == 'scroll') && el.scrollWidth > el.clientWidth + 1) {
+              scroller = el
+              break
+            }
+          }
+          if (scroller == null) {
+            const hs: any = getComputedStyle(host)
+            if (hs.overflowX != 'visible' && host.scrollWidth > host.clientWidth + 1) scroller = host
+          }
+        }
+        if (scroller == null || scroller.scrollWidth <= scroller.clientWidth + 1) return
+        const pRect: any = scroller.getBoundingClientRect()
+        const nRect: any = node.getBoundingClientRect()
+        // 目标位置：让标签在标签条内居中；两端自动收敛，避免出现空白。
+        const centered = scroller.scrollLeft + (nRect.left - pRect.left) - (pRect.width - nRect.width) / 2
+        const max = scroller.scrollWidth - scroller.clientWidth
+        const target = Math.max(0, Math.min(centered, max))
+        if (Math.abs(target - scroller.scrollLeft) < 1) return
+        if (scroller.scrollTo != null) scroller.scrollTo({ left: target, behavior: 'smooth' })
+        else scroller.scrollLeft = target
+      }, 0)
+      // #endif
+    },
+    // 标签在横向列表中的序号：Agent 为 0，其余按装修配置顺序 +1。
+    modeIndex(label: string): number {
+      if (label == '') return 0
+      const list = this.modesOf()
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] == label) return i + 1
+      }
+      return 0
+    },
+    togglePanel(name: string) {
+      this.panel = this.panel == name ? '' : name
+    },
+    closePanel() {
+      this.panel = ''
+    },
+    title(): string {
+      const t = this.propText('title')
+      return t != '' ? this.localized(t) : translate('有什么灵感？我们来创作吧。')
+    },
+    submitText(): string {
+      const t = this.propText('submitText')
+      return t != '' ? this.localized(t) : translate('立即生成')
+    },
+    hintText(): string {
+      return this.localized(this.propText('hint'))
+    },
+    attachText(): string {
+      const t = this.propText('attachText')
+      return t != '' ? this.localized(t) : translate('附件')
+    },
+    // 创作模式标签：装修配置的自定义标签同样走服务端翻译缓存。
+    modeLabel(label: string): string {
+      return this.localized(label)
+    },
+    showAttach(): boolean {
+      return this.propBool('showAttach', true)
+    },
+    placeholder(): string {
+      if (this.kind == 'auto') {
+        const custom = this.propText('placeholder')
+        return custom != '' ? this.localized(custom) : translate('描述你的创意，交给 AI 自动创作…')
+      }
+      if (this.kind == 'digital_human' && this.digitalHumanDrive == 'audio') return translate('上传人物形象与驱动音频…')
+      if (this.kind == 'image') return translate('描述想生成的画面…')
+      if (this.kind == 'video') return translate('描述想生成的视频画面…')
+      if (this.kind == 'music') return translate('描述想要的音乐…')
+      if (this.kind == 'speech') return translate('输入需要配音的文字…')
+      return translate('输入你的问题…')
+    },
+
+    // ---------- 附件 ----------
+    // 当前选中模型支持的输入类型；Agent 或模型目录未就绪时返回空，沿用能力默认值。
+    modelInputTypes(): string[] {
+      const out: string[] = []
+      const model = this.selectedModel()
+      if (model == null || model.inputTypes == null) return out
+      const list: any[] = model.inputTypes as any[]
+      for (var i = 0; i < list.length; i++) {
+        const kind = ('' + list[i]).toLowerCase()
+        // text 表示输入框的文本能力，不是可上传的附件类型，需要过滤。
+        if (kind != 'image' && kind != 'video' && kind != 'audio') continue
+        if (out.indexOf(kind) < 0) out.push(kind)
+      }
+      return out
+    },
+    modelInputLimits(): any {
+      const model = this.selectedModel()
+      if (model == null || model.inputLimits == null) return null
+      return model.inputLimits
+    },
+    // 某类附件的可上传数量；inputLimits 里 text 表示最大字数，不能当作数量。
+    attachCountLimit(kind: string): number {
+      if (kind == 'text') return 0
+      const limits = this.modelInputLimits()
+      if (limits == null) return 0
+      const raw = limits[kind]
+      if (raw == null) return 0
+      const n = Number('' + raw)
+      if (isNaN(n) || n <= 0) return 0
+      return Math.floor(n)
+    },
+    // 文本附件的最大字数（inputLimits.text）；未配置时沿用能力默认值。
+    attachCharLimit(): number {
+      const limits = this.modelInputLimits()
+      if (limits != null) {
+        const raw = limits['text']
+        if (raw != null) {
+          const n = Number('' + raw)
+          if (!isNaN(n) && n > 0) return Math.floor(n)
+        }
+      }
+      return this.kind == 'chat' || this.kind == 'auto' ? MAX_ATTACH_CHARS : 3000
+    },
+    attachKinds(target: string): string[] {
+      var fallback: string[] = []
+      if (target == 'auto') fallback = ['image', 'video', 'audio']
+      else if (target == 'chat') fallback = ['image', 'video']
+      else if (target == 'image') fallback = ['image']
+      else if (target == 'video') fallback = ['image', 'video', 'audio']
+      else if (target == 'digital_human') fallback = ['image', 'audio']
+      // 选择能力后以当前模型的输入类型为准，避免上传模型不支持的文件。
+      const types = this.modelInputTypes()
+      return types.length > 0 ? types : fallback
+    },
+    supportsAttach(): boolean {
+      return this.attachKinds(this.kind).length > 0
+    },
+    // 切换能力 / 模型后按当前模型的 inputTypes 与 inputLimits 清理已选附件。
+    syncAttachmentsWithModel() {
+      if (this.attachments.length == 0) return
+      const allowed: string[] = this.attachKinds(this.kind)
+      const kept: any[] = []
+      for (var i = 0; i < this.attachments.length; i++) {
+        if (allowed.indexOf(this.attachments[i].kind) >= 0) kept.push(this.attachments[i])
+      }
+      this.attachments = this.pruneAttachments(kept)
+    },
+    // 按 inputLimits 截断同类附件数量：保留最新选择，超出部分丢弃并提示。
+    pruneAttachments(list: any[]): any[] {
+      const limits = this.modelInputLimits()
+      if (limits == null) return list
+      const keep: boolean[] = []
+      for (var i = 0; i < list.length; i++) keep.push(true)
+      const counters: any = {}
+      var trimmed = false
+      for (var j = list.length - 1; j >= 0; j--) {
+        const kind = '' + list[j].kind
+        const limit = this.attachCountLimit(kind)
+        if (limit <= 0) continue
+        const used = counters[kind] == null ? 0 : Number('' + counters[kind])
+        if (used >= limit) {
+          keep[j] = false
+          trimmed = true
+        } else {
+          counters[kind] = used + 1
+        }
+      }
+      if (!trimmed) return list
+      const out: any[] = []
+      for (var k = 0; k < list.length; k++) {
+        if (keep[k]) out.push(list[k])
+      }
+      toast(translate('附件数量超出当前模型限制'))
+      return out
+    },
+    attachLabel(kind: string): string {
+      if (kind == 'image') return 'IMG'
+      if (kind == 'video') return 'VIDEO'
+      if (kind == 'audio') return 'AUDIO'
+      return 'TXT'
+    },
+    attachSizeLimit(kind: string): number {
+      if (kind == 'video') return MAX_VIDEO_BYTES
+      if (kind == 'audio') return MAX_AUDIO_BYTES
+      return MAX_ATTACH_BYTES
+    },
+    newId(): string {
+      return '' + Date.now() + '-' + Math.floor(Math.random() * 1000000)
+    },
+    removeAttachment(id: string) {
+      const next: any[] = []
+      for (var i = 0; i < this.attachments.length; i++) {
+        if (this.attachments[i].id != id) next.push(this.attachments[i])
+      }
+      this.attachments = next
+    },
+    mergeAttachments(accepted: any[]) {
+      if (accepted.length == 0) return
+      // 图片创作只支持一张参考图，新选择直接替换旧图。
+      if (this.kind == 'image') {
+        this.attachments = [accepted[0]]
+        return
+      }
+      // 数字人：形象图片与驱动音频各一份，新选择替换同类旧附件。
+      if (this.kind == 'digital_human') {
+        const merged: any[] = []
+        for (var i = 0; i < this.attachments.length; i++) merged.push(this.attachments[i])
+        for (var j = 0; j < accepted.length; j++) {
+          const item = accepted[j]
+          var replaced = false
+          for (var k = 0; k < merged.length; k++) {
+            if (merged[k].kind == item.kind) {
+              merged[k] = item
+              replaced = true
+              break
+            }
+          }
+          if (!replaced) merged.push(item)
+        }
+        while (merged.length > 2) merged.shift()
+        this.attachments = this.pruneAttachments(merged)
+        return
+      }
+      const next: any[] = []
+      for (var m = 0; m < this.attachments.length; m++) next.push(this.attachments[m])
+      for (var n = 0; n < accepted.length; n++) next.push(accepted[n])
+      this.attachments = this.pruneAttachments(next)
+    },
+    chooseAttach() {
+      if (!this.supportsAttach() || this.busy) return
+      // #ifdef H5
+      // 浏览器文件选择框可一次多选，直接打开即可。
+      this.pickFiles()
+      // #endif
+      // #ifndef H5
+      // 小程序 / App 一次只能走一种系统选择器：支持多类型时先让用户选类型。
+      const allowed: string[] = this.attachKinds(this.kind)
+      const kinds: string[] = []
+      const labels: string[] = []
+      if (allowed.indexOf('image') >= 0) { kinds.push('image'); labels.push(translate('图片')) }
+      if (allowed.indexOf('video') >= 0) { kinds.push('video'); labels.push(translate('视频')) }
+      if (allowed.indexOf('audio') >= 0) { kinds.push('audio'); labels.push(translate('音频')) }
+      if (allowed.indexOf('text') >= 0) { kinds.push('text'); labels.push(translate('文本文件')) }
+      if (kinds.length == 0) {
+        toast(translate('当前能力暂不支持该附件类型'))
+        return
+      }
+      if (kinds.length == 1) {
+        this.pickLocalFiles(kinds[0])
+        return
+      }
+      const self: any = this
+      uni.showActionSheet({
+        itemList: labels,
+        success: function (res: any) {
+          const idx = res.tapIndex
+          if (idx >= 0 && idx < kinds.length) self.pickLocalFiles(kinds[idx])
+        },
+      })
+      // #endif
+    },
+    promptWithAttachments(text: string): string {
+      const files: any[] = []
+      for (var i = 0; i < this.attachments.length; i++) {
+        if (this.attachments[i].kind == 'text') files.push(this.attachments[i])
+      }
+      if (files.length == 0) return text
+      const limit = this.attachCharLimit()
+      var body = ''
+      for (var j = 0; j < files.length; j++) {
+        const content = files[j].content == null ? '' : '' + files[j].content
+        if (body != '') body += '\n\n'
+        body += '【参考文件】' + files[j].name + '\n' + content.substring(0, limit)
+      }
+      return text + '\n\n' + body
+    },
+
+    // ---------- 模型目录 ----------
+    capabilityOf(target: string): string {
+      if (target == 'auto') return ''
+      if (target == 'speech') return 'tts'
+      return target
+    },
+    async loadModels(target: string) {
+      const capability = this.capabilityOf(target)
+      this.modelSeq = this.modelSeq + 1
+      const seq = this.modelSeq
+      if (capability == '') {
+        this.modelChoices = []
+        this.modelLoading = false
+        return
+      }
+      const cached = this.modelCache[capability]
+      if (cached != null) {
+        this.modelChoices = cached
+        this.ensureModelSelected(capability, cached)
+        this.syncAttachmentsWithModel()
+        this.normalizeParams()
+        return
+      }
+      this.modelChoices = []
+      this.modelLoading = true
+      try {
+        const catalog = await aiCatalog(capability)
+        const choices: any[] = []
+        if (catalog != null) {
+          for (var i = 0; i < catalog.length; i++) {
+            const provider = catalog[i]
+            const models = provider.models != null ? provider.models : []
+            for (var j = 0; j < models.length; j++) {
+              const model = models[j]
+              choices.push({
+                value: '' + provider.providerKey + '::' + model.key,
+                providerName: provider.name != null ? '' + provider.name : '',
+                logo: provider.logo != null && '' + provider.logo != '' ? fileUrl('' + provider.logo) : '',
+                badge: model.badge != null ? '' + model.badge : '',
+                name: model.name != null ? '' + model.name : '' + model.key,
+                isDefault: model.default == true,
+                unit: model.unit != null ? '' + model.unit : '',
+                paramDefs: model.paramDefs != null ? model.paramDefs : [],
+                prices: model.prices != null ? model.prices : [],
+                inputTypes: model.inputTypes != null ? model.inputTypes : [],
+                inputLimits: model.inputLimits != null ? model.inputLimits : {},
+              })
+            }
+          }
+        }
+        this.modelCache[capability] = choices
+        // 快速切换能力时只应用最后一次请求的结果。
+        if (seq != this.modelSeq || this.capabilityOf(this.kind) != capability) return
+        this.modelChoices = choices
+        this.ensureModelSelected(capability, choices)
+        this.syncAttachmentsWithModel()
+        this.normalizeParams()
+      } catch (e) {
+        if (seq == this.modelSeq) this.modelChoices = []
+      } finally {
+        if (seq == this.modelSeq) this.modelLoading = false
+      }
+    },
+    ensureModelSelected(capability: string, choices: any[]) {
+      const current = this.modelSelections[capability]
+      var valid = false
+      var next = ''
+      for (var i = 0; i < choices.length; i++) {
+        if (current != null && choices[i].value == current) valid = true
+        if (next == '' && choices[i].isDefault) next = choices[i].value
+      }
+      if (valid) return
+      if (next == '' && choices.length > 0) next = choices[0].value
+      const selections: any = {}
+      for (var k = 0; k < CAPABILITIES.length; k++) {
+        const cap = CAPABILITIES[k]
+        if (this.modelSelections[cap] != null) selections[cap] = this.modelSelections[cap]
+      }
+      selections[capability] = next
+      this.modelSelections = selections
+    },
+    modelValue(): string {
+      const capability = this.capabilityOf(this.kind)
+      if (capability == '') return ''
+      const value = this.modelSelections[capability]
+      return value == null ? '' : '' + value
+    },
+    selectedModel(): any {
+      const value = this.modelValue()
+      for (var i = 0; i < this.modelChoices.length; i++) {
+        if (this.modelChoices[i].value == value) return this.modelChoices[i]
+      }
+      return null
+    },
+    modelLabel(): string {
+      const hit = this.selectedModel()
+      return hit != null ? '' + hit.name : translate('默认模型')
+    },
+    selectedLogo(): string {
+      const hit = this.selectedModel()
+      return hit != null && hit.logo != null ? '' + hit.logo : ''
+    },
+    selectModel(item: any) {
+      const capability = this.capabilityOf(this.kind)
+      if (capability != '') {
+        const selections: any = {}
+        for (var k = 0; k < CAPABILITIES.length; k++) {
+          const cap = CAPABILITIES[k]
+          if (this.modelSelections[cap] != null) selections[cap] = this.modelSelections[cap]
+        }
+        selections[capability] = item.value
+        this.modelSelections = selections
+      }
+      this.panel = ''
+      this.normalizeParams()
+      // 换模型后附件类型 / 数量限制可能变化，及时清理。
+      this.syncAttachmentsWithModel()
+    },
+    modelParams(target: string): any {
+      const out: any = {}
+      const capability = this.capabilityOf(target)
+      const value = capability == '' ? '' : this.modelSelections[capability]
+      if (value == null || '' + value == '') return out
+      const parts = ('' + value).split('::')
+      if (parts.length != 2 || parts[0] == '' || parts[1] == '') return out
+      out['providerKey'] = parts[0]
+      out['model'] = parts[1]
+      return out
+    },
+
+    // ---------- 参数定义 ----------
+    paramDef(key: string): any {
+      const model = this.selectedModel()
+      if (model == null) return null
+      const defs = model.paramDefs
+      if (defs == null) return null
+      for (var i = 0; i < defs.length; i++) {
+        if (defs[i].key == key) return defs[i]
+      }
+      return null
+    },
+    paramOptions(key: string): string[] {
+      const out: string[] = []
+      const def = this.paramDef(key)
+      if (def == null || def.options == null) return out
+      for (var i = 0; i < def.options.length; i++) {
+        if (def.options[i] != null && '' + def.options[i] != '') out.push('' + def.options[i])
+      }
+      return out
+    },
+    autoSupported(key: string): boolean {
+      const def = this.paramDef(key)
+      return def == null || def.autoSupported != false
+    },
+    optionList(key: string, fallback: string[], withAuto: boolean): any[] {
+      const options = this.paramOptions(key)
+      const base: string[] = options.length > 0 ? options : fallback
+      const out: any[] = []
+      if (withAuto && this.autoSupported(key)) out.push({ label: translate('自动'), value: '' })
+      for (var i = 0; i < base.length; i++) out.push({ label: base[i], value: base[i] })
+      return out
+    },
+    imageTierOnly(): boolean {
+      const options = this.paramOptions('size')
+      if (options.length == 0) return false
+      for (var i = 0; i < options.length; i++) {
+        const value = options[i].toLowerCase()
+        if (value.indexOf('x') >= 0 || value.indexOf('*') >= 0 || value.indexOf('×') >= 0) return false
+      }
+      return true
+    },
+    imageSizeOptions(): any[] {
+      return this.optionList('size', IMAGE_TIERS, true)
+    },
+    imageRatioOptions(): any[] {
+      return this.optionList('ratio', IMAGE_RATIOS, true)
+    },
+    videoResolutionOptions(): any[] {
+      return this.optionList('resolution', VIDEO_RESOLUTIONS, true)
+    },
+    videoRatioOptions(): any[] {
+      return this.optionList('ratio', VIDEO_RATIOS, true)
+    },
+    videoDurationOptions(): any[] {
+      const options = this.paramOptions('duration')
+      const base: string[] = options.length > 0 ? options : VIDEO_DURATIONS
+      const out: any[] = []
+      if (this.autoSupported('duration')) out.push({ label: translate('自动'), value: '' })
+      for (var i = 0; i < base.length; i++) {
+        const n = Number(base[i])
+        if (!isNaN(n) && n > 0) out.push({ label: base[i] + 's', value: base[i] })
+      }
+      return out
+    },
+    musicStyleOptions(): string[] {
+      const options = this.paramOptions('style')
+      return options.length > 0 ? options : MUSIC_STYLES
+    },
+    musicDurationOptions(): any[] {
+      const options = this.paramOptions('duration')
+      const base: string[] = options.length > 0 ? options : MUSIC_DURATIONS
+      const out: any[] = []
+      if (this.autoSupported('duration')) out.push({ label: translate('自动'), value: '0' })
+      for (var i = 0; i < base.length; i++) {
+        const n = Number(base[i])
+        if (!isNaN(n) && n > 0) out.push({ label: base[i] + ' ' + translate('秒'), value: base[i] })
+      }
+      return out
+    },
+    voiceOptions(): any[] {
+      const out: any[] = []
+      const def = this.paramDef('voice')
+      if (def != null && def.items != null && def.items.length > 0) {
+        for (var i = 0; i < def.items.length; i++) {
+          const item = def.items[i]
+          const meta: string[] = []
+          if (item.gender != null && '' + item.gender != '') meta.push('' + item.gender)
+          if (item.age != null && '' + item.age != '') meta.push('' + item.age)
+          if (item.language != null && '' + item.language != '') meta.push('' + item.language)
+          out.push({
+            value: item.value != null ? '' + item.value : '',
+            label: item.label != null ? '' + item.label : '' + item.value,
+            meta: meta.join(' · '),
+            desc: item.description != null ? '' + item.description : '',
+            tags: item.tags != null ? item.tags : [],
+          })
+        }
+        return out
+      }
+      const options = this.paramOptions('voice')
+      const base: string[] = options.length > 0 ? options : VOICES
+      for (var j = 0; j < base.length; j++) out.push({ value: base[j], label: base[j], meta: '', desc: '', tags: [] })
+      return out
+    },
+    // 数字人文本驱动没有独立语音模型，音色跟随语音合成目录的默认模型。
+    async loadDigitalVoices() {
+      if (this.digitalVoicesLoaded) return
+      this.digitalVoicesLoaded = true
+      try {
+        const catalog = await aiCatalog('tts')
+        const choices: any[] = []
+        if (catalog != null) {
+          for (var i = 0; i < catalog.length; i++) {
+            const models: any[] = catalog[i].models != null ? catalog[i].models : []
+            for (var j = 0; j < models.length; j++) {
+              choices.push({
+                value: '' + catalog[i].providerKey + '::' + models[j].key,
+                isDefault: models[j].default == true,
+                paramDefs: models[j].paramDefs != null ? models[j].paramDefs : [],
+              })
+            }
+          }
+        }
+        if (choices.length == 0) return
+        // 与后端路由一致：优先默认模型，其次首个可用模型。
+        var spec: any = null
+        for (var k = 0; k < choices.length; k++) {
+          if (choices[k].isDefault) {
+            spec = choices[k]
+            break
+          }
+        }
+        if (spec == null) spec = choices[0]
+        this.digitalVoiceModel = spec.value
+        var def: any = null
+        for (var m = 0; m < spec.paramDefs.length; m++) {
+          if (spec.paramDefs[m].key == 'voice') def = spec.paramDefs[m]
+        }
+        if (def == null) return
+        const next: any[] = []
+        const items: any[] = def.items != null ? def.items : []
+        for (var n = 0; n < items.length; n++) {
+          const it = items[n]
+          const meta: string[] = []
+          if (it.age != null && '' + it.age != '') meta.push('' + it.age)
+          if (it.gender != null && '' + it.gender != '') meta.push('' + it.gender)
+          if (it.language != null && '' + it.language != '') meta.push('' + it.language)
+          next.push({
+            value: '' + it.value,
+            label: it.label != null ? '' + it.label : '' + it.value,
+            meta: meta.join(' · '),
+            desc: it.description != null ? '' + it.description : '',
+            tags: it.tags != null ? it.tags : [],
+          })
+        }
+        if (next.length == 0) {
+          const options: any[] = def.options != null ? def.options : []
+          for (var p = 0; p < options.length; p++) {
+            next.push({ value: '' + options[p], label: '' + options[p], meta: '', desc: '', tags: [] })
+          }
+        }
+        if (next.length == 0) return
+        this.digitalVoiceOptions = next
+        var matched = false
+        for (var q = 0; q < next.length; q++) {
+          if (next[q].value == this.digitalVoice) matched = true
+        }
+        if (!matched) {
+          const preferred = def.default != null ? '' + def.default : ''
+          var picked = next[0].value
+          for (var r = 0; r < next.length; r++) {
+            if (preferred != '' && next[r].value == preferred) picked = next[r].value
+          }
+          this.digitalVoice = picked
+        }
+      } catch (e) {
+        this.digitalVoiceOptions = []
+      }
+    },
+    digitalHumanDriveOptions(): any[] {
+      return [
+        { value: 'text', label: translate('文本驱动') },
+        { value: 'audio', label: translate('音频驱动') },
+      ]
+    },
+    digitalHumanModeOptions(): any[] {
+      const labels: any = { fast: translate('快速'), standard: translate('标准'), '2k': '2K', '4k': '4K' }
+      const options = this.paramOptions('mode')
+      const out: any[] = []
+      if (options.length == 0) {
+        out.push({ value: 'fast', label: translate('快速') })
+        out.push({ value: 'standard', label: translate('标准') })
+        out.push({ value: '2k', label: '2K' })
+        out.push({ value: '4k', label: '4K' })
+        return out
+      }
+      for (var i = 0; i < options.length; i++) {
+        const value = options[i].toLowerCase()
+        out.push({ value: value, label: labels[value] != null ? labels[value] : options[i] })
+      }
+      return out
+    },
+    musicTypeOptions(): any[] {
+      return [
+        { value: 'song', label: translate('歌曲') },
+        { value: 'instrumental', label: translate('纯音乐') },
+      ]
+    },
+    // 切换模型后选项可能变化，回退到可用项。
+    normalizeParams() {
+      if (!this.containsOption(this.imageSizeOptions(), this.imageSize)) this.imageSize = this.firstValue(this.imageSizeOptions())
+      if (!this.containsOption(this.imageRatioOptions(), this.imageRatio)) this.imageRatio = this.firstValue(this.imageRatioOptions())
+      if (!this.containsOption(this.videoResolutionOptions(), this.videoResolution)) this.videoResolution = this.firstValue(this.videoResolutionOptions())
+      if (!this.containsOption(this.videoRatioOptions(), this.videoRatio)) this.videoRatio = this.firstValue(this.videoRatioOptions())
+      if (!this.containsOption(this.videoDurationOptions(), this.videoDuration)) this.videoDuration = this.firstValue(this.videoDurationOptions())
+      const styles = this.musicStyleOptions()
+      if (styles.indexOf(this.musicStyle) < 0) this.musicStyle = styles.length > 0 ? styles[0] : ''
+      if (!this.containsOption(this.musicDurationOptions(), this.musicDuration)) this.musicDuration = this.firstValue(this.musicDurationOptions())
+      if (!this.containsOption(this.voiceOptions(), this.speechVoice)) this.speechVoice = this.firstValue(this.voiceOptions())
+      if (!this.containsOption(this.digitalHumanModeOptions(), this.digitalHumanMode)) this.digitalHumanMode = this.firstValue(this.digitalHumanModeOptions())
+    },
+    containsOption(options: any[], value: string): boolean {
+      for (var i = 0; i < options.length; i++) {
+        if (options[i].value == value) return true
+      }
+      return false
+    },
+    firstValue(options: any[]): string {
+      for (var i = 0; i < options.length; i++) {
+        if (options[i].value != '') return '' + options[i].value
+      }
+      return options.length > 0 ? '' + options[0].value : ''
+    },
+
+    // ---------- 参数摘要与价格 ----------
+    paramSummary(): string {
+      if (this.kind == 'image') {
+        const sizeLabel = this.optionLabel(this.imageSizeOptions(), this.imageSize)
+        if (this.imageTierOnly()) return sizeLabel
+        // 全部取自动时按钮显示「参数设置」，避免出现「自动 · 自动」的重复文案。
+        if (this.imageSize == '' && this.imageRatio == '') return translate('参数设置')
+        return sizeLabel + ' · ' + this.optionLabel(this.imageRatioOptions(), this.imageRatio)
+      }
+      if (this.kind == 'video') {
+        if (this.videoResolution == '' && this.videoRatio == '' && this.videoDuration == '') return translate('参数设置')
+        const parts: string[] = []
+        parts.push(this.optionLabel(this.videoResolutionOptions(), this.videoResolution))
+        parts.push(this.optionLabel(this.videoRatioOptions(), this.videoRatio))
+        parts.push(this.videoDuration == '' ? translate('自动时长') : this.videoDuration + 's')
+        return parts.join(' · ')
+      }
+      if (this.kind == 'digital_human') {
+        const drive = this.digitalHumanDrive == 'audio' ? translate('音频驱动') : translate('文本驱动')
+        return drive + ' · ' + this.optionLabel(this.digitalHumanModeOptions(), this.digitalHumanMode)
+      }
+      if (this.kind == 'music') {
+        const type = this.musicType == 'song' ? translate('歌曲') : translate('纯音乐')
+        const duration = this.musicDuration == '0' || this.musicDuration == '' ? translate('自动时长') : this.musicDuration + 's'
+        return type + ' · ' + translate(this.musicStyle) + ' · ' + duration
+      }
+      if (this.kind == 'speech') {
+        return this.optionLabel(this.voiceOptions(), this.speechVoice)
+      }
+      return ''
+    },
+    optionLabel(options: any[], value: string): string {
+      for (var i = 0; i < options.length; i++) {
+        if (options[i].value == value) return '' + options[i].label
+      }
+      return value == '' ? translate('自动') : value
+    },
+    composeImageSize(): string {
+      if (this.imageTierOnly()) return this.imageSize
+      if (this.imageRatio == '') return ''
+      var height = 1024
+      const tier = this.imageSize.toUpperCase()
+      if (tier == '2K') height = 2048
+      else if (tier == '4K') height = 4096
+      const parts = this.imageRatio.split(':')
+      if (parts.length != 2) return ''
+      const w = Number(parts[0])
+      const h = Number(parts[1])
+      if (isNaN(w) || isNaN(h) || w == 0 || h == 0) return ''
+      return Math.round((height * w) / h / 2) * 2 + 'x' + height
+    },
+    resolutionHeight(value: string): number {
+      const s = value.toUpperCase()
+      if (s == '480P') return 480
+      if (s == '720P') return 720
+      if (s == '1080P') return 1080
+      if (s == '4K') return 2160
+      return 0
+    },
+    composeVideoSize(): string {
+      const height = this.resolutionHeight(this.videoResolution)
+      if (this.videoRatio == '') {
+        if (height == 0) return ''
+        return Math.round((height * 16) / 9 / 2) * 2 + 'x' + height
+      }
+      const defaultSize = VIDEO_RATIO_SIZES[this.videoRatio] != null ? '' + VIDEO_RATIO_SIZES[this.videoRatio] : '960x540'
+      if (height == 0) return defaultSize
+      const parts = this.videoRatio.split(':')
+      if (parts.length != 2) return defaultSize
+      const w = Number(parts[0])
+      const h = Number(parts[1])
+      if (isNaN(w) || isNaN(h) || w == 0 || h == 0) return defaultSize
+      return Math.round((height * w) / h / 2) * 2 + 'x' + height
+    },
+    // 与后台计费一致的价格规格归一化：图片 1K/2K/4K，视频 480p/720p/1080p/4K。
+    sizeVariant(size: string, target: string): string {
+      const s = size.toUpperCase()
+      if (s == '') return ''
+      if (target == 'video') {
+        if (s.indexOf('4K') >= 0 || s.indexOf('2160') >= 0) return '4K'
+        if (s.indexOf('1080') >= 0) return '1080p'
+        if (s.indexOf('720') >= 0) return '720p'
+        if (s.indexOf('480') >= 0) return '480p'
+        return ''
+      }
+      if (s.indexOf('4K') >= 0 || s.indexOf('4096') >= 0 || s.indexOf('3840') >= 0) return '4K'
+      if (s.indexOf('2K') >= 0 || s.indexOf('2048') >= 0) return '2K'
+      if (s.indexOf('1K') >= 0 || s.indexOf('1024') >= 0) return '1K'
+      var cleaned = s.replace('*', 'X').replace('×', 'X')
+      const parts = cleaned.split('X')
+      var maxDim = 0
+      for (var i = 0; i < parts.length; i++) {
+        const n = Number(parts[i])
+        if (!isNaN(n) && n > maxDim) maxDim = n
+      }
+      if (maxDim >= 2800) return '4K'
+      if (maxDim >= 1500) return '2K'
+      return maxDim > 0 ? '1K' : ''
+    },
+    digitalHumanVariant(mode: string): string {
+      const value = (mode == '' ? 'standard' : mode).toLowerCase()
+      if (value == '2k') return '2K'
+      if (value == '4k') return '4K'
+      return value
+    },
+    priceParams(): any {
+      const params: any = {}
+      if (this.kind == 'image') {
+        const variant = this.sizeVariant(this.composeImageSize(), 'image')
+        if (variant != '') params['size'] = variant
+      } else if (this.kind == 'video') {
+        const variant = this.sizeVariant(this.composeVideoSize(), 'video')
+        if (variant != '') params['resolution'] = variant
+        if (this.videoDuration != '') params['duration'] = this.videoDuration
+      } else if (this.kind == 'digital_human') {
+        params['mode'] = this.digitalHumanVariant(this.digitalHumanMode)
+      } else if (this.kind == 'music') {
+        if (this.musicStyle != '') params['style'] = this.musicStyle
+        if (this.musicDuration != '' && this.musicDuration != '0') params['duration'] = this.musicDuration
+      } else if (this.kind == 'speech' && this.speechVoice != '') {
+        params['voice'] = this.speechVoice
+      }
+      return params
+    },
+    selectedPrice(): any {
+      const model = this.selectedModel()
+      if (model == null || model.prices == null || model.prices.length == 0) return null
+      const params = this.priceParams()
+      var best: any = null
+      var bestScore = -1
+      for (var i = 0; i < model.prices.length; i++) {
+        const price = model.prices[i]
+        const match = price.match
+        var score = 0
+        var hit = true
+        if (match != null) {
+          for (var k = 0; k < PRICE_KEYS.length; k++) {
+            const key = PRICE_KEYS[k]
+            if (match[key] == null) continue
+            const actual = params[key] == null ? '' : ('' + params[key]).toLowerCase()
+            const expect = ('' + match[key]).toLowerCase()
+            score = score + 1
+            if (actual != expect) {
+              hit = false
+              break
+            }
+          }
+        }
+        if (hit && score > bestScore) {
+          best = price
+          bestScore = score
+        }
+      }
+      return best
+    },
+    moneyText(value: number): string {
+      const fixed = Number(value.toFixed(4))
+      return '' + fixed
+    },
+    priceLabel(): string {
+      const price = this.selectedPrice()
+      if (price == null) return ''
+      const amount = price.retailPrice > 0 ? price.retailPrice : price.suggestPrice
+      if (!(amount > 0)) return ''
+      const model = this.selectedModel()
+      const unit = price.unit != null && '' + price.unit != '' ? '' + price.unit : (model != null && model.unit != null ? '' + model.unit : '')
+      const suffix = unit != '' ? ' / ' + unit : ''
+      // 参数命中组合价。
+      if (this.kind == 'chat' && price.inputText != null) {
+        const input = price.inputText.retailPrice > 0 ? price.inputText.retailPrice : price.inputText.suggestPrice
+        if (input > 0) return translate('入') + ' ¥' + this.moneyText(input) + ' · ' + translate('出') + ' ¥' + this.moneyText(amount) + suffix
+      }
+      return '¥' + this.moneyText(amount) + suffix
+    },
+    // 模型列表里的价格：当前模型按当前参数匹配，其余模型展示最低起价。
+    modelPriceText(item: any): string {
+      if (item == null || item.prices == null || item.prices.length == 0) return ''
+      var price: any = null
+      if (item.value == this.modelValue()) price = this.selectedPrice()
+      if (price == null) {
+        var minAmount = 0
+        for (var i = 0; i < item.prices.length; i++) {
+          const candidate = item.prices[i]
+          const amount = candidate.retailPrice > 0 ? candidate.retailPrice : candidate.suggestPrice
+          if (amount > 0 && (minAmount == 0 || amount < minAmount)) {
+            minAmount = amount
+            price = candidate
+          }
+        }
+      }
+      if (price == null) return ''
+      const amount = price.retailPrice > 0 ? price.retailPrice : price.suggestPrice
+      if (!(amount > 0)) return ''
+      const unit = price.unit != null && '' + price.unit != '' ? '' + price.unit : (item.unit != null && '' + item.unit != '' ? '' + item.unit : '')
+      const suffix = unit != '' ? ' / ' + unit : ''
+      if (this.kind == 'chat' && price.inputText != null) {
+        const input = price.inputText.retailPrice > 0 ? price.inputText.retailPrice : price.inputText.suggestPrice
+        if (input > 0) return translate('入') + ' ¥' + this.moneyText(input) + ' · ' + translate('出') + ' ¥' + this.moneyText(amount) + suffix
+      }
+      return '¥' + this.moneyText(amount) + suffix
+    },
+    inputPriceLabel(): string {
+      const price = this.selectedPrice()
+      if (price == null || this.kind == 'auto' || this.kind == 'chat') return ''
+      const parts: string[] = []
+      const tierPrice = function (tier: any): number {
+        if (tier == null) return 0
+        return tier.retailPrice > 0 ? tier.retailPrice : tier.suggestPrice
+      }
+      // 只要模型开启了对应输入计费就展示，不要求已经选中该类型素材。
+      const image = tierPrice(price.inputImage)
+      if (image > 0) parts.push(translate('输入') + ' ¥' + this.moneyText(image) + ' / ' + translate('张'))
+      const video = tierPrice(price.inputVideo)
+      if (video > 0) parts.push(translate('输入') + ' ¥' + this.moneyText(video) + ' / ' + translate('秒'))
+      const audio = tierPrice(price.inputAudio)
+      if (audio > 0) parts.push(translate('输入') + ' ¥' + this.moneyText(audio) + ' / ' + translate('秒'))
+      return parts.join(' · ')
+    },
+
+    // ---------- 附件读取 ----------
+    acceptString(): string {
+      const kinds = this.attachKinds(this.kind)
+      const parts: string[] = []
+      if (kinds.indexOf('image') >= 0) parts.push('image/*')
+      if (kinds.indexOf('video') >= 0) parts.push('video/mp4,video/quicktime,.mp4,.mov')
+      if (kinds.indexOf('audio') >= 0) parts.push('audio/mpeg,audio/wav,.mp3,.wav')
+      if (kinds.indexOf('text') >= 0) parts.push('text/*')
+      return parts.join(',')
+    },
+    detectAttachKind(file: any, allowed: string[]): string {
+      const type = file.type != null ? ('' + file.type).toLowerCase() : ''
+      const name = file.name != null ? ('' + file.name).toLowerCase() : ''
+      if (type.indexOf('image/') == 0 && allowed.indexOf('image') >= 0) return 'image'
+      const isVideo = type.indexOf('video/') == 0 || name.indexOf('.mp4') >= 0 || name.indexOf('.mov') >= 0
+      if (isVideo && allowed.indexOf('video') >= 0) return 'video'
+      const isAudio = type.indexOf('audio/') == 0 || name.indexOf('.mp3') >= 0 || name.indexOf('.wav') >= 0
+      if (isAudio && allowed.indexOf('audio') >= 0) return 'audio'
+      var isText = type.indexOf('text/') == 0
+      if (!isText) {
+        for (var i = 0; i < TEXT_EXTS.length; i++) {
+          if (name.indexOf('.' + TEXT_EXTS[i]) >= 0) {
+            isText = true
+            break
+          }
+        }
+      }
+      if (isText && allowed.indexOf('text') >= 0) return 'text'
+      return ''
+    },
+    pickFiles() {
+      // #ifdef H5
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.multiple = true
+      input.accept = this.acceptString()
+      const self: any = this
+      input.onchange = function (e: any) {
+        const target: any = e.target
+        const files: any[] = []
+        if (target.files != null) {
+          for (var i = 0; i < target.files.length; i++) files.push(target.files[i])
+        }
+        target.value = ''
+        self.handleFiles(files)
+      }
+      input.click()
+      // #endif
+    },
+    // #ifdef H5
+    handleFiles(files: any[]) {
+      const self: any = this
+      const run = async function () {
+        const allowed: string[] = self.attachKinds(self.kind)
+        const accepted: any[] = []
+        for (var i = 0; i < files.length; i++) {
+          const file = files[i]
+          const type: string = self.detectAttachKind(file, allowed)
+          if (type == '') {
+            toast(translate('不支持的附件类型'))
+            continue
+          }
+          if (file.size > self.attachSizeLimit(type)) {
+            toast(translate('附件超出大小限制'))
+            continue
+          }
+          try {
+            if (type == 'image') {
+              const dataUrl: string = await self.imageToDataUrl(file)
+              accepted.push({ id: self.newId(), name: '' + file.name, kind: type, dataUrl: dataUrl })
+            } else if (type == 'text') {
+              const content: string = await self.readTextFile(file)
+              if (content.trim() == '') {
+                toast(translate('附件内容为空'))
+                continue
+              }
+              accepted.push({ id: self.newId(), name: '' + file.name, kind: type, content: content })
+            } else {
+              const dataUrl: string = await self.readAsDataUrl(file)
+              const duration: number = await self.readMediaDuration(dataUrl, type)
+              accepted.push({ id: self.newId(), name: '' + file.name, kind: type, dataUrl: dataUrl, duration: duration })
+            }
+          } catch (e) {
+            toast(translate('附件读取失败'))
+          }
+        }
+        self.mergeAttachments(accepted)
+      }
+      run()
+    },
+    readAsDataUrl(file: any): Promise<string> {
+      return new Promise<string>(function (resolve: any) {
+        const reader = new FileReader()
+        reader.onload = function () {
+          resolve('' + (reader.result != null ? reader.result : ''))
+        }
+        reader.onerror = function () {
+          resolve('')
+        }
+        reader.readAsDataURL(file)
+      })
+    },
+    readTextFile(file: any): Promise<string> {
+      return new Promise<string>(function (resolve: any) {
+        file.text().then(function (text: string) {
+          resolve(text)
+        }).catch(function () {
+          resolve('')
+        })
+      })
+    },
+    // 图片压缩为 data URL：超长边缩放到 1280，输出 JPEG，动图 / SVG 保持原样。
+    imageToDataUrl(file: any): Promise<string> {
+      return new Promise<string>(function (resolve: any) {
+        const reader = new FileReader()
+        reader.onload = function () {
+          const raw = '' + (reader.result != null ? reader.result : '')
+          const fileType = file.type != null ? ('' + file.type).toLowerCase() : ''
+          if (fileType.indexOf('gif') >= 0 || fileType.indexOf('svg') >= 0) {
+            resolve(raw)
+            return
+          }
+          const img = new Image()
+          img.onload = function () {
+            const longest = Math.max(img.width, img.height)
+            const scale = longest > 0 ? Math.min(1, MAX_IMAGE_EDGE / longest) : 1
+            if (scale >= 1 && raw.length < 1500000) {
+              resolve(raw)
+              return
+            }
+            const canvas = document.createElement('canvas')
+            canvas.width = Math.max(1, Math.round(img.width * scale))
+            canvas.height = Math.max(1, Math.round(img.height * scale))
+            const ctx = canvas.getContext('2d')
+            if (ctx == null) {
+              resolve(raw)
+              return
+            }
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+            resolve(canvas.toDataURL('image/jpeg', 0.85))
+          }
+          img.onerror = function () {
+            resolve(raw)
+          }
+          img.src = raw
+        }
+        reader.onerror = function () {
+          resolve('')
+        }
+        reader.readAsDataURL(file)
+      })
+    },
+    // 读取参考视频/音频时长（秒），用于按秒计算输入费用。
+    readMediaDuration(dataUrl: string, kind: string): Promise<number> {
+      return new Promise<number>(function (resolve: any) {
+        const el: any = document.createElement(kind)
+        el.preload = 'metadata'
+        el.onloadedmetadata = function () {
+          resolve(isNaN(el.duration) ? 0 : el.duration)
+        }
+        el.onerror = function () {
+          resolve(0)
+        }
+        el.src = dataUrl
+      })
+    },
+    // #endif
+    // #ifndef H5
+    // 小程序 / App 没有 FileReader：直接读取系统返回的临时文件。
+    readLocalBase64(path: string): Promise<string> {
+      return new Promise<string>(function (resolve: any, reject: any) {
+        uni.getFileSystemManager().readFile({
+          filePath: path,
+          encoding: 'base64',
+          success: function (res: any) {
+            resolve('' + (res.data != null ? res.data : ''))
+          },
+          fail: function () {
+            reject(new Error('read failed'))
+          },
+        })
+      })
+    },
+    readLocalText(path: string): Promise<string> {
+      return new Promise<string>(function (resolve: any, reject: any) {
+        uni.getFileSystemManager().readFile({
+          filePath: path,
+          encoding: 'utf-8',
+          success: function (res: any) {
+            resolve('' + (res.data != null ? res.data : ''))
+          },
+          fail: function () {
+            reject(new Error('read failed'))
+          },
+        })
+      })
+    },
+    extOf(name: string): string {
+      const lower = ('' + name).toLowerCase()
+      const dot = lower.lastIndexOf('.')
+      return dot >= 0 ? lower.substring(dot + 1) : ''
+    },
+    // 本地临时文件的 MIME：按扩展名推断，未知时按附件类型给默认值。
+    mimeOf(name: string, kind: string): string {
+      const ext = this.extOf(name)
+      if (ext == 'png') return 'image/png'
+      if (ext == 'gif') return 'image/gif'
+      if (ext == 'webp') return 'image/webp'
+      if (ext == 'heic') return 'image/heic'
+      if (ext == 'mov') return 'video/quicktime'
+      if (ext == 'webm') return 'video/webm'
+      if (ext == 'm4v') return 'video/x-m4v'
+      if (ext == 'wav') return 'audio/wav'
+      if (ext == 'm4a') return 'audio/mp4'
+      if (ext == 'aac') return 'audio/aac'
+      if (ext == 'ogg') return 'audio/ogg'
+      if (ext == 'flac') return 'audio/flac'
+      if (ext == 'amr') return 'audio/amr'
+      if (ext == 'mp3') return 'audio/mpeg'
+      if (kind == 'image') return 'image/jpeg'
+      if (kind == 'video') return 'video/mp4'
+      if (kind == 'audio') return 'audio/mpeg'
+      return 'application/octet-stream'
+    },
+    addLocalAttachment(kind: string, path: string, name: string, size: number, duration: number) {
+      if (path == '' || name == '') return
+      if (size > this.attachSizeLimit(kind)) {
+        toast(translate('附件超出大小限制'))
+        return
+      }
+      const displayName = name != '' ? name : this.attachLabel(kind)
+      const self: any = this
+      if (kind == 'text') {
+        this.readLocalText(path).then(function (content: string) {
+          if (content.trim() == '') {
+            toast(translate('附件内容为空'))
+            return
+          }
+          self.mergeAttachments([{ id: self.newId(), name: displayName, kind: 'text', content: content }])
+        }).catch(function () {
+          toast(translate('附件读取失败'))
+        })
+        return
+      }
+      this.readLocalBase64(path).then(function (base64: string) {
+        if (base64 == '') {
+          toast(translate('附件读取失败'))
+          return
+        }
+        var mime = self.mimeOf(path, kind)
+        if (mime == 'application/octet-stream') mime = self.mimeOf(displayName, kind)
+        const dataUrl = 'data:' + mime + ';base64,' + base64
+        self.mergeAttachments([{ id: self.newId(), name: displayName, kind: kind, dataUrl: dataUrl, duration: duration }])
+      }).catch(function () {
+        toast(translate('附件读取失败'))
+      })
+    },
+    // 小程序 / App 附件选择：
+    // 图片、视频走相册；音频与文本文件在小程序从微信聊天记录选择，App 从文件系统选择。
+    pickLocalFiles(kind: string) {
+      const self: any = this
+      if (kind == 'image' || kind == 'video') {
+        var count = this.attachCountLimit(kind)
+        if (count <= 0) count = kind == 'video' ? 1 : 9
+        if (count > 9) count = 9
+        uni.chooseMedia({
+          count: count,
+          mediaType: [kind],
+          sourceType: ['album'],
+          maxDuration: 60,
+          success: function (res: any) {
+            const files: any[] = res.tempFiles != null ? res.tempFiles as any[] : []
+            for (var i = 0; i < files.length; i++) {
+              const f = files[i]
+              const fkind = f.fileType == 'video' ? 'video' : 'image'
+              const fname = fkind == 'video' ? translate('视频') : translate('图片')
+              const size = f.size != null ? Number('' + f.size) : 0
+              const duration = f.duration != null ? Number('' + f.duration) : 0
+              self.addLocalAttachment(fkind, '' + f.tempFilePath, fname, size, duration)
+            }
+          },
+        })
+        return
+      }
+      const exts: string[] = kind == 'audio' ? AUDIO_EXTS : TEXT_EXTS
+      var limit = this.attachCountLimit(kind)
+      if (limit <= 0) limit = 1
+      if (limit > 9) limit = 9
+      // #ifdef APP
+      // App 的音频走系统音频选择器（文件选择）。
+      if (kind == 'audio') {
+        uni.chooseFile({
+          count: limit,
+          type: 'audio',
+          success: function (res: any) {
+            self.handlePickedFiles(kind, exts, res)
+          },
+        })
+        return
+      }
+      // #endif
+      // 小程序从微信聊天记录选择文件；App 的文本文件同样走文件选择器。
+      uni.chooseFile({
+        count: limit,
+        type: 'all',
+        extension: exts,
+        success: function (res: any) {
+          self.handlePickedFiles(kind, exts, res)
+        },
+      })
+    },
+    // 校验文件类型后逐个读取为附件；扩展名不符合时提示并跳过。
+    handlePickedFiles(kind: string, exts: string[], res: any) {
+      const files: any[] = res != null && res.tempFiles != null ? res.tempFiles as any[] : []
+      for (var i = 0; i < files.length; i++) {
+        const f = files[i]
+        const fname = f.name != null ? '' + f.name : ''
+        if (exts.indexOf(this.extOf(fname)) < 0) {
+          toast(translate('不支持的附件类型'))
+          continue
+        }
+        const size = f.size != null ? Number('' + f.size) : 0
+        this.addLocalAttachment(kind, '' + f.path, fname, size, 0)
+      }
+    },
+    // #endif
+    firstAttachment(kind: string): any {
+      for (var i = 0; i < this.attachments.length; i++) {
+        if (this.attachments[i].kind == kind) return this.attachments[i]
+      }
+      return null
+    },
+
+    // ---------- 提交与生成 ----------
+    goLogin() {
+      var redirect = '/pages/index/index'
+      try {
+        const pages = getCurrentPages()
+        if (pages.length > 0) {
+          const cur: any = pages[pages.length - 1]
+          if (cur.route != null) redirect = '/' + cur.route
+        }
+      } catch (e) {
+        redirect = '/pages/index/index'
+      }
+      uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(redirect) })
+    },
+    async submit() {
+      if (this.needLogin) {
+        this.goLogin()
+        return
+      }
+      if (this.busy) return
+      const value = this.prompt.trim()
+      const digitalHuman = this.kind == 'digital_human'
+      const dhImage = digitalHuman ? this.firstAttachment('image') : null
+      const dhAudio = digitalHuman ? this.firstAttachment('audio') : null
+      // 数字人：形象图片必填；音频驱动必须有音频，文本驱动必须有文本。
+      if (digitalHuman) {
+        if (dhImage == null || dhImage.dataUrl == null || '' + dhImage.dataUrl == '') {
+          toast(translate('请上传一张人物形象图片'))
+          return
+        }
+        if (this.digitalHumanDrive == 'text' && value == '') {
+          toast(translate('请输入驱动文本'))
+          return
+        }
+        if (this.digitalHumanDrive == 'audio' && (dhAudio == null || dhAudio.dataUrl == null || '' + dhAudio.dataUrl == '')) {
+          toast(translate('音频驱动需要上传一段驱动音频'))
+          return
+        }
+      } else if (value == '') {
+        toast(this.kind == 'speech' ? translate('请输入需要配音的文字') : translate('请输入创作内容'))
+        return
+      }
+
+      const images: string[] = []
+      const videos: string[] = []
+      const audios: string[] = []
+      const videoDurations: number[] = []
+      const audioDurations: number[] = []
+      for (var i = 0; i < this.attachments.length; i++) {
+        const item = this.attachments[i]
+        const dataUrl = item.dataUrl == null ? '' : '' + item.dataUrl
+        if (item.kind == 'image' && dataUrl != '') images.push(dataUrl)
+        else if (item.kind == 'video' && dataUrl != '') {
+          videos.push(dataUrl)
+          videoDurations.push(item.duration != null ? item.duration : 0)
+        } else if (item.kind == 'audio' && dataUrl != '') {
+          audios.push(dataUrl)
+          audioDurations.push(item.duration != null ? item.duration : 0)
+        }
+      }
+
+      this.busy = true
+      this.error = ''
+      this.asset = null
+      this.progress = 0
+      this.agentChatStream = false
+      const text = this.promptWithAttachments(value)
+      // 提交后立即清空输入框与附件，生成结果在下方展示。
+      this.prompt = ''
+      this.attachments = []
+      const requestId = 'deco-' + Date.now() + '-' + Math.floor(Math.random() * 1000000)
+      if (this.kind != 'chat') this.startFakeProgress()
+      var succeeded = false
+
+      try {
+        if (this.kind == 'auto') {
+          await this.runAuto(value, text, images, videos, audios, requestId)
+        } else if (this.kind == 'image') {
+          const payload: any = { prompt: text, n: 1, scene: 'site.deco', requestId: requestId }
+          const size = this.composeImageSize()
+          if (size != '') payload['size'] = size
+          const mp = this.modelParams('image')
+          if (mp['providerKey'] != null) payload['providerKey'] = mp['providerKey']
+          if (mp['model'] != null) payload['model'] = mp['model']
+          if (images.length > 0) payload['refImage'] = images[0]
+          await this.runTaskRequest('image', payload, 60)
+        } else if (this.kind == 'video') {
+          const payload: any = { prompt: text, scene: 'site.deco', requestId: requestId }
+          const size = this.composeVideoSize()
+          if (size != '') payload['size'] = size
+          if (this.videoDuration != '') payload['duration'] = Number(this.videoDuration)
+          const mp = this.modelParams('video')
+          if (mp['providerKey'] != null) payload['providerKey'] = mp['providerKey']
+          if (mp['model'] != null) payload['model'] = mp['model']
+          if (images.length > 0) payload['refImages'] = images
+          if (videos.length > 0) payload['refVideos'] = videos
+          if (audios.length > 0) payload['refAudios'] = audios
+          if (videoDurations.length > 0) payload['refVideoDurations'] = videoDurations
+          if (audioDurations.length > 0) payload['refAudioDurations'] = audioDurations
+          await this.runTaskRequest('video', payload, 80)
+        } else if (this.kind == 'digital_human') {
+          const payload: any = {
+            image: dhImage != null ? '' + dhImage.dataUrl : '',
+            mode: this.digitalHumanMode,
+            scene: 'site.deco',
+            requestId: requestId,
+          }
+          payload['prompt'] = this.digitalHumanDrive == 'text' ? text : value
+          if (this.digitalHumanDrive == 'text' && this.digitalVoice != '') {
+            payload['voice'] = this.digitalVoice
+          }
+          if (this.digitalHumanDrive == 'audio' && dhAudio != null) {
+            payload['audio'] = '' + dhAudio.dataUrl
+            if (dhAudio.duration != null && dhAudio.duration > 0) payload['duration'] = Math.round(dhAudio.duration)
+          }
+          const mp = this.modelParams('digital_human')
+          if (mp['providerKey'] != null) payload['providerKey'] = mp['providerKey']
+          if (mp['model'] != null) payload['model'] = mp['model']
+          await this.runTaskRequest('digital_human', payload, 400)
+        } else if (this.kind == 'music') {
+          const payload: any = {
+            prompt: text,
+            style: this.musicStyle,
+            instrumental: this.musicType == 'instrumental',
+            scene: 'site.deco',
+            requestId: requestId,
+          }
+          if (this.musicDuration != '' && this.musicDuration != '0') payload['duration'] = Number(this.musicDuration)
+          const mp = this.modelParams('music')
+          if (mp['providerKey'] != null) payload['providerKey'] = mp['providerKey']
+          if (mp['model'] != null) payload['model'] = mp['model']
+          const data = await generateMusic(payload)
+          if (data == null) throw new Error(translate('本次没有返回结果，请重试'))
+          this.asset = data
+        } else if (this.kind == 'speech') {
+          const payload: any = {
+            text: text,
+            voice: this.speechVoice,
+            format: 'mp3',
+            scene: 'site.deco',
+            requestId: requestId,
+          }
+          const mp = this.modelParams('speech')
+          if (mp['providerKey'] != null) payload['providerKey'] = mp['providerKey']
+          if (mp['model'] != null) payload['model'] = mp['model']
+          const data = await generateSpeech(payload)
+          if (data == null) throw new Error(translate('本次没有返回结果，请重试'))
+          this.asset = data
+        } else {
+          await this.runChat(text, images)
+        }
+        succeeded = true
+      } catch (err) {
+        this.error = (err as Error).message
+      } finally {
+        this.stopFakeProgress(succeeded)
+        this.busy = false
+        this.progress = 0
+      }
+    },
+    async runAuto(value: string, text: string, images: string[], videos: string[], audios: string[], requestId: string) {
+      const payload: any = { prompt: text, scene: 'site.deco', requestId: requestId }
+      if (images.length > 0) payload['images'] = images
+      if (videos.length > 0) payload['videos'] = videos
+      if (audios.length > 0) payload['audios'] = audios
+      if (this.conversationId != '') payload['conversationId'] = this.conversationId
+      // 对话类在决策后创建气泡，后续增量内容直接追加到该气泡。
+      var chatIndex = -1
+      var decidedKind = ''
+      const onFrame = (event: string, data: any) => {
+        if (event == 'agent.decision') {
+          decidedKind = data.kind != null ? '' + data.kind : ''
+          if (decidedKind == 'chat' && chatIndex < 0) {
+            this.agentChatStream = true
+            this.chatMessages.push({ role: 'user', content: value, images: images })
+            chatIndex = this.chatMessages.length
+            this.chatMessages.push({ role: 'assistant', content: '' })
+          }
+        } else if (event == 'message.start') {
+          if (data.conversationId != null) this.conversationId = '' + data.conversationId
+        } else if (event == 'message.delta') {
+          if (chatIndex >= 0 && data.delta != null) {
+            this.chatMessages[chatIndex].content += '' + data.delta
+          }
+        }
+      }
+      const holder = autoStreamLive(payload, onFrame)
+      const parsed = await holder.promise
+      if (parsed.error != '') throw new Error(parsed.error)
+      if (decidedKind == '') decidedKind = parsed.kind
+      if (parsed.conversationId != '') this.conversationId = parsed.conversationId
+      if (decidedKind == 'chat') {
+        if (chatIndex < 0) {
+          // 服务端未下发决策事件时兜底：一次性展示结果。
+          this.agentChatStream = true
+          this.chatMessages.push({ role: 'user', content: value, images: images })
+          chatIndex = this.chatMessages.length
+          this.chatMessages.push({ role: 'assistant', content: '' })
+        }
+        if (parsed.content == '') throw new Error(translate('本次没有返回内容，请重试'))
+        // 以聚合结果为准，避免个别帧丢失导致内容不完整。
+        this.chatMessages[chatIndex].content = parsed.content
+        return
+      }
+      const result: any = parsed.result
+      if (result == null) throw new Error(translate('本次没有返回结果，请重试'))
+      if (result.kind == 'image' || result.kind == 'video') {
+        if (result.task == null) throw new Error(translate('本次没有返回结果，请重试'))
+        this.progress = Math.max(this.progress, Math.min(99, this.normalizeProgress(result.task.progress)))
+        await this.pollTask(result.task.id, result.kind == 'image' ? 60 : 80)
+      } else {
+        this.asset = result.asset
+        if (this.asset == null) throw new Error(translate('本次没有返回结果，请重试'))
+      }
+    },
+    async runChat(text: string, images: string[]) {
+      this.chatMessages.push({ role: 'user', content: text, images: images })
+      this.chatMessages.push({ role: 'assistant', content: '' })
+      // 记住助手气泡下标，增量内容通过下标写回以触发视图更新。
+      const assistantIndex = this.chatMessages.length - 1
+      const messages: any[] = []
+      for (var i = 0; i < this.chatMessages.length - 1; i++) {
+        const msg = this.chatMessages[i]
+        const hasImages = msg.images != null && msg.images.length > 0
+        if (msg.content != '' || hasImages) {
+          const item: any = { role: msg.role, content: msg.content }
+          if (hasImages) item['images'] = msg.images
+          messages.push(item)
+        }
+      }
+      const payload: any = { messages: messages }
+      if (this.conversationId != '') payload['conversationId'] = this.conversationId
+      const mp = this.modelParams('chat')
+      if (mp['providerKey'] != null) payload['providerKey'] = mp['providerKey']
+      if (mp['model'] != null) payload['model'] = mp['model']
+      const onFrame = (event: string, data: any) => {
+        if (event == 'message.start') {
+          if (data.conversationId != null) this.conversationId = '' + data.conversationId
+        } else if (event == 'message.delta') {
+          if (data.delta != null) this.chatMessages[assistantIndex].content += '' + data.delta
+        }
+      }
+      const holder = chatStreamLive(payload, onFrame)
+      const parsed = await holder.promise
+      if (parsed.error != '') throw new Error(parsed.error)
+      if (parsed.conversationId != '') this.conversationId = parsed.conversationId
+      // 以聚合结果为准，避免个别帧丢失导致内容不完整。
+      this.chatMessages[assistantIndex].content = parsed.content != '' ? parsed.content : translate('本次没有返回内容，请重试')
+    },
+    async runTaskRequest(target: string, payload: any, maxTries: number) {
+      var created: any = null
+      if (target == 'image') created = await generateImage(payload)
+      else if (target == 'video') created = await generateVideo(payload)
+      else created = await generateDigitalHuman(payload)
+      if (created == null) throw new Error(translate('本次没有返回结果，请重试'))
+      this.progress = Math.max(this.progress, Math.min(99, this.normalizeProgress(created.progress)))
+      await this.pollTask(created.id, maxTries)
+    },
+    async pollTask(id: string, maxTries: number) {
+      for (var i = 0; i < maxTries; i++) {
+        const current = await taskDetail(id)
+        this.progress = Math.max(this.progress, Math.min(99, this.normalizeProgress(current.progress)))
+        if (current.status == 'succeeded') {
+          const list = current.assets
+          if (list == null || list.length == 0) throw new Error(translate('本次没有返回结果，请重试'))
+          this.asset = list[0]
+          return
+        }
+        if (current.status == 'failed' || current.status == 'canceled') {
+          throw new Error(current.errorMsg != null && '' + current.errorMsg != '' ? '' + current.errorMsg : translate('生成失败'))
+        }
+        await new Promise<any>(function (resolve: any) {
+          setTimeout(resolve, 1500)
+        })
+      }
+      throw new Error(translate('生成超时，请稍后在资产中心查看'))
+    },
+    normalizeProgress(value: number): number {
+      if (isNaN(value) || value <= 0) return 0
+      return Math.min(100, Math.round(value <= 1 ? value * 100 : value))
+    },
+    startFakeProgress() {
+      this.stopFakeProgress(false)
+      const startedAt = Date.now()
+      this.progress = Math.max(this.progress, 3)
+      const estimates: any = { auto: 25, chat: 20, image: 15, video: 60, digital_human: 60, music: 45, speech: 8 }
+      const estimate = estimates[this.kind] != null ? estimates[this.kind] : 25
+      const total = estimate * 1000
+      const self: any = this
+      this.progressTimer = setInterval(function () {
+        if (!self.busy) return
+        const elapsed = Date.now() - startedAt
+        var value = 0
+        if (elapsed <= total) value = 3 + 87 * (elapsed / total)
+        else value = 90 + Math.min(9, (elapsed - total) / (total * 0.5))
+        self.progress = Math.min(99, Math.max(self.progress, value))
+      }, 500)
+    },
+    stopFakeProgress(success: boolean) {
+      if (this.progressTimer != 0) {
+        clearInterval(this.progressTimer)
+        this.progressTimer = 0
+      }
+      if (success) this.progress = 100
+    },
+
+    // ---------- 结果展示 ----------
+    assetUrl(): string {
+      const a: any = this.asset
+      return a != null && a.url != null ? fileUrl('' + a.url) : ''
+    },
+    assetIsImage(): boolean {
+      const a: any = this.asset
+      if (a == null) return false
+      const mime = a.mime != null ? ('' + a.mime).toLowerCase() : ''
+      const kind = a.kind != null ? '' + a.kind : ''
+      return mime.indexOf('image/') == 0 || kind == 'image'
+    },
+    assetIsVideo(): boolean {
+      const a: any = this.asset
+      if (a == null) return false
+      const mime = a.mime != null ? ('' + a.mime).toLowerCase() : ''
+      const kind = a.kind != null ? '' + a.kind : ''
+      return mime.indexOf('video/') == 0 || kind == 'video'
+    },
+    previewAsset() {
+      const url = this.assetUrl()
+      if (url == '') return
+      uni.previewImage({ urls: [url], current: url })
+    },
+    downloadAsset() {
+      const url = this.assetUrl()
+      if (url == '') return
+      // #ifdef H5
+      uni.showLoading({ title: translate('下载中') })
+      let name = 'ai-result'
+      const a: any = this.asset
+      if (a != null) {
+        if (a.fileId != null && '' + a.fileId != '') name = '' + a.fileId
+        else if (a.url != null) {
+          const path = ('' + a.url).split('?')[0]
+          const seg = path.split('/')
+          if (seg.length > 0 && seg[seg.length - 1] != '') name = seg[seg.length - 1]
+        }
+      }
+      const finalName = name
+      fetch(url)
+        .then(function (res: any) {
+          if (!res.ok) throw new Error('bad status')
+          return res.blob()
+        })
+        .then(function (blob: any) {
+          const href = URL.createObjectURL(blob)
+          const link = document.createElement('a')
+          link.href = href
+          link.download = finalName
+          link.click()
+          URL.revokeObjectURL(href)
+          uni.hideLoading()
+        })
+        .catch(function () {
+          uni.hideLoading()
+          const link = document.createElement('a')
+          link.href = url
+          link.download = finalName
+          link.target = '_blank'
+          link.rel = 'noopener'
+          link.click()
+        })
+      // #endif
+      // #ifndef H5
+      uni.setClipboardData({
+        data: url,
+        success: function () {
+          toast(translate('下载链接已复制'))
+        },
+      })
+      // #endif
+    },
+    ensureAudio() {
+      if (this.audioBox.ctx != null) return
+      const ctx: any = uni.createInnerAudioContext()
+      const self: any = this
+      ctx.onEnded(function () {
+        self.audioPlaying = false
+      })
+      ctx.onError(function () {
+        self.audioPlaying = false
+        toast(translate('音频播放失败'))
+      })
+      this.audioBox.ctx = ctx
+    },
+    toggleAudio() {
+      const url = this.assetUrl()
+      if (url == '') return
+      this.ensureAudio()
+      const ctx: any = this.audioBox.ctx
+      if (this.audioPlaying) {
+        ctx.pause()
+        this.audioPlaying = false
+        return
+      }
+      ctx.stop()
+      ctx.src = url
+      ctx.play()
+      this.audioPlaying = true
+    },
+    stopAudio() {
+      const ctx: any = this.audioBox.ctx
+      if (ctx != null) {
+        ctx.stop()
+        ctx.destroy()
+        this.audioBox.ctx = null
+      }
+      this.audioPlaying = false
+    },
+    // 音色试听按钮文案：合成中 / 停止 / 试听。
+    voicePreviewText(item: any): string {
+      if (this.voicePreviewing == item.value) return translate('合成中')
+      if (this.voicePlayingValue == item.value) return translate('停止')
+      return translate('试听')
+    },
+    // 试听：按当前语音模型合成一段短文本，结果按音色缓存避免重复计费。
+    async previewVoice(item: any) {
+      return this.previewVoiceWithModel(item, this.modelValue())
+    },
+    // 数字人文本驱动的试听：使用语音合成目录的默认模型。
+    async previewDigitalVoice(item: any) {
+      return this.previewVoiceWithModel(item, this.digitalVoiceModel)
+    },
+    async previewVoiceWithModel(item: any, ttsModel: string) {
+      if (item == null || this.voicePreviewing != '') return
+      if (this.voicePlayingValue == item.value) {
+        this.stopVoicePreview()
+        return
+      }
+      const cached = this.voicePreviewCache[item.value]
+      if (cached != null && '' + cached != '') {
+        this.playVoicePreview('' + cached, '' + item.value)
+        return
+      }
+      this.voicePreviewing = item.value
+      try {
+        const text = '你好，我是' + item.label + '，很高兴为你服务。'
+        const payload: any = { text: text, voice: item.value, format: 'mp3' }
+        const parts = ('' + ttsModel).split('::')
+        if (parts.length > 1) {
+          payload.providerKey = parts[0]
+          payload.model = parts[1]
+        }
+        const asset = await previewSpeech(payload)
+        if (asset == null || asset.url == null || '' + asset.url == '') {
+          throw new Error(translate('试听合成失败'))
+        }
+        this.voicePreviewCache[item.value] = '' + asset.url
+        this.playVoicePreview('' + asset.url, '' + item.value)
+      } catch (e) {
+        toast((e as Error).message)
+      } finally {
+        this.voicePreviewing = ''
+      }
+    },
+    ensureVoicePreviewAudio() {
+      if (this.voicePreviewBox.ctx != null) return
+      const ctx: any = uni.createInnerAudioContext()
+      const self: any = this
+      ctx.onEnded(function () {
+        self.voicePlayingValue = ''
+      })
+      ctx.onError(function () {
+        self.voicePlayingValue = ''
+        toast(translate('音频播放失败'))
+      })
+      this.voicePreviewBox.ctx = ctx
+    },
+    playVoicePreview(url: string, voiceValue: string) {
+      const src = fileUrl(url)
+      if (src == '') return
+      this.ensureVoicePreviewAudio()
+      const ctx: any = this.voicePreviewBox.ctx
+      ctx.stop()
+      ctx.src = src
+      ctx.play()
+      this.voicePlayingValue = voiceValue
+    },
+    stopVoicePreview() {
+      const ctx: any = this.voicePreviewBox.ctx
+      if (ctx != null) ctx.stop()
+      this.voicePlayingValue = ''
+    },
+    clearResult() {
+      this.asset = null
+      this.chatMessages = []
+      this.error = ''
+      this.prompt = ''
+      this.attachments = []
+      this.stopAudio()
+    },
+  },
+}
+</script>
+
+<style>
+.ai {
+  flex-direction: column;
+}
+
+.ai-title {
+  font-size: 48rpx;
+  font-weight: bold;
+  color: var(--cs-text, #1c2837);
+  text-align: center;
+  margin-bottom: 36rpx;
+}
+
+.ai-box {
+  width: 100%;
+  flex-direction: column;
+  padding-top: 32rpx;
+  padding-bottom: 32rpx;
+  padding-left: 32rpx;
+  padding-right: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: #e8eefb;
+  border-radius: 36rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.ai-modes {
+  width: 100%;
+  margin-bottom: 24rpx;
+  white-space: nowrap;
+}
+
+.ai-modes-inner {
+  flex-direction: row;
+  flex-wrap: nowrap;
+}
+
+.ai-mode {
+  padding-left: 24rpx;
+  padding-right: 24rpx;
+  padding-top: 10rpx;
+  padding-bottom: 10rpx;
+  margin-right: 16rpx;
+  border-radius: 1998rpx;
+  background-color: var(--cs-surface-soft, #f1f5f9);
+  /* 标签保持自身宽度，避免被压缩后无法超出容器产生横向滚动。 */
+  flex-shrink: 0;
+}
+
+.ai-mode-on {
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.ai-mode-text {
+  color: var(--cs-text, #475569);
+  font-size: 26rpx;
+  white-space: nowrap;
+}
+
+.ai-mode-text-on {
+  color: #ffffff;
+}
+
+.ai-input-wrap {
+  flex-direction: column;
+}
+
+.ai-files {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-bottom: 16rpx;
+}
+
+.ai-file {
+  flex-direction: row;
+  align-items: center;
+  padding: 8rpx 16rpx;
+  margin-right: 16rpx;
+  margin-bottom: 12rpx;
+  border-radius: 16rpx;
+  background-color: var(--cs-accent-soft, #eef3ff);
+}
+
+.ai-file-img {
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 8rpx;
+  margin-right: 12rpx;
+}
+
+.ai-file-type {
+  font-size: 20rpx;
+  color: var(--cs-accent, #2f6bff);
+  margin-right: 12rpx;
+}
+
+.ai-file-name {
+  max-width: 240rpx;
+  font-size: 22rpx;
+  color: var(--cs-text, #475569);
+}
+
+.ai-file-del {
+  margin-left: 12rpx;
+  font-size: 28rpx;
+  color: var(--cs-muted, #94a3b8);
+}
+
+.ai-input {
+  width: 100%;
+  height: 168rpx;
+  padding: 24rpx;
+  border-radius: 24rpx;
+  background-color: var(--cs-surface-soft, #f8fafc);
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+}
+
+.ai-footer {
+  flex-direction: column;
+  margin-top: 24rpx;
+}
+
+.ai-tools {
+  width: 100%;
+  margin-bottom: 20rpx;
+}
+
+.ai-tools-inner {
+  flex-direction: row;
+  align-items: center;
+}
+
+.ai-actions {
+  flex-direction: row;
+  align-items: center;
+}
+
+.ai-attach {
+  color: var(--cs-text, #475569);
+  font-size: 24rpx;
+  margin-right: 20rpx;
+}
+
+.ai-attach-off {
+  color: #cbd5e1;
+}
+
+.ai-field {
+  flex-direction: row;
+  align-items: center;
+  max-width: 480rpx;
+  padding: 8rpx 16rpx;
+  margin-right: 16rpx;
+  border-radius: 16rpx;
+  background-color: var(--cs-surface-soft, #f1f5f9);
+}
+
+.ai-field-logo {
+  width: 32rpx;
+  height: 32rpx;
+  margin-right: 8rpx;
+}
+
+.ai-field-text {
+  color: var(--cs-text, #475569);
+  font-size: 24rpx;
+}
+
+.ai-caret {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 20rpx;
+  margin-left: 8rpx;
+}
+
+.ai-hint {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 24rpx;
+  margin-right: 16rpx;
+}
+
+.ai-spacer {
+  flex: 1;
+}
+
+.ai-price {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+  margin-right: 16rpx;
+}
+
+.ai-submit {
+  background-color: var(--cs-accent, #2f6bff);
+  padding-left: 44rpx;
+  padding-right: 44rpx;
+  padding-top: 20rpx;
+  padding-bottom: 20rpx;
+  border-radius: 20rpx;
+}
+
+.ai-submit-busy {
+  opacity: 0.6;
+}
+
+.ai-submit-text {
+  color: #ffffff;
+  font-size: 28rpx;
+}
+
+/* 选择弹窗：遮罩 + 底部面板 */
+.ai-mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(15, 23, 42, 0.45);
+  z-index: 998;
+}
+
+.ai-panel {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 999;
+  flex-direction: column;
+  padding: 32rpx;
+  padding-bottom: 48rpx;
+  border-top-left-radius: 32rpx;
+  border-top-right-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.ai-sheet-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 24rpx;
+}
+
+.ai-sheet-title {
+  font-size: 30rpx;
+  font-weight: bold;
+  color: var(--cs-text, #1c2837);
+}
+
+.ai-sheet-done {
+  font-size: 26rpx;
+  color: var(--cs-accent, #2f6bff);
+}
+
+.ai-sheet-body {
+  max-height: 840rpx;
+}
+
+.ai-panel-title {
+  color: var(--cs-muted, #64748b);
+  font-size: 24rpx;
+  margin-bottom: 16rpx;
+}
+
+.ai-panel-empty {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 24rpx;
+  padding-top: 12rpx;
+  padding-bottom: 12rpx;
+}
+
+.ai-model {
+  flex-direction: row;
+  align-items: center;
+  padding: 16rpx;
+  margin-bottom: 12rpx;
+  border-radius: 16rpx;
+  background-color: var(--cs-surface, #ffffff);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+}
+
+.ai-model-on {
+  border-color: var(--cs-accent, #2f6bff);
+}
+
+.ai-model-logo {
+  width: 52rpx;
+  height: 52rpx;
+  margin-right: 16rpx;
+}
+
+.ai-model-logo-fb {
+  align-items: center;
+  justify-content: center;
+  border-radius: 12rpx;
+  background-color: var(--cs-accent-soft, #eef3ff);
+}
+
+.ai-model-logo-char {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 26rpx;
+  font-weight: bold;
+}
+
+.ai-model-body {
+  flex: 1;
+  flex-direction: column;
+}
+
+.ai-model-row {
+  flex-direction: row;
+  align-items: center;
+}
+
+.ai-model-name {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  font-weight: bold;
+}
+
+.ai-model-badge {
+  margin-left: 12rpx;
+  padding-left: 10rpx;
+  padding-right: 10rpx;
+  padding-top: 2rpx;
+  padding-bottom: 2rpx;
+  border-radius: 8rpx;
+  background-color: var(--cs-accent-soft, #eef3ff);
+  color: var(--cs-accent, #2f6bff);
+  font-size: 20rpx;
+}
+
+.ai-model-provider {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 22rpx;
+  margin-top: 4rpx;
+}
+
+.ai-model-sub {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ai-model-price {
+  margin-left: 16rpx;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  font-weight: bold;
+}
+
+.ai-model-check {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 28rpx;
+  margin-left: 16rpx;
+}
+
+.ai-param-group {
+  flex-direction: column;
+  margin-bottom: 20rpx;
+}
+
+.ai-grid {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.ai-card {
+  padding-left: 24rpx;
+  padding-right: 24rpx;
+  padding-top: 12rpx;
+  padding-bottom: 12rpx;
+  margin-right: 16rpx;
+  margin-bottom: 16rpx;
+  border-radius: 16rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.ai-card-on {
+  border-color: var(--cs-accent, #2f6bff);
+  background-color: var(--cs-accent-soft, #eef3ff);
+}
+
+.ai-card-text {
+  color: var(--cs-text, #475569);
+  font-size: 24rpx;
+}
+
+.ai-voices {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.ai-voice {
+  width: 49%;
+  flex-direction: column;
+  padding: 16rpx 20rpx;
+  margin-bottom: 16rpx;
+  border-radius: 16rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.ai-voice-name {
+  color: var(--cs-text, #475569);
+  font-size: 24rpx;
+}
+
+.ai-voice-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ai-voice-listen {
+  margin-left: 12rpx;
+  padding: 2rpx 14rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-accent, #2f6bff);
+  font-size: 20rpx;
+}
+
+.ai-voice-desc {
+  margin-top: 4rpx;
+  color: var(--cs-text, #64748b);
+  font-size: 20rpx;
+}
+
+.ai-voice-tags {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: 6rpx;
+}
+
+.ai-voice-tag {
+  margin-right: 8rpx;
+  margin-top: 4rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  color: var(--cs-accent, #2f6bff);
+  font-size: 18rpx;
+  background-color: var(--cs-accent-soft, #eef3ff);
+}
+
+.ai-voice-meta {
+  color: var(--cs-muted, #94a3b8);
+  font-size: 20rpx;
+  margin-top: 4rpx;
+}
+
+.ai-progress {
+  height: 8rpx;
+  margin-top: 20rpx;
+  border-radius: 1998rpx;
+  background-color: var(--cs-accent-soft, #eef3ff);
+  overflow: hidden;
+}
+
+.ai-progress-bar {
+  height: 8rpx;
+  border-radius: 1998rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.ai-error {
+  color: #e5484d;
+  font-size: 24rpx;
+  margin-top: 16rpx;
+}
+
+.ai-result {
+  margin-top: 28rpx;
+  padding: 24rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+}
+
+.ai-chat {
+  flex-direction: column;
+}
+
+.ai-bubble {
+  max-width: 88%;
+  padding: 16rpx 20rpx;
+  margin-bottom: 16rpx;
+  border-radius: 20rpx;
+}
+
+.ai-bubble-user {
+  align-self: flex-end;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.ai-bubble-assistant {
+  align-self: flex-start;
+  background-color: var(--cs-surface-soft, #f1f5f9);
+}
+
+.ai-bubble-imgs {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-bottom: 8rpx;
+}
+
+.ai-bubble-img {
+  width: 144rpx;
+  height: 144rpx;
+  border-radius: 12rpx;
+  margin-right: 12rpx;
+  margin-bottom: 12rpx;
+}
+
+.ai-bubble-text {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.ai-clear {
+  align-self: flex-end;
+  color: var(--cs-muted, #94a3b8);
+  font-size: 24rpx;
+  margin-top: 8rpx;
+}
+
+.ai-media {
+  width: 100%;
+  border-radius: 24rpx;
+}
+
+.ai-media-video {
+  width: 100%;
+  height: 440rpx;
+  border-radius: 24rpx;
+  background-color: #0b1220;
+}
+
+.ai-audio {
+  flex-direction: row;
+  align-items: center;
+  padding: 24rpx;
+  border-radius: 24rpx;
+  background-color: var(--cs-surface-soft, #f1f5f9);
+}
+
+.ai-audio-icon {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 32rpx;
+  margin-right: 20rpx;
+}
+
+.ai-audio-text {
+  color: var(--cs-text, #475569);
+  font-size: 26rpx;
+}
+
+.ai-actions {
+  flex-direction: row;
+  margin-top: 20rpx;
+}
+
+.ai-action {
+  padding-left: 28rpx;
+  padding-right: 28rpx;
+  padding-top: 14rpx;
+  padding-bottom: 14rpx;
+  margin-right: 20rpx;
+  border-radius: 16rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+}
+
+.ai-action-primary {
+  border-color: var(--cs-accent, #2f6bff);
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.ai-action-text {
+  color: var(--cs-text, #475569);
+  font-size: 24rpx;
+}
+
+.ai-action-text-primary {
+  color: #ffffff;
+}
+
+/* 深色风格：页面底色为深色时，弱化次要文字，避免白底黑字的硬编码残留 */
+.ai-dark .ai-file-name,
+.ai-dark .ai-file-del,
+.ai-dark .ai-field-text,
+.ai-dark .ai-caret,
+.ai-dark .ai-hint,
+.ai-dark .ai-panel-title,
+.ai-dark .ai-panel-empty,
+.ai-dark .ai-model-provider,
+.ai-dark .ai-voice-meta,
+.ai-dark .ai-audio-text,
+.ai-dark .ai-clear,
+.ai-dark .ai-action-text {
+  color: rgba(232, 238, 252, 0.62);
+}
+
+.ai-dark .ai-mode-text {
+  color: rgba(232, 238, 252, 0.72);
+}
+
+.ai-dark .ai-model-name,
+.ai-dark .ai-sheet-title {
+  color: #e8eefc;
+}
+
+.ai-dark .ai-model-badge {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+</style>

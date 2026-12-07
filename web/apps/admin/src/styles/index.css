@@ -1,0 +1,275 @@
+:root {
+  --cs-brand: #2f6bff;
+  --cs-brand-deep: #1d4ed8;
+  --cs-ink: #1f2d3d;
+  --cs-ink-2: #3c4a5c;
+  --cs-muted: #7a8796;
+  --cs-line: #e8ecf2;
+  --cs-bg: #f4f6fb;
+  --cs-sidebar: #0f1b2d;
+  --cs-sidebar-2: #15233a;
+  --cs-radius: 12px;
+  --el-color-primary: var(--cs-brand);
+  --el-border-radius-base: 8px;
+  --el-font-family:
+    'Inter', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--el-font-family);
+  color: var(--cs-ink);
+  background: var(--cs-bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c8d0dc;
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.2px;
+}
+
+.page-subtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--cs-muted);
+}
+
+.cs-card {
+  background: #fff;
+  border: 1px solid var(--cs-line);
+  border-radius: var(--cs-radius);
+  box-shadow: 0 8px 24px rgb(31 45 61 / 4%);
+}
+
+.el-button {
+  font-weight: 500;
+}
+
+.el-menu {
+  border-right: none;
+}
+
+/* 弹窗最大高度限制：内容超出屏幕时在弹窗内部滚动，避免弹窗顶出可视区域 */
+.el-overlay-dialog .el-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - var(--el-dialog-margin-top, 15vh) - 56px);
+}
+
+.el-overlay-dialog .el-dialog__header,
+.el-overlay-dialog .el-dialog__footer {
+  flex: none;
+}
+
+.el-overlay-dialog .el-dialog__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* 表单 el-row 的负边距会超出内容宽度，避免整体出现横向滚动条 */
+  overflow-x: hidden;
+  padding: 0 10px;
+}
+
+.el-tooltip {
+  max-width: 500px;
+}
+
+/* ---------- 小屏自适应 ---------- */
+
+/* 弹窗与抽屉：小屏下宽度贴合屏幕，内容区收窄内边距 */
+@media (max-width: 900px) {
+  .el-overlay-dialog .el-dialog {
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px);
+    margin-inline: auto;
+  }
+
+  .el-overlay-dialog .el-dialog__body {
+    padding: 14px 16px;
+  }
+
+  .el-overlay-dialog .el-dialog__header {
+    padding: 14px 16px 8px;
+  }
+
+  .el-overlay-dialog .el-dialog__footer {
+    padding: 8px 16px 14px;
+  }
+
+  .el-drawer {
+    max-width: 100vw !important;
+  }
+
+  .el-message-box {
+    width: calc(100vw - 32px) !important;
+    max-width: calc(100vw - 32px);
+  }
+
+  /* 页面标题区：标题与操作按钮改为上下排列 */
+  .page-head,
+  .page-header {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+  }
+
+  .head-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .head-actions .el-button {
+    margin-left: 0 !important;
+  }
+
+  /* 卡片头部、工具栏允许换行 */
+  .card-head,
+  .toolbar,
+  .panel-head,
+  .table-head,
+  .table-filter {
+    flex-wrap: wrap !important;
+    gap: 8px 10px !important;
+  }
+
+  /* 筛选操作区整体换行，避免超出屏幕 */
+  .actions,
+  .search-bar {
+    flex-wrap: wrap !important;
+    width: 100%;
+  }
+
+  .actions .el-input,
+  .actions .el-select,
+  .actions .el-date-editor,
+  .search-bar .el-input,
+  .search-bar .el-select,
+  .search-bar .el-date-editor {
+    width: auto !important;
+    min-width: 130px;
+    flex: 1 1 150px;
+  }
+
+  .toolbar > * {
+    min-width: 0;
+  }
+
+  .toolbar .el-input,
+  .toolbar .el-select,
+  .toolbar .el-date-editor,
+  .card-head .el-input,
+  .card-head .el-select,
+  .table-head .el-input,
+  .table-head .el-select,
+  .table-filter .el-input,
+  .table-filter .el-select {
+    width: auto !important;
+    min-width: 140px;
+    flex: 1 1 160px;
+  }
+
+  /* 栅格与表单布局改为单列/两列 */
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .form-grid,
+  .form-grid.cols-3 {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .plan-grid,
+  .detail-stat-grid,
+  .analytics-grid,
+  .bar-grid,
+  .msg-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .tenant-main .el-row {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+  }
+
+  .pager {
+    justify-content: center !important;
+  }
+
+  .pager .el-pagination {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 6px;
+  }
+}
+
+@media (max-width: 600px) {
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .el-overlay-dialog .el-dialog__body {
+    padding: 12px 12px;
+  }
+
+  .el-form-item {
+    margin-bottom: 14px;
+  }
+
+  /* 手机端弹窗内表单标签改为上下排列，避免标签挤占输入框宽度 */
+  .el-overlay-dialog .el-form-item {
+    display: block;
+  }
+
+  .el-overlay-dialog .el-form-item__label {
+    display: flex;
+    justify-content: flex-start;
+    width: auto !important;
+    padding: 0 0 4px !important;
+  }
+
+  .el-overlay-dialog .el-form-item__content {
+    margin-left: 0 !important;
+  }
+
+  .perm-items {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+/* 表格在窄屏下靠自身横向滚动，避免撑破页面 */
+.tenant-main .el-table {
+  width: 100%;
+}
+

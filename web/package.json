@@ -1,0 +1,33 @@
+{
+  "name": "chongsheng-aigc-web",
+  "private": true,
+  "packageManager": "pnpm@10.6.3",
+  "scripts": {
+    "dev": "pnpm --filter @cs/admin dev",
+    "dev:admin": "pnpm --filter @cs/admin dev",
+    "dev:platform": "pnpm --filter @cs/platform dev",
+    "dev:site": "pnpm --filter @cs/site dev",
+    "build:admin": "pnpm --filter @cs/admin build",
+    "build:platform": "pnpm --filter @cs/platform build",
+    "build:tenant": "pnpm --filter @cs/admin build:tenant",
+    "build:site": "pnpm --filter @cs/site build",
+    "lint": "eslint apps packages --ext .ts,.vue --max-warnings=0",
+    "format": "prettier --write .",
+    "typecheck": "pnpm --filter @cs/admin typecheck && pnpm --filter @cs/platform typecheck && pnpm --filter @cs/site typecheck",
+    "test": "vitest run --passWithNoTests",
+    "test:e2e": "playwright test",
+    "test:e2e:install": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@typescript-eslint/eslint-plugin": "^8.18.2",
+    "@typescript-eslint/parser": "^8.18.2",
+    "eslint": "^8.57.1",
+    "eslint-plugin-vue": "^9.32.0",
+    "miniprogram-ci": "^2.1.31",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8",
+    "vue-eslint-parser": "^9.4.3"
+  }
+}

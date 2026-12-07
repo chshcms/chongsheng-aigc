@@ -1,0 +1,197 @@
+<template>
+  <view class="tabbar-wrap" :style="wrapStyle">
+    <view class="tabbar">
+      <view v-for="item in tabs" :key="item.key" class="tab" hover-class="tab-hover" @click="select(item)">
+        <text :class="['tab-icon', 'cs-icon', item.key === active ? 'tab-icon-on' : '']" :style="iconStyle(item)">{{ iconGlyphOf(item) }}</text>
+        <text :class="['tab-label', item.key === active ? 'tab-label-active' : '']">{{ labelOf(item) }}</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { iconGlyph } from '../../utils/icon-font.uts'
+import { getAccent } from '../../utils/theme.uts'
+import { tr } from '../../utils/i18n.uts'
+import { getSchemeKey, schemeOf, isDarkColor } from '../../utils/site-theme.uts'
+import { getSafeAreaBottom } from '../../utils/safe-area.uts'
+
+export default {
+  props: {
+    active: {
+      type: String,
+      default: 'home',
+    },
+    // 页面样式（底色 / 文字色）：底部导航底色按页面明暗自动适配。
+    pageStyle: {
+      type: Object,
+      default: function () {
+        return {}
+      },
+    },
+  },
+  data() {
+    return {
+      // 底部安全区同步取值：首帧就带上，避免挂载后再赋值导致导航高度跳变。
+      safeBottom: getSafeAreaBottom(),
+      narrow: false,
+      tabs: [
+        { key: 'home', label: '首页', path: '/pages/index/index', icon: 'HomeFilled' },
+        { key: 'chat', label: '对话', path: '/pages/apps/detail?code=chat', icon: 'ChatDotRound' },
+        { key: 'create', label: '创作', path: '/pages/apps/index', icon: 'MagicStick' },
+        { key: 'mine', label: '我的', path: '/pages/mine/index', icon: 'User' },
+      ],
+    }
+  },
+  computed: {
+    // 页面是否为暗色配色：暗色时底部导航用深色底，避免出现白条。
+    isDarkPage(): boolean {
+      // 配色风格为暗色时，底部导航同步用深色底。
+      const sc: any = schemeOf(getSchemeKey())
+      if (sc != null && sc.background != null && ('' + sc.background) != '' && isDarkColor('' + sc.background)) return true
+      const style = this.pageStyle as any
+      if (style == null) return false
+      const bg = this.hexOf(style['background'] == null ? '' : '' + style['background'])
+      if (bg != '') return this.isDarkHex(bg)
+      const ink = this.hexOf(style['color'] == null ? '' : '' + style['color'])
+      if (ink != '') return !this.isDarkHex(ink)
+      return false
+    },
+    // 底部安全区：iPhone 全面屏需要额外留出 home indicator 高度。
+    wrapStyle(): any {
+      const dark = this.isDarkPage
+      return {
+        paddingBottom: (6 + this.safeBottom) + 'px',
+        maxWidth: this.narrow ? '480px' : 'none',
+        backgroundColor: dark ? '#0f172a' : 'var(--cs-surface, #ffffff)',
+        borderTopColor: dark ? 'rgba(255, 255, 255, 0.16)' : 'var(--cs-line, #e7ebf2)',
+      }
+    },
+  },
+  mounted() {
+    this.detect()
+  },
+  methods: {
+    // 底部导航文案跟随语言设置。
+    labelOf(item: any): string {
+      return tr('' + item.label)
+    },
+    // 从颜色字符串里取 #RRGGBB（兼容三位简写），取不到返回空串。
+    hexOf(source: string): string {
+      const start = source.indexOf('#')
+      if (start < 0) return ''
+      var hex = ''
+      for (var i = start + 1; i < source.length && hex.length < 6; i++) {
+        const c = source.charAt(i)
+        const ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+        if (!ok) break
+        hex += c
+      }
+      if (hex.length == 3) {
+        hex = hex.charAt(0) + hex.charAt(0) + hex.charAt(1) + hex.charAt(1) + hex.charAt(2) + hex.charAt(2)
+      }
+      return hex.length == 6 ? hex : ''
+    },
+    hexVal(c: string): number {
+      if (c >= '0' && c <= '9') return c.charCodeAt(0) - 48
+      if (c >= 'a' && c <= 'f') return c.charCodeAt(0) - 87
+      if (c >= 'A' && c <= 'F') return c.charCodeAt(0) - 55
+      return 0
+    },
+    isDarkHex(hex: string): boolean {
+      const r = this.hexVal(hex.charAt(0)) * 16 + this.hexVal(hex.charAt(1))
+      const g = this.hexVal(hex.charAt(2)) * 16 + this.hexVal(hex.charAt(3))
+      const b = this.hexVal(hex.charAt(4)) * 16 + this.hexVal(hex.charAt(5))
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128
+    },
+    // 读取窗口宽度与安全区，桌面预览时按 480px 手机画布居中。
+    detect() {
+      var width = 0
+      this.safeBottom = 0
+      try {
+        const info = uni.getWindowInfo()
+        width = info.windowWidth
+        if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
+          this.safeBottom = info.safeAreaInsets.bottom
+        }
+      } catch (e) {
+        try {
+          const info = uni.getSystemInfoSync()
+          width = info.windowWidth
+          if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
+            this.safeBottom = info.safeAreaInsets.bottom
+          }
+        } catch (e2) {
+          width = 0
+        }
+      }
+      // #ifdef H5
+      this.narrow = width > 480
+      // #endif
+    },
+    // 底部导航图标用图标字体：颜色随选中态切换。
+    iconStyle(item: any): any {
+      return { color: item.key === this.active ? getAccent() : '#94a3b8' }
+    },
+    iconGlyphOf(item: any): string {
+      return iconGlyph('' + item.icon)
+    },
+    select(item: any) {
+      if (item.key === this.active) return
+      uni.reLaunch({ url: item.path })
+    },
+  },
+}
+</script>
+
+<style>
+.tabbar-wrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  margin-left: auto;
+  margin-right: auto;
+  padding-top: 12rpx;
+  background-color: var(--cs-surface, #ffffff);
+  border-top-width: 2rpx;
+  border-top-style: solid;
+  border-top-color: var(--cs-line, #e7ebf2);
+  z-index: 80;
+}
+
+.tabbar {
+  flex-direction: row;
+  align-items: center;
+}
+
+.tab {
+  flex: 1;
+  align-items: center;
+  padding-top: 8rpx;
+  padding-bottom: 8rpx;
+}
+
+.tab-hover {
+  opacity: 0.6;
+}
+
+.tab-icon {
+  width: 44rpx;
+  height: 44rpx;
+  font-size: 44rpx;
+  line-height: 44rpx;
+  text-align: center;
+}
+
+.tab-label {
+  margin-top: 6rpx;
+  color: var(--cs-muted, #94a3b8);
+  font-size: 22rpx;
+}
+
+.tab-label-active {
+  color: var(--cs-accent, #2f6bff);
+  font-weight: bold;
+}
+</style>

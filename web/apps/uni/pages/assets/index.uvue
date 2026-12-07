@@ -1,0 +1,192 @@
+<template>
+  <view class="page" :style="pageStyleObj()">
+    <view v-if="!loaded" class="deco-loading">
+      <view class="deco-spinner"></view>
+      <text class="deco-loading-text">{{ tr('页面加载中…') }}</text>
+    </view>
+
+    <view v-else-if="blocks.length > 0" class="deco">
+      <!-- 是否显示顶部导航由 cs-navbar 按底部导航配置统一判断：属于底部导航的页面不显示。 -->
+      <cs-navbar :title="tr('我的资产')" :blocks="blocks" />
+      <cs-page-renderer :blocks="blocks" :page-style="pageStyle" :nav-offset="inBottomNav() ? 0 : 44" @scheme-change="onSchemeChange" />
+    </view>
+
+    <view v-else class="deco-error">
+      <text class="deco-error-title">{{ tr('页面加载失败') }}</text>
+      <text class="deco-error-sub">{{ tr('未获取到页面装修内容，请稍后重试') }}</text>
+      <view class="deco-retry" @click="load">
+        <text class="deco-retry-text">{{ tr('重新加载') }}</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { fetchPage } from '../../utils/api.uts'
+import { getSchemeKey, schemeOf } from '../../utils/site-theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { getStatusBarHeight, hasStickyNavbar, hasStickyTitleAtTop } from '../../utils/safe-area.uts'
+import { applyNavigationBarColor, withThemeVars } from '../../utils/theme.uts'
+import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
+import { isBottomNavPage, currentRoute } from '../../utils/bottom-nav.uts'
+import { emitReachBottom } from '../../utils/app-events.uts'
+
+export default {
+  data() {
+    return {
+      blocks: [] as any[],
+      pageStyle: {} as any,
+      // 当前配色方案：装修渲染器内切换后同步，驱动页面根容器背景更新。
+      pageScheme: schemeOf(getSchemeKey()) as any,
+      // 顶部状态栏高度：底部导航页面没有顶部导航，由页面级留白让出。
+      safeTop: 0,
+      loaded: false,
+      narrow: false,
+    }
+  },
+  onLoad() {
+    this.safeTop = getStatusBarHeight()
+    // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
+    applyNavigationBarColor()
+    // #ifdef H5
+    this.detectWidth()
+    // #endif
+    // 底部导航切换会重建页面：先用缓存立即渲染上次内容，再后台刷新。
+    const cached: any = readPageCache('assets')
+    if (cached != null) {
+      this.blocks = this.ensureAssetsBlock(cached.blocks == null ? [] : cached.blocks)
+      if (cached.style != null) this.pageStyle = cached.style
+      this.loaded = true
+    }
+    this.load()
+  },
+  // 小程序 / App 页面触底：转给装修渲染器自动加载资产下一页。
+  onReachBottom() {
+    emitReachBottom()
+  },
+  methods: {
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    // 装修渲染器内切换配色风格后，同步方案并刷新页面根容器底色。
+    onSchemeChange() {
+      this.pageScheme = schemeOf(getSchemeKey())
+      applyNavigationBarColor()
+    },
+    // 装修物料里是否有底部导航：有则说明本页属于底部导航页面，不再显示顶部导航。
+    inBottomNav(): boolean {
+      return isBottomNavPage(this.blocks, currentRoute())
+    },
+    // 后台未配置资产物料时补一个默认资产列表，保证独立页始终能看到资产。
+    ensureAssetsBlock(list: any[]): any[] {
+      for (var i = 0; i < list.length; i++) {
+        const block: any = list[i]
+        if (block != null && block.type == 'assets') return list
+      }
+      const fallback: any = { id: 'assets-default', type: 'assets', props: {} as any }
+      list.push(fallback)
+      return list
+    },
+    // 桌面浏览器预览时按 480px 手机画布居中，与装修预览保持一致。
+    detectWidth() {
+      var width = 0
+      try {
+        const info = uni.getWindowInfo()
+        width = info.windowWidth
+      } catch (e) {
+        try {
+          width = uni.getSystemInfoSync().windowWidth
+        } catch (e2) {
+          width = 0
+        }
+      }
+      this.narrow = width > 480
+    },
+    // 装修页页面级背景色：选择配色风格后跟随风格，否则用装修配置。
+    pageStyleObj(): any {
+      const out: any = {}
+      const sc: any = this.pageScheme
+      if (sc != null && sc.background != null && '' + sc.background != '') {
+        out['backgroundColor'] = '' + sc.background
+      } else if (this.pageStyle != null) {
+        const bg = this.pageStyle['background']
+        if (bg != null && '' + bg != '') out['backgroundColor'] = '' + bg
+      }
+      if (this.narrow) {
+        out['maxWidth'] = '480px'
+        out['marginLeft'] = 'auto'
+        out['marginRight'] = 'auto'
+      }
+      // 底部导航页面没有顶部导航：由页面自行让出状态栏；有吸顶导航或返回导航时由组件填充。
+      if (this.safeTop > 0 && this.inBottomNav() && !hasStickyNavbar(this.blocks) && !hasStickyTitleAtTop(this.blocks)) out['paddingTop'] = this.safeTop + 'px'
+      return withThemeVars(out)
+    },
+    async load() {
+      // 有缓存时保持内容展示，后台静默刷新；无缓存才显示加载态。
+      if (this.blocks.length == 0) this.loaded = false
+      try {
+        const page = await fetchPage('assets')
+        if (page != null) {
+          const list = page.blocks
+          this.blocks = this.ensureAssetsBlock(list == null ? [] : list)
+          if (page.style != null) this.pageStyle = page.style
+          writePageCache('assets', this.blocks, this.pageStyle)
+        }
+      } catch (e) {
+        // 请求失败时保留缓存内容，避免页面白屏。
+      }
+      this.loaded = true
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  width: 100%;
+  min-height: 100vh;
+  padding: 0 0 64rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.deco {
+  padding-bottom: 40rpx;
+}
+
+.deco-loading {
+  padding: 160rpx 0;
+}
+
+.deco-error {
+  padding: 180rpx 48rpx 0;
+  align-items: center;
+}
+
+.deco-error-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 32rpx;
+  font-weight: bold;
+}
+
+.deco-error-sub {
+  margin-top: 16rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+  text-align: center;
+}
+
+.deco-retry {
+  margin-top: 28rpx;
+  padding: 18rpx 44rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.deco-retry-text {
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: bold;
+}
+</style>

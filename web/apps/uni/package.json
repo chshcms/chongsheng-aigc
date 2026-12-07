@@ -1,0 +1,11 @@
+{
+  "name": "@cs/uni",
+  "version": "0.1.0",
+  "private": true,
+  "description": "崇胜AIGC 用户端 uni-app x 空壳工程（使用 HBuilderX 打开运行）",
+  "scripts": {
+    "dev": "echo \"uni-app x 工程请使用 HBuilderX 打开并运行到 H5 / Android / iOS\"",
+    "build:h5": "echo \"请在 HBuilderX 中选择 发行 -> H5 构建\"",
+    "typecheck": "echo \"uni-app x 由 HBuilderX 编译，跳过独立类型检查\""
+  }
+}

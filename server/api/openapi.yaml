@@ -1,0 +1,563 @@
+openapi: 3.0.3
+info:
+  title: 崇胜 AIGC API
+  version: 0.1.0
+  description: |
+    P0 阶段的接口契约。平台端（/api/v1/platform）与租户端（/api/v1/admin）共享同一套
+    IAM 登录接口；租户端请求需要携带 `X-Tenant-Code`，以及在登录后携带 `Authorization: Bearer <token>`。
+
+    统一响应结构为 `{ code, message, data, traceId, timestamp }`，`code = 0` 表示成功。
+servers:
+  - url: http://127.0.0.1:8080
+    description: 本地开发
+tags:
+  - name: system
+    description: 健康检查
+  - name: auth
+    description: 登录与当前用户
+  - name: menu
+    description: 动态菜单
+  - name: tenant
+    description: 租户管理（平台端）
+
+paths:
+  /api/healthz:
+    get:
+      tags: [system]
+      summary: 存活探针
+      security: []
+      responses:
+        '200':
+          description: 服务存活
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  ts:
+                    type: integer
+                    format: int64
+                    example: 1763344800000
+  /api/readyz:
+    get:
+      tags: [system]
+      summary: 就绪探针
+      security: []
+      responses:
+        '200':
+          description: 依赖就绪
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  db:
+                    type: string
+                    example: up
+        '503':
+          description: 依赖不可用
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: degraded
+                  db:
+                    type: string
+                    example: down
+
+  /api/v1/platform/auth/login:
+    post:
+      tags: [auth]
+      summary: 平台端登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: 登录结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/LoginResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/platform/auth/profile:
+    get:
+      tags: [auth]
+      summary: 平台端当前用户
+      responses:
+        '200':
+          description: 用户信息
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Profile'
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/platform/auth/logout:
+    post:
+      tags: [auth]
+      summary: 平台端退出登录（无状态 JWT，仅前端清理）
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+  /api/v1/platform/menus:
+    get:
+      tags: [menu]
+      summary: 平台端动态菜单
+      parameters:
+        - $ref: '#/components/parameters/ClientHeader'
+      responses:
+        '200':
+          description: 菜单树
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Menu'
+        '401':
+          $ref: '#/components/responses/Error'
+
+  /api/v1/admin/auth/login:
+    post:
+      tags: [auth]
+      summary: 租户端登录
+      description: 必须携带 `X-Tenant-Code` 指定租户。
+      parameters:
+        - $ref: '#/components/parameters/TenantCodeHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: 登录结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/LoginResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/auth/profile:
+    get:
+      tags: [auth]
+      summary: 租户端当前用户
+      responses:
+        '200':
+          description: 用户信息
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Profile'
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/auth/logout:
+    post:
+      tags: [auth]
+      summary: 租户端退出登录
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+  /api/v1/admin/menus:
+    get:
+      tags: [menu]
+      summary: 租户端动态菜单
+      parameters:
+        - $ref: '#/components/parameters/ClientHeader'
+      responses:
+        '200':
+          description: 菜单树
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Menu'
+        '401':
+          $ref: '#/components/responses/Error'
+
+  /api/v1/platform/tenants:
+    get:
+      tags: [tenant]
+      summary: 租户列表
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+      responses:
+        '200':
+          description: 分页结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/TenantPage'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [tenant]
+      summary: 创建租户
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTenantRequest'
+      responses:
+        '200':
+          description: 创建结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Tenant'
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/platform/tenants/{id}:
+    get:
+      tags: [tenant]
+      summary: 租户详情
+      parameters:
+        - $ref: '#/components/parameters/TenantID'
+      responses:
+        '200':
+          description: 租户
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Tenant'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/platform/tenants/{id}/suspend:
+    post:
+      tags: [tenant]
+      summary: 停用租户
+      parameters:
+        - $ref: '#/components/parameters/TenantID'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Envelope'
+        '404':
+          $ref: '#/components/responses/Error'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    TenantCodeHeader:
+      name: X-Tenant-Code
+      in: header
+      required: true
+      schema:
+        type: string
+      example: demo
+    ClientHeader:
+      name: X-Client
+      in: header
+      required: false
+      schema:
+        type: string
+        enum: [platform, admin]
+    TenantID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        example: 01JCG7X2M8N9P0Q1R2S3T4U5V6
+  responses:
+    Error:
+      description: 业务错误，`code` 为业务错误码
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Envelope'
+          examples:
+            unauthorized:
+              value:
+                code: 10401
+                message: 用户名或密码错误
+                traceId: 01JCG7X2M8N9P0Q1R2S3T4U5V6
+                timestamp: 1763344800000
+  schemas:
+    Envelope:
+      type: object
+      required: [code, message, traceId, timestamp]
+      properties:
+        code:
+          type: integer
+          description: 业务错误码，0 为成功
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          nullable: true
+        traceId:
+          type: string
+        timestamp:
+          type: integer
+          format: int64
+    LoginRequest:
+      type: object
+      required: [identifier, password]
+      properties:
+        identifier:
+          type: string
+          description: 平台端为用户名，租户端为手机号或账号
+          example: admin
+        password:
+          type: string
+          minLength: 6
+          maxLength: 64
+          example: Admin@123456
+    LoginResult:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        expiresIn:
+          type: integer
+          format: int64
+          description: 有效期（秒）
+        user:
+          $ref: '#/components/schemas/UserInfo'
+        tenant:
+          $ref: '#/components/schemas/TenantInfo'
+          nullable: true
+    UserInfo:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        avatar:
+          type: string
+        roles:
+          type: array
+          items:
+            type: string
+        permissions:
+          type: array
+          description: 权限码列表，`*` 表示全部权限
+          items:
+            type: string
+    TenantInfo:
+      type: object
+      properties:
+        id:
+          type: string
+        code:
+          type: string
+        name:
+          type: string
+        aiMode:
+          type: string
+          enum: [platform, byok]
+    Profile:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/UserInfo'
+        tenant:
+          $ref: '#/components/schemas/TenantInfo'
+          nullable: true
+    Menu:
+      type: object
+      properties:
+        key:
+          type: string
+        title:
+          type: string
+        icon:
+          type: string
+        path:
+          type: string
+        component:
+          type: string
+          description: 相对 `src/views` 的组件路径
+        perm:
+          type: string
+        sort:
+          type: integer
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/Menu'
+    Tenant:
+      type: object
+      properties:
+        id:
+          type: string
+        code:
+          type: string
+        name:
+          type: string
+        logo:
+          type: string
+        isolationMode:
+          type: string
+          enum: [shared, schema, database]
+        aiMode:
+          type: string
+          enum: [platform, byok]
+        schemaName:
+          type: string
+        contactName:
+          type: string
+        contactPhone:
+          type: string
+        status:
+          type: string
+          enum: [provisioning, active, suspended, archived]
+        planCode:
+          type: string
+        expireAt:
+          type: string
+          format: date-time
+          nullable: true
+        quota:
+          type: string
+          description: JSON 字符串形式的配额
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    TenantPage:
+      type: object
+      properties:
+        list:
+          type: array
+          items:
+            $ref: '#/components/schemas/Tenant'
+        total:
+          type: integer
+          format: int64
+        page:
+          type: integer
+        pageSize:
+          type: integer
+    CreateTenantRequest:
+      type: object
+      required: [code, name, aiMode]
+      properties:
+        code:
+          type: string
+          maxLength: 32
+          example: acme
+        name:
+          type: string
+          maxLength: 64
+          example: 示例租户
+        isolationMode:
+          type: string
+          enum: [shared, schema, database]
+          default: shared
+        aiMode:
+          type: string
+          enum: [platform, byok]
+        contactName:
+          type: string
+        contactPhone:
+          type: string
+security:
+  - bearerAuth: []

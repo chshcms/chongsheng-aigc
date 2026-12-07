@@ -1,0 +1,44 @@
+env: dev
+auto_migrate: true
+
+http:
+  addr: ":8080"
+  cors_origins:
+    - http://localhost:5173
+    - http://localhost:5174
+    - http://localhost:5175
+    - http://localhost:5176
+    - http://localhost:4173
+
+db:
+  driver: sqlite
+  dsn: "file:data/chongsheng.db?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+
+redis:
+  addr: ""
+  password: ""
+  db: 0
+
+jwt:
+  secret: "dev-only-secret-please-change-32bytes!"
+  access_ttl: 2h
+  refresh_ttl: 336h
+  issuer: chongsheng-aigc
+
+crypto:
+  master_key: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
+storage:
+  driver: local
+  local_root: data/storage
+  bucket: chongsheng
+  use_ssl: false
+
+log:
+  level: info
+
+otel:
+  endpoint: ""
+
+tenant:
+  default_code: demo

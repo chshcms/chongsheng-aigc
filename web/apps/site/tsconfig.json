@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@/*": ["src/*"],
+      "@cs/shared": ["../../packages/shared/src/index.ts"],
+      "@cs/api-sdk": ["../../packages/api-sdk/src/index.ts"],
+      "@cs/page-schema": ["../../packages/page-schema/src/index.ts"],
+      "@cs/plugin-contract": ["../../packages/plugin-contract/src/index.ts"],
+      "@cs/ui": ["../../packages/ui/src/index.ts"]
+    }
+  },
+  "include": ["env.d.ts", "src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue", "vite.config.ts"]
+}

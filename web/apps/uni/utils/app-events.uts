@@ -1,0 +1,67 @@
+// 应用级事件：登录态变化与页面触底。
+// 登录页返回时上一页不会重新 onLoad，需要通知仍在页面栈中的组件刷新登录后才有的数据；
+// 页面生命周期（onReachBottom）只存在于页面，装修渲染器作为组件拿不到，由页面转发。
+
+var authListeners: any[] = []
+var bottomListeners: any[] = []
+var assetListeners: any[] = []
+
+// 登录 / 登出后触发：清空或重新拉取用户相关资料。
+export function onAuthChanged(callback: any): void {
+  authListeners.push(callback)
+}
+
+export function offAuthChanged(callback: any): void {
+  const rest: any[] = []
+  for (var i = 0; i < authListeners.length; i++) {
+    if (authListeners[i] != callback) rest.push(authListeners[i])
+  }
+  authListeners = rest
+}
+
+export function emitAuthChanged(): void {
+  for (var i = 0; i < authListeners.length; i++) {
+    const callback: any = authListeners[i]
+    callback()
+  }
+}
+
+// 页面滚动到底部时触发：列表组件按各自分页状态加载下一页。
+export function onReachBottomEvent(callback: any): void {
+  bottomListeners.push(callback)
+}
+
+export function offReachBottomEvent(callback: any): void {
+  const rest: any[] = []
+  for (var i = 0; i < bottomListeners.length; i++) {
+    if (bottomListeners[i] != callback) rest.push(bottomListeners[i])
+  }
+  bottomListeners = rest
+}
+
+export function emitReachBottom(): void {
+  for (var i = 0; i < bottomListeners.length; i++) {
+    const callback: any = bottomListeners[i]
+    callback()
+  }
+}
+
+// 资产删除后触发：仍在页面栈中的资产列表刷新，避免返回后仍显示已删除作品。
+export function onAssetChanged(callback: any): void {
+  assetListeners.push(callback)
+}
+
+export function offAssetChanged(callback: any): void {
+  const rest: any[] = []
+  for (var i = 0; i < assetListeners.length; i++) {
+    if (assetListeners[i] != callback) rest.push(assetListeners[i])
+  }
+  assetListeners = rest
+}
+
+export function emitAssetChanged(): void {
+  for (var i = 0; i < assetListeners.length; i++) {
+    const callback: any = assetListeners[i]
+    callback()
+  }
+}

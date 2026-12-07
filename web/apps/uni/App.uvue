@@ -1,0 +1,127 @@
+<script>
+import { applyAccentCss, applyNavigationBarColor } from './utils/theme.uts'
+import { ICON_FONT_BASE64 } from './utils/icon-font-data.uts'
+import { resetPageScrollLock } from './utils/scroll-lock.uts'
+
+// 图标字体：小程序 / App 不支持内联 SVG，统一改为字体字形渲染。
+// 字体以 base64（TrueType）传入：H5 注入 @font-face，其它端用 uni.loadFontFace，避免各端本地文件路径差异。
+function loadIconFont() {
+  const source = 'url("data:font/ttf;base64,' + ICON_FONT_BASE64 + '")'
+  // #ifdef H5
+  try {
+    // H5 直接注入 @font-face（base64），避免 /h5 与 / 部署路径差异导致字体 404。
+    const styleEl: any = document.createElement('style')
+    styleEl.textContent = '@font-face{font-family:"cs-icons";src:' + source + '}'
+    document.head.appendChild(styleEl)
+  } catch (e) {
+    // 注入失败时忽略，图标只是暂时不可见，不影响页面。
+  }
+  // #endif
+  // #ifndef H5
+  uni.loadFontFace({
+    family: 'cs-icons',
+    source: source,
+    global: true,
+    success: () => {},
+    fail: () => {},
+  })
+  // #endif
+}
+
+export default {
+  onLaunch() {
+    console.log('chongsheng-aigc uni-app x launched')
+    applyAccentCss()
+    // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
+    applyNavigationBarColor()
+    loadIconFont()
+    // #ifdef H5
+    // 浏览器后退 / 前进可能带着未关闭的弹层销毁页面，此时强制恢复页面滚动。
+    try {
+      if (typeof window != 'undefined') {
+        window.addEventListener('popstate', function () {
+          resetPageScrollLock()
+        })
+      }
+    } catch (e) {}
+    // #endif
+  },
+  onShow() {},
+  onHide() {},
+}
+</script>
+
+<style>
+/* 小程序页面元素保持透明，窗口底色由 applyNavigationBarColor 里的
+ * uni.setBackgroundColor 按当前配色动态设置；否则暗夜模式下切换页面会先露出浅色底闪白。 */
+/* #ifndef MP */
+page {
+  background-color: var(--cs-bg, #f6f8fc);
+}
+/* #endif */
+/* #ifdef MP */
+page {
+  background-color: transparent;
+}
+/* #endif */
+
+/* 图标字体基类：图标用 <text class="cs-icon"> 渲染，颜色/字号随样式设置。 */
+.cs-icon {
+  font-family: 'cs-icons';
+  font-weight: normal;
+}
+
+/*
+ * uni 的 view 默认为 overflow: hidden，会裁掉 position: sticky 的吸顶导航。
+ * 仅放开页面级 view 的默认裁剪（class 规则仍可显式 overflow: hidden 裁剪卡片/图片）。
+ */
+page view {
+  overflow: visible;
+}
+
+/*
+ * 全局唯一一套 loading 转圈：各页用 .deco-loading 容器 + .deco-spinner + .deco-loading-text 复用，
+ * 避免每页各写一套 keyframes 造成冲突。padding 由各页面本地控制。
+ */
+.deco-loading {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+}
+
+.deco-spinner {
+  width: 48rpx;
+  height: 48rpx;
+  border-width: 4rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  border-top-color: var(--cs-accent, #2f6bff);
+  border-radius: 24rpx;
+  animation: deco-spin 0.8s linear infinite;
+}
+
+.deco-loading-text {
+  margin-left: 16rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+/* 行内小转圈：用于列表「加载更多」行，尺寸 28rpx，复用同一套旋转动画。 */
+.deco-spinner-sm {
+  width: 28rpx;
+  height: 28rpx;
+  margin-right: 12rpx;
+  border-width: 4rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  border-top-color: var(--cs-accent, #2f6bff);
+  border-radius: 14rpx;
+  animation: deco-spin 0.8s linear infinite;
+}
+
+@keyframes deco-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+</style>

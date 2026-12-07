@@ -1,0 +1,93 @@
+name: Bug 报告
+description: 提交可复现的缺陷，帮助我们定位问题
+title: '[Bug] '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请先搜索现有 Issue，避免重复提交。
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述
+      description: 用一句话说明发生了什么
+      placeholder: 例如：租户后台装修页保存后物料顺序错乱
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 影响模块
+      options:
+        - 平台后台
+        - 租户后台
+        - 站点 / H5
+        - uni-app x
+        - 后端 API
+        - 计费与钱包
+        - 知识库 / 智能体
+        - 应用市场 / 装修
+        - 部署与运维
+        - 文档与示例
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 提交
+      description: 版本号、镜像标签或 commit SHA
+      placeholder: 例如：v0.6.2 或 3f2a1c9
+    validations:
+      required: true
+  - type: dropdown
+    id: env
+    attributes:
+      label: 部署环境
+      options:
+        - 本地开发（SQLite）
+        - 测试环境
+        - 生产环境
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 尽可能提供最小复现路径
+      placeholder: |
+        1. 以租户管理员登录
+        2. 打开「装修」页面
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 截图
+      description: 粘贴关键日志（请脱敏）或上传截图
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已搜索现有 Issue，确认不是重复问题
+          required: true
+        - label: 我已移除日志中的密钥、Token 与用户隐私信息
+          required: true

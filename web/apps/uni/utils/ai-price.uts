@@ -1,0 +1,153 @@
+// AI 应用的价目与输入限制：AI 创作区与各独立应用组件共用。
+// 价目组合键与后台保持一致：size / resolution / duration / mode / style / voice / audio。
+import { tr as translate } from './i18n.uts'
+
+const MATCH_KEYS: string[] = ['size', 'resolution', 'duration', 'mode', 'style', 'voice', 'audio']
+
+export function tierAmount(tier: any): number {
+  if (tier == null) return 0
+  return tier.retailPrice > 0 ? tier.retailPrice : tier.suggestPrice
+}
+
+export function priceAmount(price: any): number {
+  if (price == null) return 0
+  return price.retailPrice > 0 ? price.retailPrice : price.suggestPrice
+}
+
+export function moneyText(value: number): string {
+  return '' + Number(value.toFixed(4))
+}
+
+// 价目是否由参数组合命中（非模型默认价）。
+export function hasComboMatch(price: any): boolean {
+  if (price == null || price.match == null) return false
+  for (var i = 0; i < MATCH_KEYS.length; i++) {
+    if (price.match[MATCH_KEYS[i]] != null) return true
+  }
+  return false
+}
+
+// 按当前参数匹配价目：命中组合键越多优先级越高。
+export function matchModelPrice(model: any, params: any): any {
+  if (model == null || model.prices == null) return null
+  const prices: any[] = model.prices as any[]
+  var best: any = null
+  var bestScore = -1
+  for (var i = 0; i < prices.length; i++) {
+    const price = prices[i]
+    const match = price.match
+    var score = 0
+    var hit = true
+    if (match != null) {
+      for (var k = 0; k < MATCH_KEYS.length; k++) {
+        const key = MATCH_KEYS[k]
+        if (match[key] == null) continue
+        const actual = params[key] == null ? '' : ('' + params[key]).toLowerCase()
+        const expect = ('' + match[key]).toLowerCase()
+        score = score + 1
+        if (actual != expect) {
+          hit = false
+          break
+        }
+      }
+    }
+    if (hit && score > bestScore) {
+      best = price
+      bestScore = score
+    }
+  }
+  return best
+}
+
+export function priceUnitText(price: any, model: any): string {
+  const unit = price != null && price.unit != null && '' + price.unit != '' ? '' + price.unit : (model != null && model.unit != null ? '' + model.unit : '')
+  return unit != '' ? ' / ' + unit : ''
+}
+
+// 当前参数命中的价格。
+export function priceText(price: any, model: any): string {
+  if (price == null) return ''
+  const amount = priceAmount(price)
+  if (!(amount > 0)) return ''
+  return '¥' + moneyText(amount) + priceUnitText(price, model)
+}
+
+// 输入计费：模型配置了 inputImage / inputVideo / inputAudio 就展示，不依赖是否已选素材。
+export function inputPriceText(price: any): string {
+  if (price == null) return ''
+  const parts: string[] = []
+  const image = tierAmount(price.inputImage)
+  if (image > 0) parts.push(translate('输入') + ' ¥' + moneyText(image) + ' / ' + translate('张'))
+  const video = tierAmount(price.inputVideo)
+  if (video > 0) parts.push(translate('输入') + ' ¥' + moneyText(video) + ' / ' + translate('秒'))
+  const audio = tierAmount(price.inputAudio)
+  if (audio > 0) parts.push(translate('输入') + ' ¥' + moneyText(audio) + ' / ' + translate('秒'))
+  return parts.join(' · ')
+}
+
+// ---------- 模型输入声明 ----------
+// inputTypes 里的 text 表示输入框文本，不是可上传的附件类型。
+export function modelInputKinds(model: any): string[] {
+  const out: string[] = []
+  if (model == null || model.inputTypes == null) return out
+  const list: any[] = model.inputTypes as any[]
+  for (var i = 0; i < list.length; i++) {
+    const kind = ('' + list[i]).toLowerCase()
+    if (kind != 'image' && kind != 'video' && kind != 'audio') continue
+    if (out.indexOf(kind) < 0) out.push(kind)
+  }
+  return out
+}
+
+export function inputCountLimit(model: any, kind: string, fallback: number): number {
+  if (kind == 'text' || model == null || model.inputLimits == null) return fallback
+  const raw = model.inputLimits[kind]
+  if (raw == null) return fallback
+  const n = Number('' + raw)
+  if (isNaN(n) || n <= 0) return fallback
+  return Math.floor(n)
+}
+
+export function inputCharLimit(model: any, fallback: number): number {
+  if (model == null || model.inputLimits == null) return fallback
+  const raw = model.inputLimits['text']
+  if (raw == null) return fallback
+  const n = Number('' + raw)
+  if (isNaN(n) || n <= 0) return fallback
+  return Math.floor(n)
+}
+
+// 图片尺寸归档：与后台组合价配置的 size 对齐（1K / 2K / 4K）。
+export function imageSizeVariant(value: string): string {
+  const s = ('' + value).toLowerCase()
+  if (s.indexOf('4k') >= 0 || s.indexOf('4096') >= 0 || s.indexOf('3840') >= 0) return '4K'
+  if (s.indexOf('2k') >= 0 || s.indexOf('2048') >= 0) return '2K'
+  if (s.indexOf('1k') >= 0 || s.indexOf('1024') >= 0) return '1K'
+  const cleaned = ('' + value).replace('*', 'X').replace('×', 'X')
+  const parts = cleaned.split('X')
+  var maxDim = 0
+  for (var i = 0; i < parts.length; i++) {
+    const n = Number(parts[i])
+    if (!isNaN(n) && n > maxDim) maxDim = n
+  }
+  if (maxDim >= 2800) return '4K'
+  if (maxDim >= 1500) return '2K'
+  return maxDim > 0 ? '1K' : ''
+}
+
+// 视频清晰度归档：与后台 VideoVariant 对齐（4K / 1080p / 720p / 480p）。
+export function videoVariant(value: string): string {
+  const s = ('' + value).toUpperCase().trim()
+  if (s == '') return ''
+  if (s.indexOf('4K') >= 0 || s.indexOf('2160') >= 0) return '4K'
+  if (s.indexOf('1080') >= 0) return '1080p'
+  if (s.indexOf('720') >= 0) return '720p'
+  if (s.indexOf('480') >= 0) return '480p'
+  return ''
+}
+
+// 数字人清晰度档位：统一成后台组合价里的小写写法（fast / standard / 2k / 4k）。
+export function digitalModeVariant(value: string): string {
+  const v = (value == '' ? 'standard' : value).toLowerCase()
+  return v
+}

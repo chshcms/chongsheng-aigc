@@ -1,0 +1,371 @@
+<template>
+  <view :class="['page', blocks.length > 0 ? 'page-deco' : '']" :style="pageStyleObj()">
+    <view v-if="!loaded" class="deco-loading">
+      <view class="deco-spinner"></view>
+      <text class="deco-loading-text">{{ tr('页面加载中…') }}</text>
+    </view>
+
+    <view v-else-if="blocks.length > 0">
+      <!-- 底部导航页面不显示顶部标题栏，避免与底部导航重复。 -->
+      <!-- uni WAP 端不消费 PC 端的 PluginSlot 插件合约（home.top 等），此处刻意跳过 plugin slots。 -->
+      <cs-page-renderer :blocks="blocks" :page-style="pageStyle" @scheme-change="onSchemeChange" />
+    </view>
+
+    <view v-else class="deco-error">
+      <text class="deco-error-title">{{ tr('页面加载失败') }}</text>
+      <text class="deco-error-sub">{{ tr('未获取到首页装修内容，请稍后重试') }}</text>
+      <view class="deco-retry" @click="loadAll">
+        <text class="deco-retry-text">{{ tr('重新加载') }}</text>
+      </view>
+    </view>
+
+    <view v-if="loaded && popupVisible && popup != null" class="mask" @touchmove.stop="noop">
+      <view class="popup">
+        <view class="popup-head">
+          <text class="popup-title">{{ popup.title }}</text>
+          <text class="popup-kind">{{ popup.kind === 'activity' ? tr('活动') : tr('公告') }}</text>
+        </view>
+        <text class="popup-content">{{ popup.content }}</text>
+        <view class="popup-btn" @click="closePopup">
+          <text class="popup-btn-text">{{ tr('我知道了') }}</text>
+        </view>
+      </view>
+    </view>
+
+    <cs-tabbar v-if="loaded && !hasTabbar()" active="home" :page-style="pageStyle" />
+  </view>
+</template>
+
+<script>
+import { fetchPage, noticePopup, readNotice } from '../../utils/api.uts'
+import { getToken, setInviteCode, setSiteCode, readString, writeString } from '../../utils/storage.uts'
+import { getSchemeKey, schemeOf } from '../../utils/site-theme.uts'
+import { STORAGE_NOTICE_POPUP } from '../../utils/config.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { getStatusBarHeight, hasStickyNavbar, hasStickyTitleAtTop } from '../../utils/safe-area.uts'
+import { enableShareMenu } from '../../utils/share.uts'
+import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
+import { applyNavigationBarColor, withThemeVars } from '../../utils/theme.uts'
+import { emitReachBottom } from '../../utils/app-events.uts'
+import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
+
+export default {
+  data() {
+    return {
+      blocks: [] as any[],
+      pageStyle: {} as any,
+      // 当前配色方案：装修渲染器内切换后同步，驱动页面根容器背景更新。
+      pageScheme: schemeOf(getSchemeKey()) as any,
+      narrow: false,
+      // 顶部状态栏高度：首页没有 cs-navbar，需要页面自行让出状态栏。
+      safeTop: 0,
+      loaded: false,
+      popup: null as any,
+      popupVisible: false,
+    }
+  },
+  // 小程序转发 / 朋友圈分享
+  onShareAppMessage() {
+    return { title: '崇胜AIGC · AI 创作平台', path: '/pages/index/index' }
+  },
+  onShareTimeline() {
+    return { title: '崇胜AIGC · AI 创作平台' }
+  },
+  onLoad(options: any) {
+    if (options != null) {
+      if (options.site != null && '' + options.site != '') setSiteCode('' + options.site)
+      const invite = options.invite != null ? '' + options.invite : ''
+      if (invite != '') setInviteCode(invite)
+    }
+    this.safeTop = getStatusBarHeight()
+    // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
+    applyNavigationBarColor()
+    enableShareMenu()
+    this.detectWidth()
+    // 底部导航切换会重建页面：先用缓存立即渲染上次内容，再后台刷新。
+    const cached: any = readPageCache('home')
+    if (cached != null) {
+      this.blocks = cached.blocks
+      if (cached.style != null) this.pageStyle = cached.style
+      this.loaded = true
+    }
+    this.loadAll()
+  },
+  onPullDownRefresh() {
+    this.loadAll()
+  },
+  // 小程序 / App 页面触底：转给装修渲染器自动加载列表下一页。
+  onReachBottom() {
+    emitReachBottom()
+  },
+  watch: {
+    // 公告 / 活动弹窗展示时锁住页面滚动，关闭后恢复。
+    popupVisible: function (value: any) {
+      if (value) lockPageScroll()
+      else unlockPageScroll()
+    },
+  },
+  methods: {
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    // 浮层上的 touchmove 占位：阻止触摸滚动页面。
+    noop() {},
+    // 手机宽度铺满；在桌面浏览器预览时按 480px 手机画布居中，便于与装修预览对照。
+    detectWidth() {
+      var width = 0
+      try {
+        const info = uni.getWindowInfo()
+        width = info.windowWidth
+      } catch (e) {
+        try {
+          width = uni.getSystemInfoSync().windowWidth
+        } catch (e2) {
+          width = 0
+        }
+      }
+      // #ifdef H5
+      this.narrow = width > 480
+      // #endif
+    },
+    // 装修页页面级样式（背景色等），未配置时不覆盖内建样式。
+    pageStyleObj(): any {
+      const out: any = {}
+      // 选择配色风格后，页面底色跟随风格，未选择时用装修配置。
+      const sc: any = this.pageScheme
+      if (sc != null && sc.background != null && '' + sc.background != '') {
+        out['backgroundColor'] = '' + sc.background
+      } else if (this.pageStyle != null) {
+        const bg = this.pageStyle['background']
+        if (bg != null && '' + bg != '') out['backgroundColor'] = '' + bg
+      }
+      if (this.narrow) {
+        out['maxWidth'] = '480px'
+        out['marginLeft'] = 'auto'
+        out['marginRight'] = 'auto'
+      }
+      // 吸顶导航会用自身背景填充状态栏区域，此时页面不再重复让出间距。
+      if (this.safeTop > 0 && !hasStickyNavbar(this.blocks) && !hasStickyTitleAtTop(this.blocks)) out['paddingTop'] = this.safeTop + 'px'
+      return withThemeVars(out)
+    },
+    // 装修渲染器内切换配色风格后，同步方案并刷新页面根容器底色。
+    onSchemeChange() {
+      this.pageScheme = schemeOf(getSchemeKey())
+      applyNavigationBarColor()
+    },
+    // 装修页自带底部导航时，用装修的 tabbar 替换原生底部导航。
+    hasTabbar(): boolean {
+      for (var i = 0; i < this.blocks.length; i++) {
+        const item = this.blocks[i]
+        if (item != null && item.type == 'tabbar') return true
+      }
+      return false
+    },
+    async loadAll() {
+      await this.loadPage()
+      this.loaded = true
+      this.loadPopup()
+      uni.stopPullDownRefresh()
+    },
+    async loadPage() {
+      try {
+        const page = await fetchPage('home')
+        if (page != null) {
+          this.blocks = page.blocks == null ? [] : page.blocks
+          if (page.style != null) this.pageStyle = page.style
+          writePageCache('home', this.blocks, this.pageStyle)
+        } else if (this.blocks.length == 0) {
+          this.blocks = [] as any[]
+        }
+      } catch (e) {
+        // 刷新失败时保留缓存内容，避免已展示的页面突然变成错误页。
+        if (this.blocks.length == 0) this.blocks = [] as any[]
+      }
+    },
+    // 已关闭过的弹窗公告 ID 列表（与 PC 端 Home.vue 共用同一存储键 cs-notice-popup-dismissed）。
+    dismissedPopupIds(): string[] {
+      try {
+        const raw = readString(STORAGE_NOTICE_POPUP)
+        if (raw == '') return []
+        const parsed = JSON.parse(raw)
+        if (!Array.isArray(parsed)) return []
+        const out: string[] = []
+        for (var i = 0; i < parsed.length; i++) {
+          out.push('' + parsed[i])
+        }
+        return out
+      } catch (e) {
+        return []
+      }
+    },
+    isDismissed(id: string): boolean {
+      const ids = this.dismissedPopupIds()
+      for (var i = 0; i < ids.length; i++) {
+        if (ids[i] == id) return true
+      }
+      return false
+    },
+    async loadPopup() {
+      if (getToken() == '') return
+      try {
+        const data = await noticePopup()
+        // 服务端已读，或该公告已被本机用户关闭过，则不再弹出。
+        if (data == null || data.read === true) return
+        const id = data.id != null ? '' + data.id : ''
+        if (id == '' || this.isDismissed(id)) return
+        this.popup = data
+        this.popupVisible = true
+      } catch (e) {
+        this.popup = null
+      }
+    },
+    closePopup() {
+      this.popupVisible = false
+      const notice = this.popup
+      if (notice == null) return
+      const id = notice.id != null ? '' + notice.id : ''
+      try {
+        const ids = this.dismissedPopupIds()
+        var exists = false
+        for (var i = 0; i < ids.length; i++) {
+          if (ids[i] == id) {
+            exists = true
+            break
+          }
+        }
+        if (!exists && id != '') {
+          ids.push(id)
+          // 仅保留最近 50 条，避免存储无限增长。
+          const keep: string[] = []
+          const start = ids.length > 50 ? ids.length - 50 : 0
+          for (var j = start; j < ids.length; j++) keep.push(ids[j])
+          writeString(STORAGE_NOTICE_POPUP, JSON.stringify(keep))
+        }
+      } catch (e) {
+        // 隐私模式或存储异常时忽略，本次仍正常关闭。
+      }
+      // 登录态下上报服务端已读；失败不影响关闭。
+      if (getToken() != '' && id != '') {
+        readNotice(id).catch(function () {
+          // 已读回执失败不影响关闭。
+        })
+      }
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  width: 100%;
+  min-height: 100vh;
+  padding: 0 32rpx 184rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+/* 装修页由物料自身控制内边距，页面不再额外留白，保证 hero 等通铺物料满宽。 */
+.page-deco {
+  padding-left: 0;
+  padding-right: 0;
+  padding-bottom: 0;
+}
+
+.deco-loading {
+  padding: 120rpx 0;
+}
+
+.deco-error {
+  padding: 180rpx 16rpx 0;
+  align-items: center;
+}
+
+.deco-error-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 32rpx;
+  font-weight: bold;
+}
+
+.deco-error-sub {
+  margin-top: 16rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+  text-align: center;
+}
+
+.deco-retry {
+  margin-top: 28rpx;
+  padding: 18rpx 44rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.deco-retry-text {
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: bold;
+}
+
+.mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background-color: rgba(15, 27, 45, 0.55);
+  align-items: center;
+  justify-content: center;
+  padding: 48rpx;
+}
+
+.popup {
+  width: 100%;
+  padding: 40rpx;
+  border-radius: 36rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.popup-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.popup-title {
+  flex: 1;
+  color: var(--cs-text, #1c2837);
+  font-size: 34rpx;
+  font-weight: bold;
+}
+
+.popup-kind {
+  padding: 6rpx 16rpx;
+  border-radius: 12rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  color: var(--cs-accent, #2f6bff);
+  font-size: 20rpx;
+}
+
+.popup-content {
+  margin-top: 24rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 26rpx;
+  line-height: 44rpx;
+}
+
+.popup-btn {
+  margin-top: 36rpx;
+  height: 84rpx;
+  border-radius: 24rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+  justify-content: center;
+}
+
+.popup-btn-text {
+  color: #ffffff;
+  font-size: 28rpx;
+  font-weight: bold;
+}
+</style>

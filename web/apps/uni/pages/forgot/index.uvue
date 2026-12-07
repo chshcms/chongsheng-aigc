@@ -1,0 +1,242 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="找回密码" />
+    <view class="head">
+      <text class="title">{{ tr('找回密码') }}</text>
+      <text class="sub">{{ tr('通过短信或邮箱验证码重置登录密码') }}</text>
+    </view>
+
+    <view class="card">
+      <view class="field">
+        <text class="label">{{ tr('账号') }}</text>
+        <input class="input" v-model="account" :placeholder="tr('手机号或邮箱')" />
+      </view>
+      <view class="field">
+        <text class="label">{{ tr('验证码') }}</text>
+        <view class="code-row">
+          <input class="input code-input" v-model="code" :placeholder="tr('请输入验证码')" maxlength="6" />
+          <view :class="['code-btn', countdown > 0 ? 'code-btn-disabled' : '']" @click="sendCode">
+            <text class="code-btn-text">{{ countdown > 0 ? (countdown + 's') : tr('获取验证码') }}</text>
+          </view>
+        </view>
+      </view>
+      <view class="field">
+        <text class="label">{{ tr('新密码') }}</text>
+        <input class="input" v-model="password" password :placeholder="tr('请输入新密码（至少 6 位）')" />
+      </view>
+      <view class="field">
+        <text class="label">{{ tr('确认新密码') }}</text>
+        <input class="input" v-model="confirm" password :placeholder="tr('请再次输入新密码')" />
+      </view>
+
+      <view :class="['submit', loading ? 'submit-disabled' : '']" @click="submit">
+        <text class="submit-text">{{ loading ? tr('提交中…') : tr('重置密码') }}</text>
+      </view>
+      <view class="links">
+        <text class="link" @click="goLogin">{{ tr('返回登录') }}</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { sendResetCode, resetPassword } from '../../utils/api.uts'
+import { toast } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+export default {
+  data() {
+    return {
+      account: '',
+      code: '',
+      password: '',
+      confirm: '',
+      loading: false,
+      countdown: 0,
+      timer: 0 as any,
+    }
+  },
+  onUnload() {
+    if (this.timer != 0) clearInterval(this.timer)
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    async sendCode() {
+      if (this.countdown > 0) return
+      const account = this.account.trim()
+      if (account == '') {
+        toast(translate('请输入账号'))
+        return
+      }
+      try {
+        await sendResetCode(account)
+        toast(translate('验证码已发送'))
+        this.countdown = 60
+        this.timer = setInterval(() => {
+          this.countdown = this.countdown - 1
+          if (this.countdown <= 0) {
+            clearInterval(this.timer)
+            this.timer = 0
+          }
+        }, 1000)
+      } catch (err) {
+        toast((err as Error).message)
+      }
+    },
+    async submit() {
+      if (this.loading) return
+      const account = this.account.trim()
+      if (account == '') {
+        toast(translate('请输入账号'))
+        return
+      }
+      if (this.code.trim() == '') {
+        toast(translate('请输入验证码'))
+        return
+      }
+      if (this.password.length < 6) {
+        toast(translate('密码至少 6 位'))
+        return
+      }
+      if (this.password != this.confirm) {
+        toast(translate('两次输入的密码不一致'))
+        return
+      }
+      this.loading = true
+      try {
+        await resetPassword(account, this.code.trim(), this.password)
+        toast(translate('密码已重置，请重新登录'))
+        setTimeout(() => {
+          uni.redirectTo({ url: '/pages/login/index' })
+        }, 600)
+      } catch (err) {
+        toast((err as Error).message)
+      } finally {
+        this.loading = false
+      }
+    },
+    goLogin() {
+      const pages = getCurrentPages()
+      if (pages.length > 1) uni.navigateBack()
+      else uni.redirectTo({ url: '/pages/login/index' })
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 44rpx 36rpx 80rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.head {
+  padding: 8rpx 8rpx 40rpx;
+}
+
+.title {
+  color: var(--cs-text, #1c2837);
+  font-size: 48rpx;
+  font-weight: bold;
+}
+
+.sub {
+  margin-top: 16rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.card {
+  padding: 36rpx;
+  border-radius: 36rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.field {
+  margin-top: 28rpx;
+}
+
+.label {
+  margin-bottom: 14rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.input {
+  height: 88rpx;
+  padding: 0 26rpx;
+  border-radius: 22rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+}
+
+.code-row {
+  flex-direction: row;
+  align-items: center;
+}
+
+.code-input {
+  flex: 1;
+}
+
+.code-btn {
+  margin-left: 20rpx;
+  height: 88rpx;
+  padding: 0 24rpx;
+  border-radius: 22rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  align-items: center;
+  justify-content: center;
+}
+
+.code-btn-disabled {
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.code-btn-text {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+}
+
+.submit {
+  margin-top: 44rpx;
+  height: 92rpx;
+  border-radius: 26rpx;
+  background-image: linear-gradient(135deg, var(--cs-accent, #2f6bff), var(--cs-accent, #2f6bff));
+  align-items: center;
+  justify-content: center;
+}
+
+.submit-disabled {
+  opacity: 0.6;
+}
+
+.submit-text {
+  color: #ffffff;
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+.links {
+  margin-top: 28rpx;
+  align-items: center;
+}
+
+.link {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+}
+</style>

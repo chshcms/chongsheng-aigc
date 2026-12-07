@@ -1,0 +1,13 @@
+{
+  "name": "@cs/api-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@cs/shared": "workspace:*",
+    "axios": "^1.7.9"
+  }
+}

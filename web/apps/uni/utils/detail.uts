@@ -1,0 +1,24 @@
+// 作品 / 资产详情页共享数据。
+// 详情页需要通过 URL 传递长文本与对象，这里用模块级变量在列表页与详情页之间共享。
+let currentDetailItem: any = null
+let currentDetailMine: boolean = false
+
+export function setDetailItem(item: any, mine: boolean) {
+  currentDetailItem = item
+  currentDetailMine = mine
+}
+
+export function getDetailItem(): any {
+  return currentDetailItem
+}
+
+// 是否本人资产：仅本人资产提供原文件下载。
+export function isDetailMine(): boolean {
+  return currentDetailMine
+}
+
+// 删除资产后清理详情缓存，避免返回时仍展示已删除内容。
+export function clearDetailItem(): void {
+  currentDetailItem = null
+  currentDetailMine = false
+}

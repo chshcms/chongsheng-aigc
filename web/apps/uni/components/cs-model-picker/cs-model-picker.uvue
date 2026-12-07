@@ -1,0 +1,428 @@
+<template>
+  <view class="mp">
+    <view :class="['mp-field', compact ? 'mp-field-sm' : '']" :style="fieldStyle()" @click="open">
+      <image
+        v-if="selectedLogo() != '' && !logoFailed(selectedLogo())"
+        class="mp-logo"
+        :src="selectedLogo()"
+        mode="aspectFit"
+        @error="onLogoError(selectedLogo())"
+      />
+      <view v-else class="mp-logo mp-logo-fb">
+        <text class="mp-logo-char">{{ firstChar(selectedProvider()) }}</text>
+      </view>
+      <text :class="['mp-name', compact ? 'mp-name-sm' : '']">{{ selectedName() }}</text>
+      <text class="mp-caret">▾</text>
+    </view>
+
+    <view v-if="panel" class="mp-mask" @click="close" @touchmove.stop="noop"></view>
+    <view v-if="panel" class="mp-panel" :style="panelStyle()" @touchmove.stop="noop">
+      <view class="mp-head">
+        <text class="mp-title">{{ tr('选择模型') }}</text>
+        <text class="mp-done" :style="accentStyle()" @click="close">{{ tr('完成') }}</text>
+      </view>
+      <scroll-view class="mp-body" :scroll-y="true">
+        <view
+          v-for="(item, i) in options"
+          :key="i"
+          :class="['mp-item', value == item.value ? 'mp-item-on' : '']"
+          @click="pick(item)"
+        >
+          <image
+            v-if="item.logo != '' && !logoFailed(item.logo)"
+            class="mp-item-logo"
+            :src="item.logo"
+            mode="aspectFit"
+            @error="onLogoError(item.logo)"
+          />
+          <view v-else class="mp-item-logo mp-logo-fb">
+            <text class="mp-logo-char">{{ firstChar(item.providerName) }}</text>
+          </view>
+          <view class="mp-item-body">
+            <view class="mp-item-row">
+              <text class="mp-item-name">{{ item.name }}</text>
+              <text v-if="item.badge != ''" class="mp-item-badge">{{ item.badge }}</text>
+            </view>
+            <view class="mp-item-sub">
+              <text class="mp-item-provider">{{ item.providerName }}</text>
+              <text v-if="priceText(item) != ''" class="mp-item-price" :style="accentStyle()">{{ priceText(item) }}</text>
+            </view>
+          </view>
+          <text v-if="value == item.value" class="mp-check" :style="accentStyle()">✓</text>
+        </view>
+        <text v-if="options.length == 0" class="mp-empty">{{ loading ? tr('正在加载模型…') : tr('暂无可用模型') }}</text>
+      </scroll-view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { aiCatalog } from '../../utils/api.uts'
+import { fileUrl } from '../../utils/util.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
+
+// 应用独立页的模型选择：按能力读取目录，值为 providerKey::model，与 AI 创作区保持一致。
+export default {
+  props: {
+    capability: { type: String, default: '' },
+    value: { type: String, default: '' },
+    // 紧凑样式：用于对话输入栏等横向工具条，缩小内边距与字号。
+    compact: { type: Boolean, default: false },
+  },
+  emits: ['change', 'select'],
+  data() {
+    return {
+      options: [] as any[],
+      loading: false,
+      panel: false,
+      logoErrors: [] as string[],
+    }
+  },
+  mounted() {
+    this.load()
+  },
+  watch: {
+    // 弹层打开时锁住页面滚动，关闭后恢复。
+    panel: function (value: any) {
+      if (value) lockPageScroll()
+      else unlockPageScroll()
+    },
+  },
+  methods: {
+    tr(text: string): string {
+      return translate(text)
+    },
+    // 浮层上的 touchmove 占位：阻止触摸滚动页面。
+    noop() {},
+    accentStyle(): any {
+      return { color: 'var(--cs-accent, #2f6bff)' }
+    },
+    fieldStyle(): any {
+      return {
+        borderColor: 'var(--cs-line, #e7ebf2)',
+        backgroundColor: 'var(--cs-surface-soft, #f7f9fc)',
+      }
+    },
+    panelStyle(): any {
+      return { backgroundColor: 'var(--cs-surface, #ffffff)' }
+    },
+    moneyText(value: number): string {
+      if (Math.floor(value) == value) return '' + value
+      return value.toFixed(2)
+    },
+    // 展示价：聊天看输入/输出价，其余取最低起价。
+    priceText(item: any): string {
+      const prices: any[] = item.prices != null ? item.prices : []
+      var price: any = null
+      var minAmount = 0
+      for (var i = 0; i < prices.length; i++) {
+        const candidate = prices[i]
+        const amount = candidate.retailPrice > 0 ? candidate.retailPrice : candidate.suggestPrice
+        if (amount > 0 && (minAmount == 0 || amount < minAmount)) {
+          minAmount = amount
+          price = candidate
+        }
+      }
+      if (price == null) return ''
+      const amount = price.retailPrice > 0 ? price.retailPrice : price.suggestPrice
+      if (!(amount > 0)) return ''
+      var unit = ''
+      if (price.unit != null && '' + price.unit != '') unit = '' + price.unit
+      else if (item.unit != null && '' + item.unit != '') unit = '' + item.unit
+      const suffix = unit != '' ? ' / ' + unit : ''
+      if (this.capability == 'chat' && price.inputText != null) {
+        const input = price.inputText.retailPrice > 0 ? price.inputText.retailPrice : price.inputText.suggestPrice
+        if (input > 0) {
+          return translate('入') + ' ¥' + this.moneyText(input) + ' · ' + translate('出') + ' ¥' + this.moneyText(amount) + suffix
+        }
+      }
+      return '¥' + this.moneyText(amount) + suffix
+    },
+    findByValue(value: string): any {
+      for (var i = 0; i < this.options.length; i++) {
+        if (this.options[i].value == value) return this.options[i]
+      }
+      return null
+    },
+    findSelected(): any {
+      for (var i = 0; i < this.options.length; i++) {
+        if (this.options[i].value == this.value) return this.options[i]
+      }
+      return null
+    },
+    selectedName(): string {
+      const item = this.findSelected()
+      return item != null ? '' + item.name : translate('选择模型')
+    },
+    selectedProvider(): string {
+      const item = this.findSelected()
+      return item != null ? '' + item.providerName : 'AI'
+    },
+    selectedLogo(): string {
+      const item = this.findSelected()
+      return item != null ? '' + item.logo : ''
+    },
+    logoFailed(logo: string): boolean {
+      return this.logoErrors.indexOf(logo) >= 0
+    },
+    onLogoError(logo: string) {
+      if (logo == '' || this.logoErrors.indexOf(logo) >= 0) return
+      const next: string[] = []
+      for (var i = 0; i < this.logoErrors.length; i++) next.push(this.logoErrors[i])
+      next.push(logo)
+      this.logoErrors = next
+    },
+    firstChar(value: any): string {
+      const text = value == null ? '' : '' + value
+      return text.length > 0 ? text.substring(0, 1) : 'AI'
+    },
+    async load() {
+      if (this.capability == '') return
+      this.loading = true
+      try {
+        const catalog = await aiCatalog(this.capability)
+        const choices: any[] = []
+        if (catalog != null) {
+          for (var i = 0; i < catalog.length; i++) {
+            const provider = catalog[i]
+            const models = provider.models != null ? provider.models : []
+            for (var j = 0; j < models.length; j++) {
+              const model = models[j]
+              choices.push({
+                value: '' + provider.providerKey + '::' + model.key,
+                providerName: provider.name != null ? '' + provider.name : '',
+                logo: provider.logo != null && '' + provider.logo != '' ? fileUrl('' + provider.logo) : '',
+                badge: model.badge != null ? '' + model.badge : '',
+                name: model.name != null ? '' + model.name : '' + model.key,
+                isDefault: model.default == true,
+                unit: model.unit != null ? '' + model.unit : '',
+                prices: model.prices != null ? model.prices : [],
+                // 参数定义下发给应用视图，让尺寸/风格/时长等选项跟随模型。
+                paramDefs: model.paramDefs != null ? model.paramDefs : [],
+                // 输入文件类型与限制：控制参考素材可上传数量与描述字数。
+                inputTypes: model.inputTypes != null ? model.inputTypes : [],
+                inputLimits: model.inputLimits != null ? model.inputLimits : {},
+              })
+            }
+          }
+        }
+        this.options = choices
+        // 未选择或已失效时回退到默认模型，保证提交时带上明确模型。
+        var valid = false
+        var next = ''
+        for (var k = 0; k < choices.length; k++) {
+          if (choices[k].value == this.value) valid = true
+          if (next == '' && choices[k].isDefault) next = choices[k].value
+        }
+        var selectedValue = this.value
+        if (!valid) {
+          if (next == '' && choices.length > 0) next = choices[0].value
+          if (next != '') {
+            selectedValue = next
+            this.$emit('change', next)
+          }
+        }
+        // 无论是否回退，都把当前模型的参数定义同步给宿主视图。
+        const selectedItem = this.findByValue(selectedValue)
+        if (selectedItem != null) this.$emit('select', selectedItem)
+      } catch (e) {
+        this.options = []
+      } finally {
+        this.loading = false
+      }
+    },
+    open() {
+      this.panel = true
+    },
+    close() {
+      this.panel = false
+    },
+    pick(item: any) {
+      this.panel = false
+      if (item == null) return
+      if (item.value != this.value) this.$emit('change', '' + item.value)
+      // 选中即同步该模型的参数定义。
+      this.$emit('select', item)
+    },
+  },
+}
+</script>
+
+<style>
+.mp-field {
+  flex-direction: row;
+  align-items: center;
+  padding: 18rpx 24rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+}
+
+/* 输入栏内嵌时的紧凑胶囊样式。 */
+.mp-field-sm {
+  padding: 12rpx 18rpx;
+  border-radius: 30rpx;
+}
+
+.mp-field-sm .mp-logo {
+  width: 30rpx;
+  height: 30rpx;
+  border-radius: 8rpx;
+  margin-right: 12rpx;
+}
+
+.mp-name-sm {
+  font-size: 24rpx;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mp-logo {
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 10rpx;
+  margin-right: 16rpx;
+}
+
+.mp-logo-fb {
+  align-items: center;
+  justify-content: center;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.mp-logo-char {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+  font-weight: bold;
+}
+
+.mp-name {
+  flex: 1;
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.mp-caret {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.mp-mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background-color: rgba(15, 23, 42, 0.35);
+  z-index: 900;
+}
+
+.mp-panel {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 68vh;
+  border-top-left-radius: 32rpx;
+  border-top-right-radius: 32rpx;
+  z-index: 901;
+  padding-bottom: 24rpx;
+  /* 桌面 H5 内容按 960rpx 居中，底部面板同步收窄居中。 */
+  max-width: 960rpx;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.mp-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28rpx 32rpx 20rpx;
+}
+
+.mp-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+.mp-done {
+  font-size: 26rpx;
+}
+
+.mp-body {
+  max-height: 56vh;
+}
+
+.mp-item {
+  flex-direction: row;
+  align-items: center;
+  padding: 22rpx 32rpx;
+}
+
+.mp-item-on {
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.mp-item-logo {
+  width: 52rpx;
+  height: 52rpx;
+  border-radius: 14rpx;
+  margin-right: 20rpx;
+}
+
+.mp-item-body {
+  flex: 1;
+}
+
+.mp-item-row {
+  flex-direction: row;
+  align-items: center;
+}
+
+.mp-item-name {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  font-weight: bold;
+}
+
+.mp-item-badge {
+  margin-left: 12rpx;
+  padding: 2rpx 12rpx;
+  border-radius: 16rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.mp-item-sub {
+  margin-top: 6rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mp-item-provider {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.mp-item-price {
+  font-size: 22rpx;
+  font-weight: bold;
+}
+
+.mp-check {
+  margin-left: 20rpx;
+  font-size: 28rpx;
+}
+
+.mp-empty {
+  padding: 60rpx 0;
+  text-align: center;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+</style>

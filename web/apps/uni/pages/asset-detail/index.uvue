@@ -1,0 +1,780 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar :title="mine ? '资产详情' : '作品详情'" />
+
+    <view v-if="!loaded" class="empty">
+      <text class="empty-title">{{ tr('内容不存在或已失效') }}</text>
+      <view class="empty-btn" @click="goBack">
+        <text class="empty-btn-text">{{ tr('返回') }}</text>
+      </view>
+    </view>
+
+    <view v-else class="detail">
+      <!-- 图片 -->
+      <view v-if="isImage" class="media-box">
+        <image class="media-image" :src="url" mode="widthFix" />
+      </view>
+
+      <!-- 视频 -->
+      <view v-else-if="isVideo" class="media-box media-box-dark">
+        <video
+          id="detail-video"
+          class="media-video"
+          :src="url"
+          :poster="cover"
+          :controls="true"
+          :autoplay="true"
+          :show-center-play-btn="true"
+          object-fit="contain"
+        />
+      </view>
+
+      <!-- 音频 -->
+      <view v-else-if="isAudio" class="audio-card">
+        <view class="audio-main">
+          <image v-if="cover != ''" class="audio-cover" :src="cover" mode="aspectFill" />
+          <view v-else class="audio-cover audio-cover-empty">
+            <text class="audio-cover-glyph">♪</text>
+          </view>
+          <view class="audio-meta">
+            <text class="audio-title">{{ title }}</text>
+            <text class="audio-sub">{{ kindName }}<text v-if="author != ''"> · {{ author }}</text></text>
+          </view>
+          <view class="audio-play" @click="toggleAudio">
+            <text v-if="!playing" class="audio-play-icon cs-icon">{{ playGlyph }}</text>
+            <view v-else class="audio-pause">
+              <view class="audio-pause-bar"></view>
+              <view class="audio-pause-bar"></view>
+            </view>
+          </view>
+        </view>
+        <view class="audio-progress">
+          <text class="audio-time">{{ currentText }}</text>
+          <slider
+            class="audio-slider"
+            :value="progress"
+            :min="0"
+            :max="100"
+            :active-color="accent"
+            background-color="#e2e8f0"
+            block-size="14"
+            @change="seekAudio"
+          />
+          <text class="audio-time">{{ totalText }}</text>
+        </view>
+      </view>
+
+      <!-- 其它类型 -->
+      <view v-else class="media-box media-box-empty">
+        <text class="media-empty-text">{{ tr('该类型暂不支持在线预览') }}</text>
+      </view>
+
+      <!-- 基本信息 -->
+      <view class="card">
+        <text class="card-title">{{ tr('基本信息') }}</text>
+        <view class="row">
+          <text class="row-label">{{ tr('类型') }}</text>
+          <text class="row-value">{{ kindName }}</text>
+        </view>
+        <view v-if="author != ''" class="row">
+          <text class="row-label">{{ tr('作者') }}</text>
+          <text class="row-value">{{ author }}</text>
+        </view>
+        <view v-if="dateText != ''" class="row">
+          <text class="row-label">{{ tr('创作时间') }}</text>
+          <text class="row-value">{{ dateText }}</text>
+        </view>
+        <view v-if="pixelText != ''" class="row">
+          <text class="row-label">{{ tr('尺寸') }}</text>
+          <text class="row-value">{{ pixelText }}</text>
+        </view>
+        <view v-if="totalText != '00:00'" class="row">
+          <text class="row-label">{{ tr('时长') }}</text>
+          <text class="row-value">{{ totalText }}</text>
+        </view>
+        <view v-if="sizeText != ''" class="row">
+          <text class="row-label">{{ tr('文件大小') }}</text>
+          <text class="row-value">{{ sizeText }}</text>
+        </view>
+        <view v-if="mimeText != ''" class="row">
+          <text class="row-label">{{ tr('格式') }}</text>
+          <text class="row-value">{{ mimeText }}</text>
+        </view>
+      </view>
+
+      <!-- 创作内容 -->
+      <view v-if="content != ''" class="card">
+        <text class="card-title">{{ tr('创作内容') }}</text>
+        <text class="content-text">{{ content }}</text>
+      </view>
+
+      <!-- 下载原文件 / 删除 / 举报入口 -->
+      <view class="actions">
+        <view v-if="mine" class="download-btn" @click="download">
+          <text class="download-text">{{ tr('下载原文件') }}</text>
+        </view>
+        <view v-if="mine" class="delete-btn" @click="removeAsset">
+          <text class="delete-text">{{ tr('删除') }}</text>
+        </view>
+        <view class="report-btn" @click="reportAsset">
+          <text class="report-btn-text">{{ tr('举报该内容') }}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { fmtTime, toast, backOrHome } from '../../utils/util.uts'
+import { getDetailItem, isDetailMine, clearDetailItem } from '../../utils/detail.uts'
+import { deleteAsset as deleteAssetApi } from '../../utils/api.uts'
+import { emitAssetChanged } from '../../utils/app-events.uts'
+import { coverForKind } from '../../utils/covers.uts'
+import { getAccent, withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { iconGlyph } from '../../utils/icon-font.uts'
+import { reportContent } from '../../utils/report.uts'
+import { enableShareMenu } from '../../utils/share.uts'
+
+// 播放 / 暂停：播放用图标字体的三角形，暂停用两根白色圆角条（小程序 / App 不支持内联 SVG）。
+
+// 音频实例放在模块级，避免进入响应式数据。
+let detailAudio: any = null
+// 是否由用户主动点击播放：自动播放被拦截时不弹错误提示。
+let audioUserAction = false
+
+function fmtDuration(seconds: number): string {
+  var total = Math.round(seconds)
+  if (total < 0) total = 0
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  const mm = m < 10 ? '0' + m : '' + m
+  const ss = s < 10 ? '0' + s : '' + s
+  return mm + ':' + ss
+}
+
+function fmtSize(bytes: number): string {
+  if (bytes <= 0) return ''
+  if (bytes < 1024) return bytes + ' B'
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB'
+}
+
+export default {
+  data() {
+    return {
+      loaded: false,
+      mine: false,
+      // 音频进度条强调色跟随装修主色。
+      accent: getAccent(),
+      id: '',
+      kind: '',
+      kindName: '',
+      title: '',
+      url: '',
+      cover: '',
+      author: '',
+      dateText: '',
+      content: '',
+      pixelText: '',
+      sizeText: '',
+      mimeText: '',
+      isImage: false,
+      isVideo: false,
+      isAudio: false,
+      playing: false,
+      // 播放按钮的三角形图标字形（图标字体）。
+      playGlyph: iconGlyph('CaretRight'),
+      progress: 0,
+      currentText: '00:00',
+      totalText: '00:00',
+      totalSeconds: 0,
+    }
+  },
+  // 小程序转发 / 朋友圈分享
+  // 资产详情依赖本地会话数据，直接分享详情会空白，这里导向对应 AI 应用页。
+  onShareAppMessage() {
+    return {
+      title: this.title != '' ? this.title : '崇胜AIGC',
+      path: '/pages/apps/detail?code=' + this.shareAppCode(),
+    }
+  },
+  onShareTimeline() {
+    return {
+      title: this.title != '' ? this.title : '崇胜AIGC',
+      query: 'code=' + this.shareAppCode(),
+    }
+  },
+  onLoad() {
+    enableShareMenu()
+    this.loadDetail()
+  },
+  onUnload() {
+    if (detailAudio != null) {
+      detailAudio.destroy()
+      detailAudio = null
+    }
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    loadDetail() {
+      const item = getDetailItem()
+      if (item == null) {
+        this.loaded = false
+        return
+      }
+      this.mine = isDetailMine()
+      this.id = item.id != null ? '' + item.id : ''
+      this.kind = item.kind != null ? '' + item.kind : ''
+      this.kindName = item.kindName != null && '' + item.kindName != '' ? '' + item.kindName : this.kindTextOf(this.kind)
+      this.title = item.title != null ? '' + item.title : this.kindName
+      this.content = item.title != null ? '' + item.title : ''
+      this.url = item.url != null ? '' + item.url : ''
+      var cover = item.cover != null ? '' + item.cover : ''
+      if (cover == '' && item.thumb != null) cover = '' + item.thumb
+      // 音频类资产常把音频地址当作缩略图，这里回退到内置封面。
+      if (cover == this.url) cover = ''
+      if (cover == '') cover = coverForKind(this.kind)
+      this.cover = cover
+      this.author = item.author != null ? '' + item.author : ''
+      this.isImage = this.kind == 'image'
+      this.isVideo = this.kind == 'video' || this.kind == 'digital'
+      this.isAudio = this.kind == 'audio' || this.kind == 'music' || this.kind == 'tts'
+
+      const rawDate = item.date != null ? '' + item.date : ''
+      this.dateText = rawDate != '' ? rawDate : fmtTime(item.createdAt != null ? '' + item.createdAt : '')
+
+      const width = item.width != null ? Number('' + item.width) : 0
+      const height = item.height != null ? Number('' + item.height) : 0
+      this.pixelText = width > 0 && height > 0 ? width + ' × ' + height : ''
+
+      const durationMs = item.durationMs != null ? Number('' + item.durationMs) : 0
+      if (durationMs > 0) {
+        this.totalSeconds = durationMs / 1000
+        this.totalText = fmtDuration(this.totalSeconds)
+      }
+
+      const sizeBytes = item.sizeBytes != null ? Number('' + item.sizeBytes) : 0
+      this.sizeText = fmtSize(sizeBytes)
+      this.mimeText = item.mime != null ? '' + item.mime : ''
+
+      this.loaded = true
+      if (this.isAudio) this.prepareAudio()
+      if (this.isVideo) this.autoplayVideo()
+    },
+    // 视频进入页面自动播放；浏览器拦截有声播放时静音重试，与 PC 端行为一致。
+    autoplayVideo() {
+      // #ifdef H5
+      setTimeout(() => {
+        try {
+          const el: any = document.getElementById('detail-video')
+          if (el == null) return
+          const retryMuted = () => {
+            try {
+              el.muted = true
+            } catch (e) {
+              // 忽略
+            }
+            try {
+              const pending = el.play()
+              if (pending != null && pending.catch != null) pending.catch(() => {})
+            } catch (e) {
+              // 仍被拦截时保留手动播放
+            }
+          }
+          try {
+            const pending = el.play()
+            if (pending != null && pending.catch != null) pending.catch(retryMuted)
+          } catch (e) {
+            retryMuted()
+          }
+        } catch (e) {
+          // 忽略
+        }
+      }, 300)
+      // #endif
+    },
+    kindTextOf(kind: string): string {
+      if (kind == 'image') return translate('图片')
+      if (kind == 'video') return translate('视频')
+      if (kind == 'digital') return translate('数字人')
+      if (kind == 'music') return translate('音乐')
+      if (kind == 'audio') return translate('音频')
+      if (kind == 'tts') return translate('语音')
+      return translate('作品')
+    },
+    goBack() {
+      backOrHome()
+    },
+    prepareAudio() {
+      if (detailAudio != null || this.url == '') return
+      detailAudio = uni.createInnerAudioContext()
+      detailAudio.src = this.url
+      detailAudio.onTimeUpdate(() => {
+        const total = detailAudio.duration
+        if (total != null && total > 0) {
+          this.totalSeconds = total
+          this.totalText = fmtDuration(total)
+        }
+        const current = detailAudio.currentTime
+        if (current != null && current >= 0) {
+          this.currentText = fmtDuration(current)
+          if (this.totalSeconds > 0) {
+            var pct = Math.round(current / this.totalSeconds * 100)
+            if (pct > 100) pct = 100
+            if (pct < 0) pct = 0
+            this.progress = pct
+          }
+        }
+      })
+      detailAudio.onEnded(() => {
+        this.playing = false
+        this.progress = 0
+        this.currentText = '00:00'
+      })
+      detailAudio.onError(() => {
+        this.playing = false
+        if (audioUserAction) toast(translate('音频播放失败'))
+      })
+      // 进入详情页后自动播放；浏览器拦截自动播放时保留手动播放入口。
+      try {
+        detailAudio.autoplay = true
+        detailAudio.play()
+        this.playing = true
+      } catch (e) {
+        this.playing = false
+      }
+    },
+    toggleAudio() {
+      if (this.url == '') return
+      audioUserAction = true
+      this.prepareAudio()
+      if (this.playing) {
+        detailAudio.pause()
+        this.playing = false
+        return
+      }
+      if (this.progress >= 100) {
+        detailAudio.seek(0)
+        this.progress = 0
+        this.currentText = '00:00'
+      }
+      detailAudio.play()
+      this.playing = true
+    },
+    seekAudio(e: any) {
+      if (detailAudio == null || this.totalSeconds <= 0) return
+      var value = 0
+      if (e != null && e.detail != null && e.detail.value != null) value = Number('' + e.detail.value)
+      if (value < 0) value = 0
+      if (value > 100) value = 100
+      const seconds = this.totalSeconds * value / 100
+      detailAudio.seek(seconds)
+      this.progress = value
+      this.currentText = fmtDuration(seconds)
+    },
+    fileName(): string {
+      var ext = ''
+      const dot = this.url.lastIndexOf('.')
+      if (dot >= 0) {
+        var tail = this.url.substring(dot + 1)
+        const cut = tail.indexOf('?')
+        if (cut >= 0) tail = tail.substring(0, cut)
+        if (tail.length > 0 && tail.length <= 5) ext = '.' + tail
+      }
+      const base = this.id != '' ? this.id : 'chongsheng-asset'
+      return base + ext
+    },
+    download() {
+      if (!this.mine || this.url == '') return
+      // #ifdef H5
+      this.downloadInBrowser(this.url, this.fileName())
+      // #endif
+      // #ifndef H5
+      uni.showLoading({ title: translate('下载中') })
+      uni.downloadFile({
+        url: this.url,
+        success: (res) => {
+          uni.hideLoading()
+          if (res.statusCode != 200) {
+            toast(translate('下载失败'))
+            return
+          }
+          uni.saveFile({
+            tempFilePath: res.tempFilePath,
+            success: () => {
+              toast(translate('已保存到本地'))
+            },
+            fail: () => {
+              toast(translate('保存失败'))
+            },
+          })
+        },
+        fail: () => {
+          uni.hideLoading()
+          toast(translate('下载失败'))
+        },
+      })
+      // #endif
+    },
+    // 删除本人资产：确认后调用接口，成功清理详情缓存并返回上一页。
+    removeAsset() {
+      if (!this.mine || this.id == '') return
+      uni.showModal({
+        title: translate('删除'),
+        content: translate('确定删除该作品吗？删除后将不再展示。'),
+        confirmText: translate('删除'),
+        cancelText: translate('取消'),
+        success: (res: any) => {
+          if (!res.confirm) return
+          deleteAssetApi(this.id)
+            .then(() => {
+              clearDetailItem()
+              emitAssetChanged()
+              toast(translate('已删除'))
+              setTimeout(() => {
+                uni.navigateBack()
+              }, 300)
+            })
+            .catch((err: any) => {
+              toast(err != null && err.message != null ? '' + err.message : translate('删除失败，请稍后重试'))
+            })
+        },
+      })
+    },
+    // 举报当前作品 / 资产内容。
+    reportAsset() {
+      var detail = '标题：' + this.title + '；类型：' + this.kindName + '；ID：' + this.id
+      if (this.content != '') detail = detail + '；内容：' + this.content
+      if (this.url != '') detail = detail + '；链接：' + this.url
+      reportContent(this.mine ? '资产' : '作品', detail)
+    },
+    // 分享落点：按资产类型跳转对应的 AI 应用。
+    shareAppCode(): string {
+      if (this.kind == 'image') return 'image'
+      if (this.kind == 'video') return 'video'
+      if (this.kind == 'digital') return 'digital'
+      if (this.kind == 'music') return 'music'
+      if (this.kind == 'audio' || this.kind == 'tts') return 'speech'
+      return 'chat'
+    },
+    // #ifdef H5
+    downloadInBrowser(url: string, name: string) {
+      uni.showLoading({ title: translate('下载中') })
+      // 先取回文件流再触发下载，避免跨域时 download 属性失效。
+      fetch(url)
+        .then((res) => {
+          if (!res.ok) throw new Error('bad status')
+          return res.blob()
+        })
+        .then((blob) => {
+          const href = URL.createObjectURL(blob)
+          const link = document.createElement('a')
+          link.href = href
+          link.download = name
+          link.click()
+          URL.revokeObjectURL(href)
+          uni.hideLoading()
+        })
+        .catch((e: any) => {
+          uni.hideLoading()
+          const link = document.createElement('a')
+          link.href = url
+          link.download = name
+          link.target = '_blank'
+          link.rel = 'noopener'
+          link.click()
+        })
+    },
+    // #endif
+  },
+}
+</script>
+
+<style>
+.page {
+  flex: 1;
+}
+
+.detail {
+  padding-bottom: 80rpx;
+}
+
+.media-box {
+  margin-left: 24rpx;
+  margin-right: 24rpx;
+  margin-top: 24rpx;
+  border-radius: 12rpx;
+  overflow: hidden;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.media-box-dark {
+  background-color: #000000;
+}
+
+.media-image {
+  width: 100%;
+  display: block;
+}
+
+.media-video {
+  width: 100%;
+  height: 440rpx;
+}
+
+.media-box-empty {
+  align-items: center;
+  padding-top: 60rpx;
+  padding-bottom: 60rpx;
+}
+
+.media-empty-text {
+  font-size: 26rpx;
+  color: var(--cs-muted, #94a3b8);
+}
+
+/* ---------- 音频播放器 ---------- */
+.audio-card {
+  margin-left: 24rpx;
+  margin-right: 24rpx;
+  margin-top: 24rpx;
+  padding: 32rpx;
+  border-radius: 28rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.audio-main {
+  flex-direction: row;
+  align-items: center;
+}
+
+.audio-cover {
+  width: 128rpx;
+  height: 128rpx;
+  border-radius: 24rpx;
+}
+
+.audio-cover-empty {
+  align-items: center;
+  justify-content: center;
+  background-color: var(--cs-accent-soft, #eef4ff);
+}
+
+.audio-cover-glyph {
+  font-size: 52rpx;
+  color: var(--cs-accent, #2f6bff);
+}
+
+.audio-meta {
+  flex: 1;
+  flex-direction: column;
+  margin-left: 24rpx;
+  margin-right: 24rpx;
+}
+
+.audio-title {
+  height: 44rpx;
+  line-height: 44rpx;
+  font-size: 30rpx;
+  font-weight: bold;
+  color: var(--cs-text, #1c2837);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audio-sub {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: var(--cs-muted, #8896a6);
+}
+
+.audio-play {
+  width: 92rpx;
+  height: 92rpx;
+  border-radius: 46rpx;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.audio-play-icon {
+  width: 40rpx;
+  height: 40rpx;
+  font-size: 36rpx;
+  line-height: 40rpx;
+  text-align: center;
+  color: #ffffff;
+}
+
+/* 暂停态：两根白色圆角竖条。 */
+.audio-pause {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.audio-pause-bar {
+  width: 8rpx;
+  height: 28rpx;
+  margin-left: 4rpx;
+  margin-right: 4rpx;
+  border-radius: 4rpx;
+  background-color: #ffffff;
+}
+
+.audio-progress {
+  flex-direction: row;
+  align-items: center;
+  margin-top: 28rpx;
+}
+
+.audio-time {
+  width: 84rpx;
+  font-size: 22rpx;
+  color: var(--cs-muted, #8896a6);
+  text-align: center;
+}
+
+.audio-slider {
+  flex: 1;
+  height: 48rpx;
+  margin-left: 4rpx;
+  margin-right: 4rpx;
+}
+
+/* ---------- 信息卡片 ---------- */
+.card {
+  margin-left: 24rpx;
+  margin-right: 24rpx;
+  margin-top: 24rpx;
+  padding-top: 28rpx;
+  padding-bottom: 28rpx;
+  padding-left: 32rpx;
+  padding-right: 32rpx;
+  border-radius: 28rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.card-title {
+  font-size: 28rpx;
+  font-weight: bold;
+  color: var(--cs-text, #1c2837);
+  margin-bottom: 12rpx;
+}
+
+.row {
+  flex-direction: row;
+  align-items: flex-start;
+  padding-top: 16rpx;
+  padding-bottom: 16rpx;
+}
+
+.row-label {
+  width: 152rpx;
+  font-size: 26rpx;
+  color: var(--cs-muted, #8896a6);
+}
+
+.row-value {
+  flex: 1;
+  font-size: 26rpx;
+  color: var(--cs-text, #1c2837);
+  text-align: right;
+}
+
+.content-text {
+  margin-top: 12rpx;
+  font-size: 28rpx;
+  line-height: 44rpx;
+  color: var(--cs-muted, #334155);
+}
+
+/* ---------- 下载 ---------- */
+.actions {
+  margin-left: 24rpx;
+  margin-right: 24rpx;
+  margin-top: 36rpx;
+}
+
+.download-btn {
+  height: 92rpx;
+  border-radius: 46rpx;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.download-text {
+  font-size: 30rpx;
+  font-weight: bold;
+  color: #ffffff;
+}
+
+.delete-btn {
+  margin-top: 20rpx;
+  height: 92rpx;
+  border-radius: 46rpx;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--cs-surface, #ffffff);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: #f3c2c2;
+}
+
+.delete-text {
+  font-size: 28rpx;
+  color: #d9534f;
+}
+
+.report-btn {
+  margin-top: 20rpx;
+  height: 92rpx;
+  border-radius: 46rpx;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--cs-surface, #ffffff);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+}
+
+.report-btn-text {
+  font-size: 28rpx;
+  color: var(--cs-muted, #7a8796);
+}
+
+.empty {
+  align-items: center;
+  padding-top: 160rpx;
+}
+
+.empty-title {
+  font-size: 28rpx;
+  color: var(--cs-muted, #8896a6);
+}
+
+.empty-btn {
+  margin-top: 36rpx;
+  padding-top: 18rpx;
+  padding-bottom: 18rpx;
+  padding-left: 60rpx;
+  padding-right: 60rpx;
+  border-radius: 1998rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.empty-btn-text {
+  font-size: 28rpx;
+  color: #ffffff;
+}
+</style>

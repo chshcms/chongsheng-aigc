@@ -1,0 +1,1364 @@
+<template>
+  <view class="page" :style="pageStyle()">
+
+    <scroll-view class="messages" :style="messagesStyle()" :scroll-y="true" :scroll-top="footerScrollTop">
+      <view v-if="messages.length === 0" class="welcome">
+        <text class="welcome-title">{{ tr('有什么可以帮你？') }}</text>
+        <text class="welcome-sub">{{ tr('支持多轮对话、文案写作、方案策划与代码问答') }}</text>
+        <view class="samples">
+          <view v-for="(item, index) in samples" :key="index" class="sample" @click="useSample(item)">
+            <text class="sample-text">{{ tr(item) }}</text>
+          </view>
+        </view>
+      </view>
+
+      <view
+        v-for="(msg, index) in messages"
+        :key="index"
+        :id="index === messages.length - 1 ? 'chat-last' : ''"
+        :class="['row', msg.role === 'user' ? 'row-user' : 'row-ai']"
+      >
+        <view class="row-body">
+          <view :class="['bubble', msg.role === 'user' ? 'bubble-user' : 'bubble-ai']" @longpress="copyMessage(msg)">
+            <view v-if="msg.images != null && msg.images.length > 0" class="bubble-images">
+              <image
+                v-for="(src, ii) in msg.images"
+                :key="ii"
+                class="bubble-image"
+                :src="src"
+                mode="aspectFill"
+                @click="previewImages(msg.images, src)"
+              />
+            </view>
+            <text v-if="msg.content === '' && msg.role !== 'user'" :class="msg.role === 'user' ? 'bubble-text-user' : 'bubble-text-ai'">{{ thinkingText(msg.role) }}</text>
+            <view v-if="msg.content !== ''" class="bubble-lines">
+              <text v-for="(line, li) in splitLines(msg.content)" :key="li" :class="msg.role === 'user' ? 'bubble-text-user' : 'bubble-text-ai'">{{ line }}</text>
+            </view>
+            <!-- AI 回复操作：输出完成且非错误时才显示 -->
+            <view v-if="msg.role !== 'user' && msg.content !== '' && !msg.streaming && !msg.error" class="msg-actions">
+              <view class="msg-action" hover-class="btn-hover" @click="copyMessage(msg)">
+                <text class="msg-action-text">{{ tr('复制') }}</text>
+              </view>
+              <view class="msg-action" hover-class="btn-hover" @click="reportMessage(msg)">
+                <text class="msg-action-text">{{ tr('举报') }}</text>
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+      <view style="height: 60rpx;"></view>
+    </scroll-view>
+
+    <!-- 历史对话：底部弹层，避免占用消息阅读区域 -->
+    <view v-if="historyVisible" class="history-mask" @click="closeHistory" @touchmove.stop="noop"></view>
+    <view v-if="historyVisible" class="history-sheet" :style="sheetStyle()" @touchmove.stop="noop">
+      <view class="history-head">
+        <text class="history-head-title">{{ tr('历史对话') }}</text>
+        <view class="history-new" hover-class="btn-hover" @click="newChat">
+          <text class="history-new-text">{{ tr('+ 新对话') }}</text>
+        </view>
+      </view>
+      <scroll-view class="history-list" :scroll-y="true">
+        <view v-for="item in conversations" :key="item.id" :class="['history-item', item.id === currentId ? 'history-active' : '']">
+          <view class="history-main" @click="openConversation(item)">
+            <text class="history-title">{{ item.title }}</text>
+            <text class="history-count">{{ item.messageCount }} {{ tr('条') }}</text>
+          </view>
+          <view class="history-del" hover-class="btn-hover" @click="removeConversation(item)">
+            <text class="history-del-text">{{ tr('删除') }}</text>
+          </view>
+        </view>
+        <view v-if="conversations.length === 0" class="history-empty">
+          <text class="history-empty-text">{{ tr('暂无历史对话') }}</text>
+        </view>
+      </scroll-view>
+    </view>
+
+    <view class="composer" :style="composerStyle()">
+      <scroll-view v-if="attachments.length > 0" class="attach-bar" :scroll-x="true" :show-scrollbar="false">
+        <view class="attach-row">
+          <view v-for="(src, ai) in attachments" :key="ai" class="attach-item">
+            <image class="attach-thumb" :src="src" mode="aspectFill" @click="previewAttachment(ai)" />
+            <view class="attach-remove" hover-class="btn-hover" @click="removeAttachment(ai)">
+              <text class="attach-remove-text">×</text>
+            </view>
+          </view>
+        </view>
+      </scroll-view>
+      <textarea
+        class="input"
+        v-model="input"
+        :placeholder="tr('输入你的问题，支持换行')"
+        :maxlength="2000"
+        :adjust-position="true"
+        cursor-spacing="12"
+        auto-height
+        @linechange="onInputResize"
+        @focus="onInputResize"
+        @blur="onInputResize"
+      />
+      <view class="composer-tools">
+        <view class="tool-model">
+          <cs-model-picker capability="chat" :value="model" compact @change="onModelChange" @select="onModelSelect" />
+        </view>
+        <view class="tool-actions">
+          <view v-if="canAttachImage()" class="tool-btn" hover-class="btn-hover" @click="pickAttachments">
+            <text class="tool-icon">＋</text>
+            <text class="tool-text">{{ tr('图片') }}</text>
+          </view>
+          <view class="tool-btn" hover-class="btn-hover" @click="toggleHistory">
+            <text class="tool-icon">≡</text>
+            <text class="tool-text">{{ tr('历史') }}</text>
+          </view>
+          <view v-if="sending" class="stop-btn" hover-class="btn-hover" @click="stop">
+            <text class="stop-text">{{ tr('停止') }}</text>
+          </view>
+          <view :class="['send-btn', !canSend() ? 'send-disabled' : '']" hover-class="btn-hover" @click="send">
+            <text class="send-text">{{ sending ? tr('生成中') : tr('发送') }}</text>
+          </view>
+        </view>
+      </view>
+      <text class="tips">以上内容由AI生成</text>
+    </view>
+  </view>
+</template>
+
+<script>
+import { conversations as fetchConversations, conversationMessages, deleteConversation, chatStreamLive, createFeedback } from '../../utils/api.uts'
+import { getToken } from '../../utils/storage.uts'
+import { toast } from '../../utils/util.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { modelInputKinds, inputCountLimit } from '../../utils/ai-price.uts'
+import { chooseLocalMedia, toDataUrl } from '../../utils/attach-picker.uts'
+import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
+
+export default {
+  data() {
+    return {
+      conversations: [] as any[],
+      currentId: '',
+      messages: [] as any[],
+      input: '',
+      model: '',
+      // 当前模型目录项：用于判断附件能力与数量上限。
+      modelItem: null as any,
+      // 图片附件（data URL），随用户消息提交。
+      attachments: [] as string[],
+      sending: false,
+      loading: false,
+      historyVisible: false,
+      stream: null as any,
+      pendingPrompt: '',
+      promptSent: false,
+      safeBottom: 0,
+      // 用超大 scroll-top 触发滚到底：scroll-into-view 在内容刚渲染时会停在半途。
+      footerScrollTop: 0,
+      scrollTick: 0,
+      // 贴底轮询令牌：新的滚动请求会让旧轮询自动失效。
+      stickToken: 0,
+      // 消息区可视高度：由测量结果固定，scroll-into-view 才能可靠滚到底。
+      messagesHeight: 0,
+      samples: [
+        '帮我写一篇产品发布推文，语气轻快，包含标题和 3 个卖点',
+        '把这段话润色得更专业：我们这个工具能帮公司省钱',
+        '给我一份本周工作复盘框架，包含目标、进展和问题',
+      ],
+    }
+  },
+  props: {
+    // 统一应用详情页内嵌时由页面传入的初始提示词与会话 ID。
+    initialPrompt: { type: String, default: '' },
+    initialId: { type: String, default: '' },
+    // 装修应用容器设置的标题 / 副标题，覆盖界面默认文案。
+    title: { type: String, default: '' },
+    subtitle: { type: String, default: '' },
+  },
+  async mounted() {
+    this.updateSafeArea()
+    // 装修 AI 创作区 / 模板跳转带入的提示词，会话就绪后自动发送。
+    if (this.initialPrompt != '') {
+      try {
+        this.pendingPrompt = decodeURIComponent(this.initialPrompt).trim()
+      } catch (e) {
+        this.pendingPrompt = this.initialPrompt.trim()
+      }
+    }
+    try {
+      await this.loadConversations(this.initialId)
+    } catch (e) {
+      // 忽略加载异常，保持页面可用
+    }
+    this.tryAutoSendPrompt()
+    // 页面装修与容器异步渲染，延后补测消息区高度。
+    setTimeout(() => {
+      this.measureLayout()
+    }, 200)
+    setTimeout(() => {
+      this.measureLayout()
+    }, 700)
+  },
+  beforeUnmount() {
+    // 弹层未关闭就离开页面时恢复页面滚动。
+    if (this.historyVisible) unlockPageScroll()
+  },
+  watch: {
+    // 详情页点击推荐文案后把新文案写入输入框（不自动发送）。
+    initialPrompt: function (value: any) {
+      if (value == null || value == '') return
+      try {
+        this.input = decodeURIComponent('' + value).trim()
+      } catch (e) {
+        this.input = ('' + value).trim()
+      }
+    },
+    // 历史弹层打开时锁住页面滚动，关闭后恢复。
+    historyVisible: function (value: any) {
+      if (value) lockPageScroll()
+      else unlockPageScroll()
+    },
+  },
+  methods: {
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    // 浮层上的 touchmove 占位：阻止触摸滚动页面。
+    noop() {},
+    currentTitle(): string {
+      if (this.currentId == '') return translate('新会话')
+      for (var i = 0; i < this.conversations.length; i++) {
+        if (this.conversations[i].id == this.currentId) return this.conversations[i].title
+      }
+      return translate('对话进行中')
+    },
+    // 返回上一页；没有历史栈时回首页，生成中先停止流式请求。
+    goBack() {
+      if (this.sending) this.stop()
+      const pages = getCurrentPages()
+      if (pages.length > 1) {
+        uni.navigateBack()
+      } else {
+        uni.reLaunch({ url: '/pages/index/index' })
+      }
+    },
+    toggleHistory() {
+      this.historyVisible = !this.historyVisible
+    },
+    closeHistory() {
+      this.historyVisible = false
+    },
+    useSample(text: string) {
+      this.input = translate(text)
+      this.send()
+    },
+    canSend(): boolean {
+      if (this.sending) return false
+      return this.input.trim() != '' || this.attachments.length > 0
+    },
+    // 把内容按换行拆成多行，供模板渲染（uvue 不支持 v-html / white-space）。
+    splitLines(content: any): string[] {
+      const text = content == null ? '' : '' + content
+      if (text == '') return [''] as string[]
+      return text.split('\n')
+    },
+    thinkingText(role: string): string {
+      if (role == 'user') return ''
+      return translate('正在思考…')
+    },
+    // 模型切换：同步选择值，附件能力交由 select 事件处理。
+    onModelChange(value: string) {
+      this.model = value
+    },
+    onModelSelect(item: any) {
+      this.modelItem = item
+      this.pruneAttachments()
+    },
+    // 单条消息最多 4 张图片（后台限制），其余以模型输入限制为准。
+    attachLimit(): number {
+      var n = inputCountLimit(this.modelItem, 'image', 3)
+      if (n > 4) n = 4
+      if (n < 1) n = 1
+      return n
+    },
+    // 模型未声明输入类型时按支持图片处理；声明了则必须包含 image。
+    canAttachImage(): boolean {
+      if (this.modelItem == null) return true
+      const kinds = modelInputKinds(this.modelItem)
+      if (kinds.length == 0) return true
+      return kinds.indexOf('image') >= 0
+    },
+    // 切换模型后清理不再允许的附件，并按数量上限截断。
+    pruneAttachments() {
+      if (!this.canAttachImage()) {
+        if (this.attachments.length > 0) {
+          this.attachments = [] as string[]
+          toast(translate('当前模型不支持图片，已清空附件'))
+        }
+        return
+      }
+      const limit = this.attachLimit()
+      if (this.attachments.length > limit) {
+        const next: string[] = []
+        for (var i = 0; i < limit; i++) next.push(this.attachments[i])
+        this.attachments = next
+        this.afterAttachChange()
+      }
+    },
+    pickAttachments() {
+      if (!this.canAttachImage()) {
+        toast(translate('当前模型不支持图片'))
+        return
+      }
+      const remain = this.attachLimit() - this.attachments.length
+      if (remain <= 0) {
+        toast(translate('最多上传') + this.attachLimit() + translate('张图片'))
+        return
+      }
+      const self: any = this
+      // #ifdef H5
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.accept = 'image/*'
+      input.multiple = remain > 1
+      input.onchange = function (e: any) {
+        const target: any = e.target
+        const files: any[] = target.files != null ? target.files as any[] : []
+        for (var i = 0; i < files.length; i++) {
+          if (i >= remain) break
+          self.addH5File(files[i])
+        }
+      }
+      input.click()
+      // #endif
+      // #ifndef H5
+      // 小程序 / App 从相册选图，按剩余数量多选。
+      chooseLocalMedia('image', remain, function (files: any[]) {
+        for (var i = 0; i < files.length; i++) self.addLocalAttachment(files[i])
+      })
+      // #endif
+    },
+    addH5File(file: any) {
+      // #ifdef H5
+      if (file == null) return
+      if (('' + file.type).indexOf('image/') != 0) {
+        toast(translate('请选择图片文件'))
+        return
+      }
+      if (file.size != null && Number('' + file.size) > 6 * 1024 * 1024) {
+        toast(translate('图片不能超过 6MB'))
+        return
+      }
+      const self: any = this
+      const reader = new FileReader()
+      reader.onload = function () {
+        self.compressImage('' + (reader.result != null ? reader.result : ''), function (url: string) {
+          self.pushAttachment(url)
+        })
+      }
+      reader.onerror = function () {
+        toast(translate('图片读取失败'))
+      }
+      reader.readAsDataURL(file)
+      // #endif
+    },
+    // H5 端把长边压到 1280，控制 data URL 体积（后台按多模态图片直接转发）。
+    compressImage(src: string, done: (url: string) => void) {
+      // #ifdef H5
+      if (src == '') {
+        done('')
+        return
+      }
+      const img = new Image()
+      img.onload = function () {
+        var w = img.width
+        var h = img.height
+        if (w <= 0 || h <= 0) {
+          done(src)
+          return
+        }
+        const max = 1280
+        const scale = Math.min(1, max / Math.max(w, h))
+        w = Math.round(w * scale)
+        h = Math.round(h * scale)
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx: any = canvas.getContext('2d')
+        if (ctx == null) {
+          done(src)
+          return
+        }
+        ctx.drawImage(img, 0, 0, w, h)
+        done(canvas.toDataURL('image/jpeg', 0.85))
+      }
+      img.onerror = function () {
+        done(src)
+      }
+      img.src = src
+      // #endif
+    },
+    addLocalAttachment(file: any) {
+      const self: any = this
+      const size = file != null && file.size != null ? Number('' + file.size) : 0
+      if (size > 6 * 1024 * 1024) {
+        toast(translate('图片不能超过 6MB'))
+        return
+      }
+      toDataUrl('' + file.path, '' + file.name, 'image').then(function (url: string) {
+        self.pushAttachment(url)
+      }).catch(function () {
+        toast(translate('图片读取失败'))
+      })
+    },
+    pushAttachment(url: string) {
+      if (url == '' || this.attachments.length >= this.attachLimit()) return
+      this.attachments.push(url)
+      this.afterAttachChange()
+    },
+    removeAttachment(index: number) {
+      if (index < 0 || index >= this.attachments.length) return
+      this.attachments.splice(index, 1)
+      this.afterAttachChange()
+    },
+    // 附件增减会改变输入栏高度，重新测量消息区可视高度。
+    afterAttachChange() {
+      setTimeout(() => {
+        this.measureLayout()
+      }, 80)
+    },
+    onInputResize() {
+      // 输入框自动增高 / 键盘弹起收起后，等布局稳定再同步消息区高度。
+      setTimeout(() => {
+        this.measureLayout()
+      }, 260)
+    },
+    previewAttachment(index: number) {
+      if (index < 0 || index >= this.attachments.length) return
+      uni.previewImage({ urls: this.attachments, current: this.attachments[index] })
+    },
+    previewImages(urls: any, current: string) {
+      const list: string[] = []
+      if (urls != null) {
+        for (var i = 0; i < urls.length; i++) list.push('' + urls[i])
+      }
+      if (list.length == 0) return
+      uni.previewImage({ urls: list, current: current })
+    },
+    // 用输入栏顶部反推消息区高度：scroll-view 有确定高度后 scroll-into-view 才生效。
+    measureLayout() {
+      const self: any = this
+      try {
+        const scope: any = (this as any).$scope
+        var query: any = null
+        if (scope != null && scope.createSelectorQuery != null) {
+          try {
+            query = scope.createSelectorQuery()
+          } catch (e) {
+            query = null
+          }
+        }
+        if (query == null) query = uni.createSelectorQuery().in(this)
+        query.select('.messages').boundingClientRect()
+        query.select('.composer').boundingClientRect()
+        query.exec(function (res: any[]) {
+          if (res == null || res.length < 2) return
+          const box: any = res[0]
+          const composer: any = res[1]
+          if (box == null || composer == null) return
+          const top = box.top != null ? Number('' + box.top) : 0
+          var composerTop = composer.top != null ? Number('' + composer.top) : 0
+          var height = 0
+          if (composerTop > 0) {
+            // 直接用输入栏顶部与消息区顶部的差值，天然包含底部安全区与页面偏移。
+            height = composerTop - top
+          } else {
+            // 兜底：拿不到输入栏 top 时用窗口高度换算。
+            var winH = 0
+            try {
+              const info = uni.getWindowInfo()
+              if (info.windowHeight != null) winH = Number('' + info.windowHeight)
+            } catch (e) {
+              // 旧基础库回退
+            }
+            if (winH <= 0) {
+              try {
+                winH = Number('' + uni.getSystemInfoSync().windowHeight)
+              } catch (e2) {
+                winH = 0
+              }
+            }
+            if (winH <= 0) return
+            const composerH = composer.height != null ? Number('' + composer.height) : 0
+            height = winH - top - composerH
+          }
+          if (height < 180) height = 180
+          self.messagesHeight = Math.floor(height)
+          self.scrollBottom()
+        })
+      } catch (e) {
+        // 测量失败时保持自适应布局
+      }
+    },
+    // ?prompt= 带入的提示词在会话就绪后自动发送，带重复发送守卫。
+    tryAutoSendPrompt() {
+      if (this.promptSent) return
+      if (this.pendingPrompt == '') return
+      if (this.sending) return
+      const text = this.pendingPrompt
+      if (getToken() == '') {
+        toast(translate('请先登录'))
+        // 回跳地址保留 prompt，登录后重新进入页面会再次自动发送。
+        const back = '/pages/apps/detail?code=chat&prompt=' + encodeURIComponent(text)
+        uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(back) })
+        return
+      }
+      this.promptSent = true
+      this.pendingPrompt = ''
+      this.input = text
+      this.send()
+    },
+    async loadConversations(openId: string) {
+      if (getToken() == '') return
+      try {
+        const res = await fetchConversations(1, 50)
+        const list: any[] = res != null && res.list != null ? res.list : []
+        const mapped: any[] = []
+        for (var i = 0; i < list.length; i++) {
+          const item = list[i]
+          mapped.push({
+            id: '' + item.id,
+            title: item.title != null && '' + item.title != '' ? '' + item.title : translate('未命名会话'),
+            messageCount: item.messageCount != null ? item.messageCount : 0,
+          })
+        }
+        this.conversations = mapped
+        var target = openId
+        // 带入 prompt 时不自动打开最近会话，直接用新会话承接自动发送。
+        if (target == '' && this.pendingPrompt == '' && mapped.length > 0 && this.currentId == '' && this.messages.length == 0) {
+          // 进入页面默认打开最近会话
+          target = mapped[0].id
+        }
+        if (target != '') {
+          for (var j = 0; j < mapped.length; j++) {
+            if (mapped[j].id == target) {
+              await this.loadMessages(target)
+              return
+            }
+          }
+        }
+        if (this.messages.length === 0) this.currentId = ''
+      } catch (e) {
+        this.conversations = []
+      }
+    },
+    async loadMessages(id: string) {
+      this.loading = true
+      this.currentId = id
+      try {
+        const res = await conversationMessages(id)
+        const list: any[] = res != null && res.list != null ? res.list : []
+        const mapped: any[] = []
+        for (var i = 0; i < list.length; i++) {
+          const item = list[i]
+          const role = item.role != null ? '' + item.role : ''
+          if (role != 'user' && role != 'assistant') continue
+          mapped.push({ role: role, content: item.content != null ? '' + item.content : '' })
+        }
+        this.messages = mapped
+        this.scrollBottom()
+        setTimeout(() => {
+          this.measureLayout()
+        }, 60)
+      } catch (e) {
+        this.messages = []
+      } finally {
+        this.loading = false
+      }
+    },
+    openConversation(item: any) {
+      this.historyVisible = false
+      if (item.id == this.currentId) return
+      this.loadMessages(item.id)
+    },
+    newChat() {
+      if (this.sending) {
+        toast(translate('请先停止当前生成'))
+        return
+      }
+      this.currentId = ''
+      this.messages = []
+      this.attachments = [] as string[]
+      this.historyVisible = false
+    },
+    async removeConversation(item: any) {
+      uni.showModal({
+        title: translate('删除对话'),
+        content: translate('删除后不可恢复，确定删除「') + item.title + translate('」吗？'),
+        success: async (res: any) => {
+          if (!res.confirm) return
+          try {
+            await deleteConversation(item.id)
+            toast(translate('已删除'))
+            if (this.currentId == item.id) {
+              this.currentId = ''
+              this.messages = []
+            }
+            this.loadConversations('')
+          } catch (err) {
+            toast((err as Error).message)
+          }
+        },
+      })
+    },
+    buildPayload(): any {
+      const list: any[] = []
+      for (var i = 0; i < this.messages.length; i++) {
+        const msg = this.messages[i]
+        const content = msg.content == null ? '' : '' + msg.content
+        const images: any[] = msg.images != null ? msg.images : []
+        if (content.trim() == '' && images.length == 0) continue
+        const item: any = { role: msg.role, content: content }
+        if (msg.role == 'user' && images.length > 0) {
+          item.images = images
+          // 后台要求最后一条用户消息必须有文本，纯图片发送时补一句默认描述。
+          if (content.trim() == '') item.content = translate('请描述这张图片')
+        }
+        list.push(item)
+      }
+      const payload: any = { messages: list, stream: true }
+      if (this.currentId != '') payload.conversationId = this.currentId
+      // 模型选择值 providerKey::model 拆成后端入参。
+      const parts = this.model.split('::')
+      if (parts.length > 1) {
+        payload.providerKey = parts[0]
+        payload.model = parts[1]
+      }
+      return payload
+    },
+    async send() {
+      const text = this.input.trim()
+      if (this.sending) return
+      if (text == '' && this.attachments.length == 0) return
+      if (getToken() == '') {
+        toast(translate('请先登录'))
+        uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/apps/detail?code=chat') })
+        return
+      }
+      this.input = ''
+      const images: string[] = []
+      for (var ai = 0; ai < this.attachments.length; ai++) images.push(this.attachments[ai])
+      const userMsg: any = { role: 'user', content: text }
+      if (images.length > 0) userMsg.images = images
+      this.messages.push(userMsg)
+      this.attachments = [] as string[]
+      const assistant: any = { role: 'assistant', content: '', streaming: true, error: false }
+      this.messages.push(assistant)
+      this.sending = true
+      this.scrollBottom()
+      setTimeout(() => {
+        this.measureLayout()
+      }, 80)
+      try {
+        const payload = this.buildPayload()
+        // 使用 SSE 流式接口，逐帧追加内容，避免整段生成完才一次性显示。
+        let holder: any = null
+        holder = chatStreamLive(payload, (event: string, frame: any) => {
+          // 用户已停止生成时丢弃后续帧，避免内容继续增长。
+          if (holder != null && holder.stopped) return
+          if (event == 'message.start') {
+            if (frame != null && frame.conversationId != null) this.currentId = '' + frame.conversationId
+          } else if (event == 'message.delta') {
+            if (frame != null && frame.delta != null) {
+              assistant.content += '' + frame.delta
+              this.scrollBottom()
+            }
+          } else if (event == 'error') {
+            assistant.error = true
+            assistant.content = frame != null && frame.message != null ? '' + frame.message : translate('AI 服务异常')
+          }
+        })
+        this.stream = holder
+        const result = await holder.promise
+        if (result.conversationId != '') this.currentId = result.conversationId
+        if (result.error != '') {
+          assistant.error = true
+          assistant.content = result.error
+        }
+        if (assistant.content == '') {
+          assistant.content = holder.stopped ? translate('已停止生成') : translate('本次没有返回内容，请重试')
+        }
+      } catch (err) {
+        assistant.error = true
+        assistant.content = (err as Error).message
+      } finally {
+        assistant.streaming = false
+        this.sending = false
+        this.stream = null
+        this.scrollBottom()
+        this.loadConversations('')
+      }
+    },
+    stop() {
+      if (this.stream == null) return
+      const holder = this.stream
+      holder.stopped = true
+      // streamSse 自带 stop（H5 用 AbortController，其他端 abort task）。
+      if (holder.stop != null) {
+        holder.stop()
+      } else if (holder.task != null) {
+        holder.task.abort()
+      }
+      // 兜底：个别平台 abort 可能不触发 fail，避免一直卡在“生成中”导致无法再次发送。
+      setTimeout(() => {
+        if (this.stream === holder && this.sending) {
+          const msgs = this.messages
+          if (msgs.length > 0) {
+            const last = msgs[msgs.length - 1]
+            if (last.role == 'assistant' && ('' + last.content).trim() == '') {
+              last.content = translate('已停止生成')
+            }
+          }
+          this.sending = false
+          this.stream = null
+          this.scrollBottom()
+        }
+      }, 1500)
+    },
+    scrollBottom() {
+      // 用超大 scroll-top 触发贴底，并轮询最后一条消息是否真的贴住容器底部。
+      // scroll-into-view / 单次 scroll-top 在内容随后长高时会停在半途。
+      this.stickToken = this.stickToken + 1
+      this.stickToBottom(this.stickToken, 0)
+    },
+    stickToBottom(token: number, round: number) {
+      if (token != this.stickToken) return
+      if (round > 14) return
+      // 每次递增，保证 scroll-top 变更能重新触发滚动。
+      this.scrollTick = this.scrollTick + 1
+      this.footerScrollTop = 1000000 + this.scrollTick
+      setTimeout(() => {
+        this.checkBottom(token, round)
+      }, 220)
+    },
+    // 检查最后一条消息是否贴住消息容器底部；没贴住就继续滚，贴住后仍观察一段时间防止延迟增高。
+    checkBottom(token: number, round: number) {
+      if (token != this.stickToken) return
+      const self: any = this
+      try {
+        const scope: any = (this as any).$scope
+        var query: any = null
+        if (scope != null && scope.createSelectorQuery != null) {
+          try {
+            query = scope.createSelectorQuery()
+          } catch (e) {
+            query = null
+          }
+        }
+        if (query == null) query = uni.createSelectorQuery().in(this)
+        query.select('.messages').boundingClientRect()
+        query.select('#chat-last').boundingClientRect()
+        query.exec(function (res: any[]) {
+          if (token != self.stickToken) return
+          const box: any = res != null && res.length > 0 ? res[0] : null
+          const last: any = res != null && res.length > 1 ? res[1] : null
+          if (box == null) return
+          const boxBottom = box.bottom != null ? Number('' + box.bottom) : 0
+          const lastBottom = last != null && last.bottom != null ? Number('' + last.bottom) : 0
+          // 多出 1px 容差，避免像素取整导致死循环。
+          if (last != null && lastBottom > boxBottom + 1) {
+            self.stickToBottom(token, round + 1)
+            return
+          }
+          // 已经贴底，继续观察若干轮，覆盖回复文本延迟换行导致的增高。
+          if (round < 10) self.stickToBottom(token, round + 1)
+        })
+      } catch (e) {
+        // 测量失败时退回单次滚动
+        if (round < 3) this.stickToBottom(token, round + 1)
+      }
+    },
+    // 输入栏底部预留 iPhone home indicator 安全区。
+    composerStyle(): any {
+      return { paddingBottom: (8 + this.safeBottom) + 'px' }
+    },
+    // 测量成功后有确定高度，不再需要给页面留大块底部占位；测量前保留兜底留白。
+    pageStyle(): any {
+      if (this.messagesHeight > 0) return { paddingBottom: '0px' }
+      return { paddingBottom: (172 + this.safeBottom) + 'px' }
+    },
+    messagesStyle(): any {
+      // 必须使用确定高度：flex:1 的 flex-basis 会覆盖 height，导致测量高度失效。
+      if (this.messagesHeight > 0) return { height: this.messagesHeight + 'px' }
+      // 首帧未测量完成前先给一个兜底高度，保证 scroll-into-view 立即可用。
+      return { height: '60vh' }
+    },
+    sheetStyle(): any {
+      return { paddingBottom: (12 + this.safeBottom) + 'px' }
+    },
+    updateSafeArea() {
+      this.safeBottom = 0
+      var info: any = null
+      try {
+        info = uni.getWindowInfo()
+      } catch (e) {
+        info = null
+      }
+      if (info == null) {
+        try {
+          info = uni.getSystemInfoSync()
+        } catch (e2) {
+          info = null
+        }
+      }
+      if (info == null) return
+      // App / H5：部分平台直接给 safeAreaInsets。
+      if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
+        this.safeBottom = Number('' + info.safeAreaInsets.bottom)
+        return
+      }
+      // 微信小程序 getWindowInfo 只有 safeArea，用屏幕高度反推底部安全区高度。
+      if (info.safeArea != null && info.safeArea.bottom != null) {
+        var screenHeight = info.screenHeight != null ? Number('' + info.screenHeight) : 0
+        if (screenHeight <= 0) {
+          try {
+            screenHeight = Number('' + uni.getSystemInfoSync().screenHeight)
+          } catch (e3) {
+            screenHeight = 0
+          }
+        }
+        if (screenHeight > 0) {
+          const inset = screenHeight - Number('' + info.safeArea.bottom)
+          // 合理的底部安全区高度（如 iPhone 的 34px），异常值不采纳。
+          if (inset > 0 && inset <= 80) this.safeBottom = inset
+        }
+      }
+    },
+    // 长按气泡复制消息正文。
+    copyMessage(msg: any) {
+      const text = msg == null || msg.content == null ? '' : '' + msg.content
+      if (text == '') return
+      uni.setClipboardData({
+        data: text,
+        success: () => {
+          toast(translate('已复制'))
+        },
+      })
+    },
+    // 举报 AI 回复：选择原因后写入用户反馈，后台可在「用户反馈」中处理。
+    reportMessage(msg: any) {
+      const text = msg == null || msg.content == null ? '' : ('' + msg.content).trim()
+      if (text == '') return
+      if (getToken() == '') {
+        toast(translate('请先登录'))
+        return
+      }
+      const reasons: string[] = ['内容不准确', '含有有害或违规内容', '侵犯隐私或版权', '其他问题']
+      const items: string[] = []
+      for (var i = 0; i < reasons.length; i++) items.push(translate(reasons[i]))
+      uni.showActionSheet({
+        itemList: items,
+        success: (res: any) => {
+          const index = res != null && res.tapIndex != null ? Number('' + res.tapIndex) : -1
+          if (index < 0 || index >= reasons.length) return
+          const submit = (desc: string) => {
+            const brief = text.length > 500 ? text.substring(0, 500) + '…' : text
+            const reason = desc != '' ? reasons[index] + '：' + desc : reasons[index]
+            const content = 'AI回复举报｜原因：' + reason + '｜会话：' + (this.currentId != '' ? this.currentId : '未保存') + '｜内容：' + brief
+            createFeedback({ content: content, contact: '', page: '/pages/apps/detail?code=chat' }).then(function () {
+              toast(translate('举报已提交'))
+            }).catch(function (err: any) {
+              toast(err != null && err.message != null ? '' + err.message : translate('提交失败，请稍后重试'))
+            })
+          }
+          // 选择「其他问题」时必须补充问题描述，未填写不提交。
+          if (index == reasons.length - 1) {
+            uni.showModal({
+              title: translate('问题描述'),
+              editable: true,
+              placeholderText: translate('请描述具体问题'),
+              success: (modalRes: any) => {
+                if (modalRes == null || !modalRes.confirm) return
+                const desc = modalRes.content != null ? ('' + modalRes.content).trim() : ''
+                if (desc == '') {
+                  toast(translate('请填写问题描述'))
+                  return
+                }
+                submit(desc)
+              },
+            })
+            return
+          }
+          submit('')
+        },
+      })
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  flex-direction: column;
+  /* 页面左右/顶部留白由应用容器统一绘制；底部保留固定输入栏占位。 */
+  padding: 0 0 264rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.bar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8rpx 4rpx 24rpx;
+}
+
+.bar-main {
+  flex: 1;
+  min-width: 0;
+  flex-direction: row;
+  align-items: center;
+}
+
+/* 返回按钮：圆形浅底，与右侧操作按钮风格一致。 */
+.back-btn {
+  width: 64rpx;
+  height: 64rpx;
+  margin-right: 16rpx;
+  border-radius: 32rpx;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.back-icon {
+  color: var(--cs-text, #1c2837);
+  font-size: 44rpx;
+  line-height: 44rpx;
+}
+
+.bar-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 40rpx;
+  font-weight: bold;
+}
+
+.bar-sub {
+  margin-top: 8rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.bar-actions {
+  flex-direction: row;
+  align-items: center;
+}
+
+.ghost-btn {
+  padding: 16rpx 24rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.ghost-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.primary-btn {
+  margin-left: 16rpx;
+  padding: 16rpx 28rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.primary-text {
+  color: #ffffff;
+  font-size: 22rpx;
+  font-weight: bold;
+}
+
+/* 历史对话底部弹层 */
+.history-mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background-color: rgba(15, 23, 42, 0.35);
+  z-index: 920;
+}
+
+.history-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 66vh;
+  padding: 0 0 24rpx;
+  border-top-left-radius: 32rpx;
+  border-top-right-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+  z-index: 921;
+  /* 与 960rpx 内容列对齐。 */
+  max-width: 960rpx;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.history-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28rpx 32rpx 16rpx;
+}
+
+.history-head-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+.history-new {
+  padding: 12rpx 24rpx;
+  border-radius: 28rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.history-new-text {
+  color: #ffffff;
+  font-size: 22rpx;
+  font-weight: bold;
+}
+
+.history-list {
+  max-height: 50vh;
+}
+
+.history-item {
+  flex-direction: row;
+  align-items: center;
+  border-bottom-width: 2rpx;
+  border-bottom-style: solid;
+  border-bottom-color: var(--cs-line, #f0f3f8);
+  margin: 0 32rpx;
+}
+
+.history-main {
+  flex: 1;
+  padding: 24rpx;
+}
+
+.history-active .history-main {
+  background-color: var(--cs-line, #e7ebf2);
+}
+
+.history-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-count {
+  margin-top: 6rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.history-del {
+  padding: 16rpx 0 16rpx 28rpx;
+}
+
+.history-del-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.history-empty {
+  padding: 28rpx 0;
+  align-items: center;
+}
+
+.history-empty-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.messages {
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.welcome {
+  margin-top: 80rpx;
+  padding: 44rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+  align-items: center;
+}
+
+.welcome-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 36rpx;
+  font-weight: bold;
+}
+
+.welcome-sub {
+  margin-top: 16rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  text-align: center;
+}
+
+.samples {
+  margin-top: 32rpx;
+  width: 100%;
+}
+
+.sample {
+  margin-top: 16rpx;
+  padding: 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.sample-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+  line-height: 38rpx;
+}
+
+.row {
+  margin-top: 24rpx;
+  flex-direction: row;
+  padding: 0 32rpx;
+}
+
+.row-user {
+  justify-content: flex-end;
+}
+
+.row-ai {
+  justify-content: flex-start;
+}
+
+.row-body {
+  max-width: 82%;
+  flex-direction: column;
+}
+
+.bubble {
+  padding: 22rpx 28rpx;
+  border-radius: 32rpx;
+}
+
+/* AI 回复卡片内底部操作条 */
+.msg-actions {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 16rpx;
+  padding-top: 12rpx;
+  border-top-width: 2rpx;
+  border-top-style: solid;
+  border-top-color: var(--cs-line, #e7ebf2);
+}
+
+.msg-action {
+  margin-left: 32rpx;
+  padding: 4rpx 0;
+}
+
+.msg-action-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.bubble-lines {
+  width: 100%;
+}
+
+.bubble-images {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-bottom: 8rpx;
+}
+
+.bubble-image {
+  width: 216rpx;
+  height: 216rpx;
+  margin-right: 12rpx;
+  margin-bottom: 12rpx;
+  border-radius: 20rpx;
+}
+
+.bubble-user {
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.bubble-ai {
+  background-color: var(--cs-surface, #ffffff);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+}
+
+.bubble-text-user {
+  color: #ffffff;
+  font-size: 26rpx;
+  line-height: 44rpx;
+}
+
+.bubble-text-ai {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  line-height: 44rpx;
+}
+
+.composer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 20rpx 28rpx 20rpx;
+  background-color: var(--cs-surface, #ffffff);
+  border-top-width: 2rpx;
+  border-top-style: solid;
+  border-top-color: var(--cs-line, #e7ebf2);
+  /* 桌面 H5 内容按 960rpx 居中，输入栏同步收窄，避免横跨全屏。 */
+  max-width: 960rpx;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.tips {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  padding-top: 16rpx;
+  text-align: center;
+}
+
+/* 待发送图片预览：横向滚动，单张可删除 */
+.attach-bar {
+  margin-bottom: 16rpx;
+}
+
+.attach-row {
+  flex-direction: row;
+}
+
+.attach-item {
+  position: relative;
+  width: 116rpx;
+  height: 116rpx;
+  margin-right: 16rpx;
+  border-radius: 20rpx;
+  overflow: hidden;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.attach-thumb {
+  width: 116rpx;
+  height: 116rpx;
+}
+
+.attach-remove {
+  position: absolute;
+  top: 4rpx;
+  right: 4rpx;
+  width: 36rpx;
+  height: 36rpx;
+  border-radius: 18rpx;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(15, 23, 42, 0.55);
+}
+
+.attach-remove-text {
+  color: #ffffff;
+  font-size: 24rpx;
+  line-height: 24rpx;
+}
+
+.input {
+  width: 100%;
+  min-height: 88rpx;
+  max-height: 240rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+/* 底部工具栏：左侧模型按钮，右侧附件 / 历史 / 发送 */
+.composer-tools {
+  margin-top: 16rpx;
+  flex-direction: row;
+  align-items: center;
+}
+
+.tool-model {
+  flex: 1;
+  min-width: 0;
+  margin-right: 12rpx;
+}
+
+.tool-actions {
+  flex-direction: row;
+  align-items: center;
+}
+
+.tool-btn {
+  flex-direction: row;
+  align-items: center;
+  padding: 12rpx 18rpx;
+  margin-right: 12rpx;
+  border-radius: 30rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.tool-icon {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  line-height: 30rpx;
+  margin-right: 6rpx;
+}
+
+.tool-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.stop-btn {
+  margin-right: 12rpx;
+  padding: 14rpx 24rpx;
+  border-radius: 30rpx;
+  background-color: var(--cs-line, #e7ebf2);
+}
+
+.stop-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.send-btn {
+  padding: 14rpx 32rpx;
+  border-radius: 30rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.send-disabled {
+  opacity: 0.5;
+}
+
+.btn-hover {
+  opacity: 0.6;
+}
+
+.send-text {
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: bold;
+}
+</style>

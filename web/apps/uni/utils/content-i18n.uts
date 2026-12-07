@@ -1,0 +1,137 @@
+import { translateSiteTexts } from './api.uts'
+import { tr as translate } from './i18n.uts'
+import { getLocale } from './site-theme.uts'
+
+// WAP 装修文案的运行时翻译：英文模式下把后台自定义文案交给站点翻译接口，
+// 服务端按「租户 + 语言 + 原文」缓存，同一文案只翻译一次，所有访客共享。
+const CACHE_KEY: string = 'cs-content-i18n-wap-v1'
+const BATCH_SIZE: number = 40
+const MAX_BATCHES: number = 30
+
+// 原文 -> 译文的本地缓存，减少重复请求；服务端仍会命中自身缓存。
+var cache: any = loadCache()
+var pending: string[] = []
+var pendingSet: any = {}
+// 翻译失败或服务不可用的原文不再重试，避免反复请求。
+var failed: any = {}
+var timer: any = null
+var batches: number = 0
+// 译文更新订阅：组件收到通知后自增版本号即可触发重新渲染。
+var listeners: any[] = []
+
+function loadCache(): any {
+  try {
+    const raw: any = uni.getStorageSync(CACHE_KEY)
+    if (raw == null || raw == '') return {}
+    const parsed: any = typeof raw == 'string' ? JSON.parse(raw) : raw
+    if (parsed != null && typeof parsed == 'object') return parsed
+  } catch (e) {}
+  return {}
+}
+
+function persist(): void {
+  try {
+    uni.setStorageSync(CACHE_KEY, JSON.stringify(cache))
+  } catch (e) {}
+}
+
+function hasChinese(text: string): boolean {
+  for (var i = 0; i < text.length; i++) {
+    const code: number = text.charCodeAt(i)
+    if (code >= 0x4e00 && code <= 0x9fa5) return true
+  }
+  return false
+}
+
+export function onContentTranslated(callback: any): void {
+  listeners.push(callback)
+}
+
+export function offContentTranslated(callback: any): void {
+  const rest: any[] = []
+  for (var i = 0; i < listeners.length; i++) {
+    if (listeners[i] != callback) rest.push(listeners[i])
+  }
+  listeners = rest
+}
+
+function notify(): void {
+  for (var i = 0; i < listeners.length; i++) {
+    const callback: any = listeners[i]
+    callback()
+  }
+}
+
+function enqueue(text: string): void {
+  if (pendingSet[text] != null) return
+  pendingSet[text] = true
+  pending.push(text)
+  if (timer != null) return
+  timer = setTimeout(() => {
+    timer = null
+    flush()
+  }, 300)
+}
+
+function flush(): void {
+  if (pending.length == 0) return
+  if (batches >= MAX_BATCHES) {
+    // 异常情况下限制请求次数，避免持续调用翻译模型。
+    for (var k = 0; k < pending.length; k++) failed[pending[k]] = true
+    pending = []
+    pendingSet = {}
+    return
+  }
+  const batch: string[] = []
+  const rest: string[] = []
+  for (var i = 0; i < pending.length; i++) {
+    if (i < BATCH_SIZE) batch.push(pending[i])
+    else rest.push(pending[i])
+  }
+  pending = rest
+  pendingSet = {}
+  for (var j = 0; j < rest.length; j++) pendingSet[rest[j]] = true
+  batches = batches + 1
+  translateSiteTexts(batch, 'en')
+    .then((res: any) => {
+      const list: any[] = res != null && res.translations != null ? res.translations : []
+      for (var i = 0; i < batch.length; i++) {
+        const target: string = i < list.length && list[i] != null ? ('' + list[i]).trim() : ''
+        // 服务端未命中且模型不可用时会原样返回，不能把原文写入缓存。
+        if (target != '' && target != batch[i]) cache[batch[i]] = target
+        else failed[batch[i]] = true
+      }
+      persist()
+      notify()
+      if (pending.length > 0) {
+        timer = setTimeout(() => {
+          timer = null
+          flush()
+        }, 300)
+      }
+    })
+    .catch((e: any) => {
+      for (var i = 0; i < batch.length; i++) failed[batch[i]] = true
+      if (pending.length > 0) {
+        timer = setTimeout(() => {
+          timer = null
+          flush()
+        }, 300)
+      }
+    })
+}
+
+// 取装修文案的展示值：中文模式、非中文或词典已收录时直接返回；
+// 未命中时先返回原文并排队翻译，译文返回后通过订阅通知触发重渲染。
+export function localizedText(value: string): string {
+  const text: string = value != null ? '' + value : ''
+  if (text == '' || getLocale() != 'en') return text
+  const mapped: string = translate(text)
+  if (mapped != text) return mapped
+  if (!hasChinese(text)) return text
+  const hit: any = cache[text]
+  if (hit != null && '' + hit != '') return '' + hit
+  if (failed[text] != null) return text
+  enqueue(text)
+  return text
+}

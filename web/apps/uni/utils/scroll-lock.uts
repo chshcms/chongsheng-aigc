@@ -1,0 +1,35 @@
+// 浮层弹窗的页面滚动锁：
+// H5 直接锁 body 的 overflow，滚轮与触摸都无法带动页面；
+// 小程序 / App 由浮层上的 touchmove 拦截（模板里给遮罩 / 弹层加 @touchmove.stop）。
+// 用计数支持多个浮层同时打开，最后一个关闭时才恢复滚动。
+let lockCount = 0
+
+function applyLock(): void {
+  // #ifdef H5
+  if (typeof document == 'undefined') return
+  document.body.style.overflow = 'hidden'
+  // #endif
+}
+
+function restoreLock(): void {
+  // #ifdef H5
+  if (typeof document == 'undefined') return
+  document.body.style.overflow = ''
+  // #endif
+}
+
+export function lockPageScroll(): void {
+  lockCount = lockCount + 1
+  applyLock()
+}
+
+export function unlockPageScroll(): void {
+  if (lockCount > 0) lockCount = lockCount - 1
+  if (lockCount == 0) restoreLock()
+}
+
+// 页面被销毁（如浏览器后退）时强制恢复，避免弹层没关闭导致新页面无法滚动。
+export function resetPageScrollLock(): void {
+  lockCount = 0
+  restoreLock()
+}

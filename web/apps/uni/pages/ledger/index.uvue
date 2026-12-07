@@ -1,0 +1,312 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="账单流水" />
+    <view class="summary">
+      <text class="summary-label">{{ tr('当前余额') }}</text>
+      <text class="summary-value">¥{{ balanceText() }}</text>
+      <text class="summary-meta">{{ tr('累计充值') }} ¥{{ totalRechargeText() }} · {{ tr('累计消费') }} ¥{{ totalSpendText() }}</text>
+    </view>
+
+    <view v-if="loading && list.length === 0" class="empty">
+      <view class="deco-spinner"></view>
+      <text class="empty-text empty-gap">{{ tr('加载中…') }}</text>
+    </view>
+
+    <view v-else-if="list.length === 0" class="empty">
+      <text class="empty-text">{{ tr('暂无余额记录') }}</text>
+    </view>
+
+    <view v-else>
+      <view v-for="item in list" :key="item.id" class="row" hover-class="row-hover">
+        <view class="row-left">
+          <text class="remark">{{ item.title }}</text>
+          <text v-if="item.remarkText != ''" class="note">{{ item.remarkText }}</text>
+          <text class="type">{{ item.typeLabel }} · {{ item.time }}</text>
+        </view>
+        <view class="row-right">
+          <text :class="['amount', item.positive ? 'amount-in' : 'amount-out']">{{ item.amountText }}</text>
+          <text class="balance">{{ tr('余额') }} ¥{{ item.balanceText }}</text>
+        </view>
+      </view>
+
+      <!-- 底部状态：加载中显示转圈，还有数据时提示上拉，加载完提示到底 -->
+      <view class="more" @click="loadMore">
+        <view v-if="loading" class="deco-spinner-sm"></view>
+        <text :class="['more-text', !loading && !hasMore ? 'more-text-done' : '']">{{ loading ? tr('加载中…') : (hasMore ? tr('上拉加载更多') : tr('没有更多了')) }}</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { ledger as fetchLedger, wallet as fetchWallet } from '../../utils/api.uts'
+import { getToken } from '../../utils/storage.uts'
+import { fmtTime, money as fmtMoney, toast } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+export default {
+  data() {
+    return {
+      page: 1,
+      pageSize: 20,
+      total: 0,
+      hasMore: false,
+      loading: false,
+      list: [] as any[],
+      wallet: null as any,
+    }
+  },
+  onLoad() {
+    if (getToken() == '') {
+      toast(translate('请先登录'))
+      uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/ledger/index') })
+      return
+    }
+    this.loadWallet()
+    this.load(true)
+  },
+  async onPullDownRefresh() {
+    try {
+      await this.loadWallet()
+      await this.load(true)
+    } finally {
+      uni.stopPullDownRefresh()
+    }
+  },
+  onReachBottom() {
+    if (!this.hasMore || this.loading) return
+    this.load(false)
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    balanceText(): string {
+      if (this.wallet == null) return '0.00'
+      return fmtMoney(this.wallet.balance)
+    },
+    totalRechargeText(): string {
+      if (this.wallet == null) return '0.00'
+      return fmtMoney(this.wallet.totalRecharge)
+    },
+    totalSpendText(): string {
+      if (this.wallet == null) return '0.00'
+      return fmtMoney(this.wallet.totalSpend)
+    },
+    async loadWallet() {
+      try {
+        this.wallet = await fetchWallet()
+      } catch (e) {
+        this.wallet = null
+      }
+    },
+    async load(reset: boolean) {
+      if (reset) {
+        this.page = 1
+        this.list = []
+      }
+      this.loading = true
+      try {
+        const res = await fetchLedger(this.page, this.pageSize)
+        const source: any[] = res != null && res.list != null ? res.list : []
+        const mapped: any[] = []
+        for (var i = 0; i < source.length; i++) {
+          const item = source[i]
+          const type = item.type != null ? '' + item.type : ''
+          const capability = item.capability != null ? '' + item.capability : ''
+          const amount = parseFloat('' + item.amount)
+          const positive = isNaN(amount) ? true : amount >= 0
+          const remark = item.remark != null ? '' + item.remark : ''
+          const typeText = this.typeLabel(type)
+          // 小额消费（按 token/字计费）保留 4 位小数，避免显示成 0.00。
+          const absAmount = isNaN(amount) ? 0 : Math.abs(amount)
+          const amountText = (positive ? '+' : '-') + (absAmount > 0 && absAmount < 0.01 ? absAmount.toFixed(4) : absAmount.toFixed(2))
+          mapped.push({
+            id: '' + item.id,
+            title: this.label(capability, type),
+            remarkText: remark,
+            typeLabel: typeText != '' ? typeText : (type == '' ? translate('账户变动') : type),
+            time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
+            amountText: amountText,
+            positive: positive,
+            balanceText: fmtMoney(item.balanceAfter),
+          })
+        }
+        this.list = reset ? mapped : this.list.concat(mapped)
+        this.total = res != null && res.total != null ? res.total : this.list.length
+        this.hasMore = this.list.length < this.total
+        if (this.hasMore) this.page = this.page + 1
+      } catch (e) {
+        if (reset) this.list = []
+        this.hasMore = false
+        toast((e as Error).message)
+      } finally {
+        this.loading = false
+      }
+    },
+    loadMore() {
+      if (!this.hasMore || this.loading) return
+      this.load(false)
+    },
+    label(capability: string, type: string): string {
+      const cap = this.capabilityLabel(capability)
+      if (cap != '') return cap
+      const typeText = this.typeLabel(type)
+      if (typeText != '') return typeText
+      return type == '' ? translate('账户变动') : type
+    },
+    capabilityLabel(capability: string): string {
+      if (capability == 'chat') return translate('AI 对话')
+      if (capability == 'image') return translate('AI 绘画')
+      if (capability == 'video') return translate('AI 视频')
+      if (capability == 'music') return translate('AI 音乐')
+      if (capability == 'speech' || capability == 'tts') return translate('语音合成')
+      if (capability == 'asr') return translate('语音识别')
+      if (capability == 'membership') return translate('会员开通')
+      if (capability == 'recharge') return translate('积分充值')
+      return ''
+    },
+    typeLabel(type: string): string {
+      if (type == 'recharge') return translate('充值')
+      if (type == 'consume') return translate('消费')
+      if (type == 'refund') return translate('退款')
+      if (type == 'grant') return translate('赠送')
+      if (type == 'adjust') return translate('调整')
+      if (type == 'subscription') return translate('会员开通')
+      return ''
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 32rpx 32rpx 64rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.summary {
+  padding: 40rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.summary-label {
+  color: #ffffff;
+  font-size: 20rpx;
+}
+
+.summary-value {
+  margin-top: 16rpx;
+  color: #ffffff;
+  font-size: 56rpx;
+  font-weight: bold;
+}
+
+.summary-meta {
+  margin-top: 20rpx;
+  color: #ffffff;
+  font-size: 20rpx;
+}
+
+.empty {
+  padding: 120rpx 0;
+  align-items: center;
+}
+
+.empty-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+/* 空态容器内的转圈与文案间距。 */
+.empty-gap {
+  margin-top: 16rpx;
+}
+
+.row {
+  margin-top: 20rpx;
+  padding: 28rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.row-hover {
+  opacity: 0.6;
+}
+
+.row-left {
+  flex: 1;
+}
+
+.remark {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.note {
+  margin-top: 8rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 32rpx;
+}
+
+.type {
+  margin-top: 10rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.row-right {
+  align-items: flex-end;
+}
+
+.amount {
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+.amount-in {
+  color: var(--cs-accent, #2f6bff);
+}
+
+.amount-out {
+  color: var(--cs-text, #1c2837);
+}
+
+.balance {
+  margin-top: 10rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.more {
+  margin-top: 24rpx;
+  padding: 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface, #ffffff);
+  align-items: center;
+  flex-direction: row;
+  justify-content: center;
+}
+
+.more-text {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+}
+
+/* 数据加载完时的置灰提示 */
+.more-text-done {
+  color: var(--cs-muted, #9aa6b6);
+}
+</style>

@@ -1,0 +1,453 @@
+<template>
+  <view class="page" :style="pageStyle()">
+    <view class="agent-card">
+      <view class="agent-head">
+        <view class="back" @click="back">
+          <text class="back-icon cs-icon">{{ backGlyph }}</text>
+          <text class="back-text">{{ tr('返回') }}</text>
+        </view>
+        <view class="agent-info">
+          <text class="agent-name">{{ name }}</text>
+          <text class="agent-desc">{{ description }}</text>
+        </view>
+      </view>
+      <view class="agent-actions">
+        <text class="kind">{{ kind === 'workflow' ? tr('工作流') : tr('对话') }}</text>
+        <text :class="['clear', (running || messages.length === 0) ? 'clear-off' : '']" hover-class="btn-hover" @click="reset">{{ tr('清空对话') }}</text>
+      </view>
+    </view>
+
+    <scroll-view class="messages" :scroll-y="true" :scroll-into-view="bottomAnchor" :scroll-with-animation="true">
+      <view v-if="messages.length === 0" class="welcome">
+        <text class="welcome-title">{{ tr('开始与「') }}{{ name }}{{ tr('」对话') }}</text>
+        <text class="welcome-hint">{{ tr('输入你的问题或任务，智能体会给出结果。') }}</text>
+      </view>
+
+      <view v-for="(msg, index) in messages" :key="index" :class="['row', msg.role === 'user' ? 'row-user' : 'row-ai']">
+        <view :class="['bubble', msg.role === 'user' ? 'bubble-user' : 'bubble-ai', msg.error ? 'bubble-error' : '']" @longpress="copyMessage(msg)">
+          <text :class="msg.role === 'user' ? 'text-user' : 'text-ai'">{{ bubbleText(msg, index) }}</text>
+        </view>
+      </view>
+      <view id="chat-bottom" class="anchor"></view>
+    </scroll-view>
+
+    <view class="composer" :style="composerStyle()">
+      <textarea class="input" v-model="input" :maxlength="1000" :placeholder="tr('输入你的问题或任务')" :adjust-position="true" cursor-spacing="12" auto-height :disabled="id == ''" />
+      <view class="actions">
+        <text v-if="running" class="hint">{{ tr('智能体处理中，请稍候…') }}</text>
+        <view :class="['send', sendDisabled() ? 'send-disabled' : '']" hover-class="btn-hover" @click="run">
+          <text class="send-text">{{ tr('发送') }}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { getAgent, runAgent } from '../../utils/api.uts'
+import { toast } from '../../utils/util.uts'
+import { iconGlyph } from '../../utils/icon-font.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { getStatusBarHeight } from '../../utils/safe-area.uts'
+import { applyNavigationBarColor, withThemeVars } from '../../utils/theme.uts'
+import { enableShareMenu } from '../../utils/share.uts'
+
+export default {
+  data() {
+    return {
+      id: '',
+      name: translate('智能体'),
+      description: translate('与智能体对话完成任务。'),
+      kind: 'chat',
+      input: '',
+      running: false,
+      messages: [] as any[],
+      backGlyph: iconGlyph('Back'),
+      safeBottom: 0,
+      // 顶部状态栏高度：本页用自定义头部而非 cs-navbar，需要页面让出状态栏。
+      safeTop: 0,
+      bottomAnchor: '',
+    }
+  },
+  // 小程序转发 / 朋友圈分享
+  onShareAppMessage() {
+    if (this.id == '') return { title: this.name, path: '/pages/index/index' }
+    return {
+      title: this.name,
+      path: '/pages/agents/detail?id=' + encodeURIComponent(this.id) + '&name=' + encodeURIComponent(this.name),
+    }
+  },
+  onShareTimeline() {
+    return {
+      title: this.name,
+      query: this.id != '' ? 'id=' + encodeURIComponent(this.id) + '&name=' + encodeURIComponent(this.name) : '',
+    }
+  },
+  onLoad(options: any) {
+    this.updateSafeArea()
+    // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
+    applyNavigationBarColor()
+    enableShareMenu()
+    if (options != null) {
+      if (options.id != null) this.id = '' + options.id
+      if (options.name != null && '' + options.name != '') {
+        this.name = decodeURIComponent('' + options.name)
+        uni.setNavigationBarTitle({ title: this.name })
+      }
+    }
+    this.load()
+  },
+  methods: {
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    sendDisabled(): boolean {
+      return this.running || this.input.trim() == ''
+    },
+    bubbleText(msg: any, index: number): string {
+      if (msg.role != 'assistant') return msg.content
+      if (msg.content != '') return msg.content
+      if (this.running && index == this.messages.length - 1) return translate('思考中…')
+      return ''
+    },
+    back() {
+      const pages = getCurrentPages()
+      if (pages.length > 1) {
+        uni.navigateBack()
+        return
+      }
+      uni.redirectTo({ url: '/pages/agents/index' })
+    },
+    reset() {
+      if (this.running || this.messages.length === 0) return
+      this.messages = []
+      this.input = ''
+    },
+    async load() {
+      if (this.id == '') return
+      try {
+        const data = await getAgent(this.id)
+        if (data != null) {
+          if (data.name != null) this.name = '' + data.name
+          if (data.description != null && '' + data.description != '') this.description = '' + data.description
+          if (data.kind != null) this.kind = '' + data.kind
+        }
+      } catch (e) {
+        toast(translate('智能体加载失败'))
+        uni.redirectTo({ url: '/pages/agents/index' })
+      }
+    },
+    async run() {
+      if (this.running) return
+      const text = this.input.trim()
+      if (text == '') {
+        toast(translate('请输入需求'))
+        return
+      }
+      this.input = ''
+      this.messages.push({ role: 'user', content: text, status: '', error: false })
+      const assistant: any = { role: 'assistant', content: '', status: 'running', error: false }
+      this.messages.push(assistant)
+      this.running = true
+      this.scrollBottom()
+      try {
+        const data = await runAgent(this.id, text)
+        const status = data != null && data.status != null ? '' + data.status : 'succeeded'
+        const output = data != null && data.output != null ? '' + data.output : ''
+        const errorMsg = data != null && data.errorMsg != null ? '' + data.errorMsg : ''
+        assistant.status = status
+        if (status == 'failed') {
+          assistant.content = output != '' ? output : (errorMsg != '' ? errorMsg : translate('运行失败，请稍后重试'))
+          assistant.error = true
+        } else if (status == 'waiting_approval') {
+          assistant.content = output != '' ? output : translate('流程已挂起，等待人工审批')
+        } else {
+          assistant.content = output != '' ? output : translate('（无返回内容）')
+        }
+      } catch (err) {
+        assistant.status = 'failed'
+        assistant.error = true
+        const message = (err as Error).message
+        assistant.content = message != '' ? message : translate('运行失败，请稍后重试')
+      } finally {
+        this.running = false
+        this.scrollBottom()
+      }
+    },
+    scrollBottom() {
+      // 先清空再延迟回填锚点，保证内容变化后能再次触发滚动到底。
+      this.bottomAnchor = ''
+      setTimeout(() => {
+        this.bottomAnchor = 'chat-bottom'
+      }, 80)
+    },
+    // 输入栏底部预留 iPhone home indicator 安全区。
+    composerStyle(): any {
+      return { paddingBottom: (8 + this.safeBottom) + 'px' }
+    },
+    // 消息区底部留出悬浮输入栏的高度，叠加安全区避免最后一条被遮挡。
+    pageStyle(): any {
+      return withThemeVars({ paddingTop: this.safeTop + 'px', paddingBottom: (132 + this.safeBottom) + 'px' })
+    },
+    updateSafeArea() {
+      this.safeBottom = 0
+      this.safeTop = getStatusBarHeight()
+      try {
+        const info = uni.getWindowInfo()
+        if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
+          this.safeBottom = info.safeAreaInsets.bottom
+        }
+      } catch (e) {
+        try {
+          const info = uni.getSystemInfoSync()
+          if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
+            this.safeBottom = info.safeAreaInsets.bottom
+          }
+        } catch (e2) {
+          this.safeBottom = 0
+        }
+      }
+    },
+    // 长按气泡复制消息正文。
+    copyMessage(msg: any) {
+      const text = msg == null || msg.content == null ? '' : '' + msg.content
+      if (text == '') return
+      uni.setClipboardData({
+        data: text,
+        success: () => {
+          toast(translate('已复制'))
+        },
+      })
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  height: 100vh;
+  flex-direction: column;
+  padding: 24rpx 24rpx 280rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.agent-card {
+  padding: 28rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.agent-head {
+  flex-direction: row;
+  align-items: center;
+}
+
+.back {
+  flex-direction: row;
+  align-items: center;
+  margin-right: 16rpx;
+  padding: 4rpx 8rpx 4rpx 0;
+}
+
+.back-icon {
+  width: 28rpx;
+  height: 28rpx;
+  font-size: 28rpx;
+  line-height: 28rpx;
+  text-align: center;
+  color: #7a8796;
+}
+
+.back-text {
+  margin-left: 4rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.agent-info {
+  flex: 1;
+}
+
+.agent-name {
+  color: var(--cs-text, #1c2837);
+  font-size: 32rpx;
+  font-weight: bold;
+}
+
+.agent-desc {
+  margin-top: 8rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 34rpx;
+}
+
+.agent-actions {
+  margin-top: 24rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.kind {
+  padding: 4rpx 16rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-bg, #f6f8fc);
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.clear {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.clear-off {
+  opacity: 0.4;
+}
+
+.messages {
+  flex: 1;
+  flex-direction: column;
+  margin-top: 24rpx;
+  overflow: hidden;
+}
+
+.anchor {
+  height: 4rpx;
+}
+
+.welcome {
+  padding: 48rpx 36rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+  align-items: center;
+}
+
+.welcome-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+  text-align: center;
+}
+
+.welcome-hint {
+  margin-top: 16rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+  text-align: center;
+}
+
+.row {
+  margin-top: 20rpx;
+  flex-direction: row;
+}
+
+.row-user {
+  justify-content: flex-end;
+}
+
+.row-ai {
+  justify-content: flex-start;
+}
+
+.bubble {
+  max-width: 84%;
+  padding: 22rpx 28rpx;
+  border-radius: 20rpx;
+}
+
+.bubble-user {
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.bubble-ai {
+  background-color: var(--cs-surface, #ffffff);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+}
+
+.bubble-error {
+  background-color: var(--cs-bg, #f6f8fc);
+  border-color: var(--cs-line, #e7ebf2);
+}
+
+.text-user {
+  color: #ffffff;
+  font-size: 26rpx;
+  line-height: 44rpx;
+}
+
+.text-ai {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  line-height: 44rpx;
+}
+
+.composer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 20rpx 24rpx 36rpx;
+  background-color: var(--cs-surface, #ffffff);
+  border-top-width: 2rpx;
+  border-top-style: solid;
+  border-top-color: var(--cs-line, #e7ebf2);
+}
+
+.input {
+  width: 100%;
+  min-height: 88rpx;
+  max-height: 240rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.actions {
+  margin-top: 16rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.hint {
+  margin-right: 20rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.send {
+  padding: 16rpx 44rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.send-disabled {
+  opacity: 0.5;
+}
+
+.btn-hover {
+  opacity: 0.6;
+}
+
+.send-text {
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: bold;
+}
+</style>

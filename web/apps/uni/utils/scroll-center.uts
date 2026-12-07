@@ -1,0 +1,71 @@
+// 把横向滚动容器内的元素滚动到可视区中间。
+// 小程序 / App 没有 CSS 居中滚动能力，需要读取容器与元素的实际位置后换算 scroll-left。
+// 调用方把结果写进 scroll-view 的 :scroll-left，配合 scroll-with-animation 即为动画滚动。
+// ctx 传组件实例：标签在自定义组件内部，页面级查询在小程序上取不到组件内的节点。
+// fail 只在测量彻底失败时回调：调用方据此退回原生 scroll-into-view 兜底。
+// （scroll-into-view 只会把目标滚到最近边缘，常态使用会把标签滚到最左侧，因此不能常驻绑定。）
+
+// 组件内查询必须限定作用域，否则查不到组件里的 #id（返回 null，表现就是“点了没反应”）。
+// 小程序原生组件实例自带 createSelectorQuery，优先使用；其余平台回退到 uni 的查询。
+function createQuery(ctx: any): any {
+  if (ctx == null) return uni.createSelectorQuery()
+  const scope: any = ctx.$scope
+  if (scope != null) {
+    try {
+      if (scope.createSelectorQuery != null) return scope.createSelectorQuery()
+    } catch (e) {
+      // 实例不支持时使用 uni 的查询
+    }
+  }
+  return uni.createSelectorQuery().in(ctx)
+}
+
+// 首次等标签渲染完成再测量；首帧测不到尺寸时补测一次，避免标签宽度尚未生效。
+function measureAndCenter(ctx: any, containerId: string, itemId: string, currentLeft: number, apply: (left: number) => void, fail: (itemId: string) => void, attempt: number): void {
+  const delay = attempt == 0 ? 60 : 240
+  setTimeout(function () {
+    try {
+      const query: any = createQuery(ctx)
+      query.select('#' + containerId).boundingClientRect()
+      query.select('#' + containerId).scrollOffset()
+      query.select('#' + itemId).boundingClientRect()
+      query.exec((res: any) => {
+        const list: any[] = res as any[]
+        if (list == null || list.length < 3 || list[0] == null || list[2] == null) {
+          if (attempt < 1) {
+            measureAndCenter(ctx, containerId, itemId, currentLeft, apply, fail, attempt + 1)
+          } else {
+            fail(itemId)
+          }
+          return
+        }
+        const box: any = list[0]
+        const off: any = list[1]
+        const el: any = list[2]
+        if (box.width == null || el.width == null || box.width <= 0) {
+          if (attempt < 1) {
+            measureAndCenter(ctx, containerId, itemId, currentLeft, apply, fail, attempt + 1)
+          } else {
+            fail(itemId)
+          }
+          return
+        }
+        const now = off != null && off.scrollLeft != null ? parseFloat('' + off.scrollLeft) : currentLeft
+        var left = now + (el.left - box.left) - (box.width - el.width) / 2
+        if (left < 0) left = 0
+        apply(left)
+      })
+    } catch (e) {
+      if (attempt < 1) {
+        measureAndCenter(ctx, containerId, itemId, currentLeft, apply, fail, attempt + 1)
+      } else {
+        fail(itemId)
+      }
+    }
+  }, delay)
+}
+
+export function centerScrollItem(ctx: any, containerId: string, itemId: string, currentLeft: number, apply: (left: number) => void, fail: (itemId: string) => void): void {
+  if (containerId == '' || itemId == '') return
+  measureAndCenter(ctx, containerId, itemId, currentLeft, apply, fail, 0)
+}

@@ -1,0 +1,963 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="充值中心" />
+    <view class="wallet">
+      <text class="wallet-label">{{ tr('账户余额') }}</text>
+      <text class="wallet-value">¥{{ balanceText() }}</text>
+      <text v-if="planText() != ''" class="wallet-plan">{{ planText() }}</text>
+      <view class="wallet-row">
+        <text class="wallet-meta">{{ tr('累计充值') }} ¥{{ totalRechargeText() }}</text>
+        <text class="wallet-meta">{{ tr('累计消费') }} ¥{{ totalSpendText() }}</text>
+      </view>
+    </view>
+
+    <view class="switch">
+      <view :class="['switch-item', tab === 'wallet' ? 'switch-active' : '']" @click="switchTab('wallet')">
+        <text :class="['switch-text', tab === 'wallet' ? 'switch-text-active' : '']">{{ tr('余额充值') }}</text>
+      </view>
+      <view :class="['switch-item', tab === 'plans' ? 'switch-active' : '']" @click="switchTab('plans')">
+        <text :class="['switch-text', tab === 'plans' ? 'switch-text-active' : '']">{{ tr('套餐购买') }}</text>
+      </view>
+      <view :class="['switch-item', tab === 'redeem' ? 'switch-active' : '']" @click="switchTab('redeem')">
+        <text :class="['switch-text', tab === 'redeem' ? 'switch-text-active' : '']">{{ tr('卡密兑换') }}</text>
+      </view>
+    </view>
+
+    <view v-if="tab === 'wallet' && rechargeDisabled()" class="card">
+      <view class="empty"><text class="empty-text">{{ tr('当前站点未开放在线充值，请联系客服') }}</text></view>
+    </view>
+
+    <view v-if="tab === 'wallet' && !rechargeDisabled()" class="card">
+      <text class="label">{{ tr('充值金额') }}</text>
+      <view class="amounts">
+        <view v-for="item in amountOptions" :key="item" :class="['amount', amount === item ? 'amount-active' : '']" @click="amount = item">
+          <text :class="['amount-text', amount === item ? 'amount-text-active' : '']">¥{{ item }}</text>
+        </view>
+      </view>
+      <input class="input" v-model="customAmount" maxlength="5" type="number" :placeholder="tr('或输入自定义金额（元）')" />
+
+      <text class="label">{{ tr('支付方式') }}</text>
+      <view class="channels">
+        <view v-for="item in channelOptions" :key="item.value" :class="['channel', channel === item.value ? 'channel-active' : '']" @click="channel = item.value">
+          <text :class="['channel-text', channel === item.value ? 'channel-text-active' : '']">{{ item.label }}</text>
+        </view>
+      </view>
+
+      <view class="payable">
+        <text class="payable-label">{{ tr('应付金额') }}</text>
+        <text class="payable-value">¥{{ amountText() }}</text>
+      </view>
+
+      <view class="agree-row" @click="agreed = !agreed">
+        <view :class="['check', agreed ? 'check-on' : '']"><text v-if="agreed" class="check-mark">✓</text></view>
+        <text class="agree-text">{{ tr('我已阅读并同意') }}</text>
+        <text class="agree-link" @click.stop="openAgreement">{{ tr('《充值协议》') }}</text>
+      </view>
+
+      <view :class="['submit', paying ? 'submit-disabled' : '']" @click="recharge">
+        <text class="submit-text">{{ paying ? tr('创建订单中…') : tr('立即充值') }}</text>
+      </view>
+    </view>
+
+    <view v-if="tab === 'plans'" class="plans">
+      <view v-if="!plansLoaded" class="empty">
+        <view class="deco-spinner"></view>
+        <text class="empty-text empty-gap">{{ tr('加载中…') }}</text>
+      </view>
+      <view v-else-if="plans.length === 0" class="empty"><text class="empty-text">{{ tr('暂无可购买套餐') }}</text></view>
+      <view v-for="item in plans" :key="item.id" :class="['plan', selectedPlan === item.code ? 'plan-active' : '']" @click="selectedPlan = item.code">
+        <view class="plan-head">
+          <view class="plan-name-row">
+            <text class="plan-name">{{ item.name }}</text>
+            <text v-if="item.current" class="current-tag">{{ tr('当前') }}</text>
+          </view>
+          <text class="plan-price">¥{{ item.priceText }}</text>
+        </view>
+        <text class="plan-desc">{{ item.description }}</text>
+        <text class="plan-period">/ {{ item.periodDays }} {{ tr('天') }}</text>
+        <view v-if="item.features.length > 0" class="plan-features">
+          <text v-for="(f, fi) in item.features" :key="fi" class="plan-feature">· {{ f }}</text>
+        </view>
+      </view>
+
+      <view v-if="plans.length > 0" class="card">
+        <text class="label">{{ tr('支付方式') }}</text>
+        <view class="channels">
+          <view v-for="item in channelOptions" :key="item.value" :class="['channel', channel === item.value ? 'channel-active' : '']" @click="channel = item.value">
+            <text :class="['channel-text', channel === item.value ? 'channel-text-active' : '']">{{ item.label }}</text>
+          </view>
+        </view>
+        <view class="payable">
+          <text class="payable-label">{{ tr('应付金额') }}</text>
+          <text class="payable-value">¥{{ selectedPlanPriceText() }}</text>
+        </view>
+        <view class="agree-row" @click="agreed = !agreed">
+          <view :class="['check', agreed ? 'check-on' : '']"><text v-if="agreed" class="check-mark">✓</text></view>
+          <text class="agree-text">{{ tr('我已阅读并同意') }}</text>
+          <text class="agree-link" @click.stop="openAgreement">{{ tr('《充值协议》') }}</text>
+        </view>
+        <view :class="['submit', paying ? 'submit-disabled' : '']" @click="buyPlan">
+          <text class="submit-text">{{ paying ? tr('创建订单中…') : tr('立即购买') }}</text>
+        </view>
+      </view>
+    </view>
+
+    <view v-if="tab === 'redeem'" class="card">
+      <text class="label">{{ tr('兑换码') }}</text>
+      <input class="input" v-model="code" :placeholder="tr('请输入卡密 / 兑换码')" />
+      <view :class="['submit', redeeming ? 'submit-disabled' : '']" @click="doRedeem">
+        <text class="submit-text">{{ redeeming ? tr('兑换中…') : tr('立即兑换') }}</text>
+      </view>
+      <view v-if="redeemResult != ''" class="redeem-result">
+        <text class="redeem-text">{{ redeemResult }}</text>
+      </view>
+      <text class="hint">{{ tr('兑换成功后余额或套餐权益会立即到账') }}</text>
+    </view>
+
+    <view v-if="intent != null" class="card">
+      <view class="row-between">
+        <text class="section-title">{{ tr('订单已提交') }}</text>
+        <text class="intent-status">{{ intent.enabled === false ? tr('支付未开通') : tr('待支付') }}</text>
+      </view>
+      <view class="intent-row">
+        <text class="intent-key">{{ tr('订单号') }}</text>
+        <text class="intent-text">{{ intentOrderNo() }}</text>
+      </view>
+      <view class="intent-row">
+        <text class="intent-key">{{ tr('订单金额') }}</text>
+        <text class="intent-amount">¥{{ intentAmountText() }}</text>
+      </view>
+      <view class="intent-row">
+        <text class="intent-key">{{ tr('付款方式') }}</text>
+        <text class="intent-text">{{ channelLabel(intentChannel()) }}</text>
+      </view>
+      <image v-if="qrSrc() != ''" class="qr" :src="qrSrc()" mode="aspectFit" />
+      <text class="hint">{{ intentHint() }}</text>
+      <view class="pay-actions">
+        <view v-if="payUrl() != ''" class="pay-btn" @click="copyPayUrl"><text class="pay-btn-text">{{ tr('复制支付链接') }}</text></view>
+        <view v-if="intent.enabled !== false" class="pay-btn ghost" @click="checkPaid"><text class="pay-btn-text ghost-text">{{ checking ? tr('查询中…') : tr('我已完成支付') }}</text></view>
+      </view>
+    </view>
+
+    <view class="section">
+      <view class="link-row" @click="goPath('/pages/orders/index')">
+        <text class="link-label">{{ tr('我的订单') }}</text><text class="link-arrow">›</text>
+      </view>
+      <view class="link-row" @click="goPath('/pages/ledger/index')">
+        <text class="link-label">{{ tr('账单流水') }}</text><text class="link-arrow">›</text>
+      </view>
+      <view class="link-row" @click="goPath('/pages/pricing/index')">
+        <text class="link-label">{{ tr('套餐说明') }}</text><text class="link-arrow">›</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import {
+  billingSummary,
+  billingConfig,
+  billingPlans,
+  createOrder,
+  payIntent,
+  orders as fetchOrders,
+  redeem as redeemApi,
+} from '../../utils/api.uts'
+import { getToken } from '../../utils/storage.uts'
+import { go, money as fmtMoney, toast, fileUrl } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+export default {
+  data() {
+    return {
+      tab: 'wallet',
+      amount: 100,
+      amountOptions: [50, 100, 200, 500, 1000],
+      customAmount: '',
+      channel: 'wechat',
+      channelOptions: [] as any[],
+      agreed: false,
+      summary: null as any,
+      config: null as any,
+      plans: [] as any[],
+      // 套餐加载完成标记：加载完成前不展示「暂无可购买套餐」。
+      plansLoaded: false,      selectedPlan: '',
+      paying: false,
+      checking: false,
+      redeeming: false,
+      code: '',
+      redeemResult: '',
+      intent: null as any,
+      orderId: '',
+      orderAmount: 0,
+    }
+  },
+  onLoad(options: any) {
+    if (options != null) {
+      const routeTab = options.tab != null ? '' + options.tab : ''
+      if (routeTab == 'wallet' || routeTab == 'plans' || routeTab == 'redeem') this.tab = routeTab
+      if (options.plan != null && '' + options.plan != '') this.selectedPlan = decodeURIComponent('' + options.plan)
+    }
+    if (getToken() == '') {
+      toast(translate('请先登录'))
+      var target = '/pages/recharge/index'
+      if (this.tab != 'wallet') target += '?tab=' + this.tab
+      uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(target) })
+      return
+    }
+    this.buildChannels()
+    this.load()
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    balanceText(): string {
+      if (this.summary == null || this.summary.wallet == null) return '0.00'
+      return fmtMoney(this.summary.wallet.balance)
+    },
+    totalRechargeText(): string {
+      if (this.summary == null || this.summary.wallet == null) return '0.00'
+      return fmtMoney(this.summary.wallet.totalRecharge)
+    },
+    totalSpendText(): string {
+      if (this.summary == null || this.summary.wallet == null) return '0.00'
+      return fmtMoney(this.summary.wallet.totalSpend)
+    },
+    planText(): string {
+      if (this.summary == null || this.summary.subscription == null) return ''
+      const name = this.summary.subscription.planName
+      if (name == null || '' + name == '') return ''
+      return translate('当前套餐：') + name
+    },
+    rechargeDisabled(): boolean {
+      return this.config != null && this.config.allowRecharge === false
+    },
+    buildChannels() {
+      const list: any[] = []
+      list.push({ value: 'wechat', label: translate('微信支付') })
+      list.push({ value: 'alipay', label: translate('支付宝') })
+      if (this.tab == 'plans') list.push({ value: 'wallet', label: translate('余额支付') + translate('（可用 ¥') + this.balanceText() + translate('）') })
+      this.channelOptions = list
+      if (this.tab != 'plans' && this.channel == 'wallet') this.channel = 'wechat'
+    },
+    switchTab(next: string) {
+      if (this.tab == next) return
+      this.tab = next
+      this.intent = null
+      this.orderId = ''
+      this.orderAmount = 0
+      if (next != 'plans') this.channel = 'wechat'
+      this.buildChannels()
+    },
+    async load() {
+      await this.loadSummary()
+      try {
+        this.config = await billingConfig()
+      } catch (e) {
+        this.config = null
+      }
+      try {
+        const data = await billingPlans()
+        const rawPlans: any[] = Array.isArray(data) ? data : []
+        // 与 PC 一致：过滤已下架套餐。
+        const list: any[] = rawPlans.filter((row) => (row != null && row.status != null ? '' + row.status : '') != 'disabled')
+        var currentCode = ''
+        if (this.summary != null && this.summary.subscription != null && this.summary.subscription.planCode != null) {
+          currentCode = '' + this.summary.subscription.planCode
+        }
+        const mapped: any[] = []
+        for (var i = 0; i < list.length; i++) {
+          const item = list[i]
+          const code = item.code != null ? '' + item.code : ''
+          mapped.push({
+            id: '' + item.id,
+            code: code,
+            name: item.name != null ? '' + item.name : translate('套餐'),
+            description: item.description != null && '' + item.description != '' ? '' + item.description : translate('会员专属权益'),
+            priceText: fmtMoney(item.price),
+            periodDays: item.periodDays != null ? item.periodDays : 30,
+            features: this.featureList(item.features),
+            current: currentCode != '' && currentCode == code,
+          })
+        }
+        this.plans = mapped
+        if (this.selectedPlan == '' && mapped.length > 0) {
+          var pick = mapped[0].code
+          for (var j = 0; j < mapped.length; j++) {
+            if (mapped[j].current) pick = mapped[j].code
+          }
+          this.selectedPlan = pick
+        }
+      } catch (e) {
+        this.plans = []
+      }
+      this.plansLoaded = true
+      this.buildChannels()
+    },
+    async loadSummary() {
+      try {
+        this.summary = await billingSummary()
+      } catch (e) {
+        this.summary = null
+      }
+    },
+    featureList(source: any): string[] {
+      const out: string[] = []
+      if (source == null || !Array.isArray(source)) return out
+      const list: any[] = source
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] != null && '' + list[i] != '') out.push('' + list[i])
+      }
+      return out
+    },
+    currentAmount(): number {
+      var value = parseFloat(this.customAmount)
+      if (!isNaN(value) && value > 0) return value
+      return this.amount
+    },
+    amountText(): string {
+      return fmtMoney(this.currentAmount())
+    },
+    selectedPlanPriceText(): string {
+      for (var i = 0; i < this.plans.length; i++) {
+        if (this.plans[i].code == this.selectedPlan) return this.plans[i].priceText
+      }
+      return '0.00'
+    },
+    channelLabel(channel: string): string {
+      if (channel == 'wechat') return translate('微信支付')
+      if (channel == 'alipay') return translate('支付宝')
+      if (channel == 'wallet') return translate('余额支付')
+      if (channel == 'manual') return translate('线下支付')
+      if (channel == 'free') return translate('免费')
+      return channel == '' ? '-' : channel
+    },
+    async recharge() {
+      if (this.paying) return
+      const amount = this.currentAmount()
+      if (amount <= 0) {
+        toast(translate('请输入正确的充值金额'))
+        return
+      }
+      if (!this.agreed) {
+        toast(translate('请先阅读并同意《充值协议》'))
+        return
+      }
+      this.paying = true
+      this.intent = null
+      try {
+        const channel = this.channel == 'wallet' ? 'wechat' : this.channel
+        const order = await createOrder({ kind: 'recharge', amount: amount, channel: channel })
+        this.orderId = order != null && order.orderNo != null ? '' + order.orderNo : ''
+        this.orderAmount = order != null && order.amount != null ? parseFloat('' + order.amount) : 0
+        await this.loadIntent(order != null && order.id != null ? '' + order.id : '')
+      } catch (err) {
+        toast((err as Error).message)
+      } finally {
+        this.paying = false
+      }
+    },
+    async buyPlan() {
+      if (this.paying) return
+      if (this.selectedPlan == '') {
+        toast(translate('请先选择套餐'))
+        return
+      }
+      if (!this.agreed) {
+        toast(translate('请先阅读并同意《充值协议》'))
+        return
+      }
+      this.paying = true
+      this.intent = null
+      try {
+        const order = await createOrder({ kind: 'subscription', planCode: this.selectedPlan, channel: this.channel })
+        this.orderId = order != null && order.orderNo != null ? '' + order.orderNo : ''
+        this.orderAmount = order != null && order.amount != null ? parseFloat('' + order.amount) : 0
+        if (order != null && '' + order.status == 'paid') {
+          toast(translate('会员已开通'))
+          await this.loadSummary()
+          this.buildChannels()
+          return
+        }
+        await this.loadIntent(order != null && order.id != null ? '' + order.id : '')
+      } catch (err) {
+        toast((err as Error).message)
+      } finally {
+        this.paying = false
+      }
+    },
+    async loadIntent(id: string) {
+      if (id == '') {
+        this.intent = { enabled: false, orderNo: this.orderId, amount: 0, channel: this.channel }
+        return
+      }
+      try {
+        const data = await payIntent(id)
+        this.intent = data == null ? { enabled: false, orderNo: this.orderId, amount: 0, channel: this.channel } : data
+        if (this.intent.enabled === false) toast(this.intentHint())
+      } catch (err) {
+        toast((err as Error).message)
+      }
+    },
+    async doRedeem() {
+      if (this.redeeming) return
+      const code = this.code.trim()
+      if (code == '') {
+        toast(translate('请输入兑换码'))
+        return
+      }
+      this.redeeming = true
+      this.redeemResult = ''
+      try {
+        const data = await redeemApi(code)
+        var text = translate('兑换成功')
+        if (data != null) {
+          if (data.planName != null && '' + data.planName != '') {
+            text = translate('兑换成功，已开通 ') + data.planName
+            if (data.days != null) text += ' ' + data.days + ' ' + translate('天')
+          } else if (data.amount != null) {
+            text = translate('兑换成功，已到账 ¥') + fmtMoney(data.amount)
+          }
+          if (data.balance != null) text += translate('，当前余额 ¥') + fmtMoney(data.balance)
+        }
+        this.redeemResult = text
+        this.code = ''
+        await this.loadSummary()
+        this.buildChannels()
+      } catch (err) {
+        toast((err as Error).message)
+      } finally {
+        this.redeeming = false
+      }
+    },
+    intentChannel(): string {
+      if (this.intent == null || this.intent.channel == null) return ''
+      return '' + this.intent.channel
+    },
+    intentAmountText(): string {
+      if (this.intent != null && this.intent.amount != null) {
+        const amount = parseFloat('' + this.intent.amount)
+        if (!isNaN(amount)) return fmtMoney(amount)
+      }
+      return fmtMoney(this.orderAmount)
+    },
+    intentOrderNo(): string {
+      if (this.intent == null) return this.orderId
+      if (this.intent.orderNo == null || '' + this.intent.orderNo == '') return this.orderId
+      return '' + this.intent.orderNo
+    },
+    qrSrc(): string {
+      if (this.intent == null || this.intent.qrCode == null) return ''
+      return fileUrl(this.intent.qrCode)
+    },
+    payUrl(): string {
+      if (this.intent == null || this.intent.payUrl == null) return ''
+      return '' + this.intent.payUrl
+    },
+    intentHint(): string {
+      if (this.intent == null) return ''
+      if (this.intent.enabled === false) {
+        if (this.intent.remark != null && '' + this.intent.remark != '') return '' + this.intent.remark
+        return translate('当前支付通道未开通，请联系站点管理员或使用兑换码')
+      }
+      if (this.qrSrc() != '') {
+        return this.intentChannel() == 'alipay' ? translate('请使用支付宝扫码支付') : translate('请使用微信扫码支付')
+      }
+      if (this.payUrl() != '') return translate('已生成支付链接，可复制后在浏览器打开完成支付')
+      return translate('订单已提交，请完成支付后点击“我已完成支付”')
+    },
+    async checkPaid() {
+      if (this.checking || this.intent == null) return
+      this.checking = true
+      try {
+        const res = await fetchOrders(1, 20, '')
+        const list: any[] = res != null && res.list != null ? res.list : []
+        const target = this.intent.orderId != null ? '' + this.intent.orderId : ''
+        var paid = false
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].id != null && ('' + list[i].id) == target && ('' + list[i].status) == 'paid') paid = true
+        }
+        if (paid) {
+          this.intent = null
+          toast(translate('支付成功，权益已到账'))
+          await this.loadSummary()
+          this.buildChannels()
+        } else {
+          toast(translate('暂未查到支付结果，请稍后再试'))
+        }
+      } catch (err) {
+        toast((err as Error).message)
+      } finally {
+        this.checking = false
+      }
+    },
+    copyPayUrl() {
+      const url = this.payUrl()
+      if (url == '') return
+      uni.setClipboardData({ data: url })
+      toast(translate('支付链接已复制，请在浏览器打开'))
+    },
+    openAgreement() {
+      uni.navigateTo({ url: '/pages/agreement/index?key=payment' })
+    },
+    goPath(path: string) {
+      go(path)
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 32rpx 32rpx 64rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.wallet {
+  padding: 40rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.wallet-label {
+  color: #ffffff;
+  font-size: 22rpx;
+}
+
+.wallet-plan {
+  margin-top: 8rpx;
+  color: #ffffff;
+  font-size: 22rpx;
+}
+
+.wallet-value {
+  margin-top: 16rpx;
+  color: #ffffff;
+  font-size: 60rpx;
+  font-weight: bold;
+}
+
+.wallet-row {
+  margin-top: 28rpx;
+  flex-direction: row;
+}
+
+.wallet-meta {
+  margin-right: 32rpx;
+  color: #ffffff;
+  font-size: 20rpx;
+}
+
+.switch {
+  margin-top: 28rpx;
+  flex-direction: row;
+  padding: 8rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-line, #e7ebf2);
+}
+
+.switch-item {
+  flex: 1;
+  height: 72rpx;
+  border-radius: 20rpx;
+  align-items: center;
+  justify-content: center;
+}
+
+.switch-active {
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.switch-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.switch-text-active {
+  color: var(--cs-accent, #2f6bff);
+  font-weight: bold;
+}
+
+.card {
+  margin-top: 24rpx;
+  padding: 32rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.label {
+  margin-top: 24rpx;
+  margin-bottom: 14rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.amounts {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.amount {
+  width: 23%;
+  margin-right: 2%;
+  margin-bottom: 16rpx;
+  height: 92rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  align-items: center;
+  justify-content: center;
+}
+
+.amount-active {
+  border-color: var(--cs-accent, #2f6bff);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.amount-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 26rpx;
+}
+
+.amount-text-active {
+  color: var(--cs-accent, #2f6bff);
+  font-weight: bold;
+}
+
+.input {
+  height: 88rpx;
+  padding: 0 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.channels {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.channel {
+  margin-right: 16rpx;
+  margin-bottom: 16rpx;
+  padding: 18rpx 32rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+}
+
+.channel-active {
+  border-color: var(--cs-accent, #2f6bff);
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.channel-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.channel-text-active {
+  color: var(--cs-accent, #2f6bff);
+  font-weight: bold;
+}
+
+.payable {
+  margin-top: 32rpx;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.payable-label {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.payable-value {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 40rpx;
+  font-weight: bold;
+}
+
+.agree-row {
+  margin-top: 32rpx;
+  flex-direction: row;
+  align-items: center;
+}
+
+.check {
+  width: 34rpx;
+  height: 34rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  align-items: center;
+  justify-content: center;
+}
+
+.check-on {
+  background-color: var(--cs-accent, #2f6bff);
+  border-color: var(--cs-accent, #2f6bff);
+}
+
+.check-mark {
+  color: #ffffff;
+  font-size: 20rpx;
+}
+
+.agree-text {
+  margin-left: 14rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.agree-link {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 22rpx;
+}
+
+.submit {
+  margin-top: 32rpx;
+  height: 88rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+  justify-content: center;
+}
+
+.submit-disabled {
+  opacity: 0.6;
+}
+
+.submit-text {
+  color: #ffffff;
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.hint {
+  margin-top: 18rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+  line-height: 32rpx;
+}
+
+.plans {
+  margin-top: 24rpx;
+}
+
+.empty {
+  padding: 48rpx 0;
+  align-items: center;
+}
+
+.empty-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+/* 空态容器内的转圈与文案间距。 */
+.empty-gap {
+  margin-top: 16rpx;
+}
+
+.plan {
+  margin-bottom: 20rpx;
+  padding: 32rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: #ffffff;
+}
+
+.plan-active {
+  border-color: var(--cs-accent, #2f6bff);
+}
+
+.plan-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.plan-name-row {
+  flex-direction: row;
+  align-items: center;
+}
+
+.plan-name {
+  color: var(--cs-text, #1c2837);
+  font-size: 30rpx;
+  font-weight: bold;
+}
+
+.current-tag {
+  margin-left: 16rpx;
+  padding: 4rpx 16rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  color: #ffffff;
+  font-size: 18rpx;
+}
+
+.plan-price {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 36rpx;
+  font-weight: bold;
+}
+
+.plan-desc {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 34rpx;
+}
+
+.plan-period {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.plan-features {
+  margin-top: 12rpx;
+}
+
+.plan-feature {
+  margin-top: 8rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.redeem-result {
+  margin-top: 24rpx;
+  padding: 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.redeem-text {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+  line-height: 38rpx;
+}
+
+.row-between {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.section-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.intent-status {
+  color: var(--cs-text, #1c2837);
+  font-size: 22rpx;
+}
+
+.intent-row {
+  margin-top: 16rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.intent-key {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.intent-text {
+  color: var(--cs-text, #1c2837);
+  font-size: 22rpx;
+}
+
+.intent-amount {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 26rpx;
+  font-weight: bold;
+}
+
+.qr {
+  margin-top: 24rpx;
+  width: 320rpx;
+  height: 320rpx;
+  align-self: center;
+}
+
+.pay-actions {
+  margin-top: 24rpx;
+  flex-direction: row;
+}
+
+.pay-btn {
+  margin-right: 16rpx;
+  padding: 18rpx 28rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.ghost {
+  background-color: var(--cs-line, #e7ebf2);
+}
+
+.pay-btn-text {
+  color: #ffffff;
+  font-size: 22rpx;
+  font-weight: bold;
+}
+
+.ghost-text {
+  color: var(--cs-muted, #7a8796);
+}
+
+.section {
+  margin-top: 24rpx;
+  padding: 8rpx 36rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.link-row {
+  height: 96rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom-width: 2rpx;
+  border-bottom-style: solid;
+  border-bottom-color: var(--cs-line, #e7ebf2);
+}
+
+.link-label {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.link-arrow {
+  color: var(--cs-muted, #7a8796);
+  font-size: 32rpx;
+}
+</style>

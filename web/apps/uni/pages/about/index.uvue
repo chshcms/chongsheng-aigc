@@ -1,0 +1,319 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="关于我们" />
+    <view class="hero">
+      <view class="logo"><text class="logo-text">CS</text></view>
+      <text class="hero-title">{{ siteName() }}</text>
+      <text class="hero-sub">{{ siteDesc() }}</text>
+      <text class="version">v0.1.0</text>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('我们做什么') }}</text>
+      <text class="body">{{ tr('我们提供一站式 AI 内容创作能力，覆盖对话写作、图片生成、视频生成、音乐创作与语音合成，帮助个人与团队更高效地完成内容生产。') }}</text>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('我们坚持') }}</text>
+      <view class="item">
+        <text class="item-title">{{ tr('合规与安全') }}</text>
+        <text class="item-desc">{{ tr('严格遵守法律法规，对生成内容进行必要的安全约束。') }}</text>
+      </view>
+      <view class="item">
+        <text class="item-title">{{ tr('简单好用') }}</text>
+        <text class="item-desc">{{ tr('把复杂能力封装成简单流程，让每个人都能上手创作。') }}</text>
+      </view>
+      <view class="item">
+        <text class="item-title">{{ tr('持续进化') }}</text>
+        <text class="item-desc">{{ tr('持续接入优质模型与工具，保持能力与体验的更新。') }}</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('服务能力') }}</text>
+      <view class="tags">
+        <text class="tag">{{ tr('AI 对话') }}</text>
+        <text class="tag">{{ tr('AI 绘画') }}</text>
+        <text class="tag">{{ tr('AI 视频') }}</text>
+        <text class="tag">{{ tr('AI 音乐') }}</text>
+        <text class="tag">{{ tr('AI 语音') }}</text>
+        <text class="tag">{{ tr('数字人') }}</text>
+        <text class="tag">{{ tr('智能体') }}</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('站点信息') }}</text>
+      <view class="info-row">
+        <text class="info-label">{{ tr('平台名称') }}</text>
+        <text class="info-value">{{ siteName() }}</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">{{ tr('平台简介') }}</text>
+        <text class="info-value">{{ siteDesc() }}</text>
+      </view>
+      <view v-if="icpFiling != ''" class="info-row">
+        <text class="info-label">{{ tr('ICP 备案') }}</text>
+        <text class="info-value">{{ icpFiling }}</text>
+      </view>
+      <view v-if="policeFiling != ''" class="info-row">
+        <text class="info-label">{{ tr('公安备案') }}</text>
+        <text class="info-value">{{ policeFiling }}</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <text class="section-title">{{ tr('相关条款') }}</text>
+      <view class="link-row" @click="goPath('/pages/agreement/index?key=terms')">
+        <text class="link-label">{{ tr('用户协议') }}</text><text class="link-arrow">›</text>
+      </view>
+      <view class="link-row" @click="goPath('/pages/agreement/index?key=privacy')">
+        <text class="link-label">{{ tr('隐私政策') }}</text><text class="link-arrow">›</text>
+      </view>
+      <view class="link-row" @click="goPath('/pages/agreement/index?key=payment')">
+        <text class="link-label">{{ tr('充值协议') }}</text><text class="link-arrow">›</text>
+      </view>
+      <view class="link-row link-last" @click="goPath('/pages/contact/index')">
+        <text class="link-label">{{ tr('联系我们') }}</text><text class="link-arrow">›</text>
+      </view>
+    </view>
+
+    <view class="footer">
+      <text class="footer-text">© {{year}} {{ siteName() }}. All rights reserved.</text>
+    </view>
+  </view>
+</template>
+
+<script>
+import { fetchSite } from '../../utils/api.uts'
+import { go } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+export default {
+  data() {
+    return {
+	  year: new Date().getFullYear(),
+      site: null as any,
+      icpFiling: '',
+      policeFiling: '',
+    }
+  },
+  onLoad() {
+    this.load()
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    siteName(): string {
+      if (this.site == null) return translate('崇胜AIGC')
+      const title = this.site.title || this.site.name
+      return title != null && '' + title != '' ? '' + title : translate('崇胜AIGC')
+    },
+    siteDesc(): string {
+      if (this.site == null || this.site.description == null || '' + this.site.description == '') {
+        return translate('一站式 AI 内容创作平台')
+      }
+      return '' + this.site.description
+    },
+    async load() {
+      try {
+        this.site = await fetchSite()
+      } catch (e) {
+        this.site = null
+      }
+      this.icpFiling = this.site != null && this.site.icpFiling != null ? ('' + this.site.icpFiling).trim() : ''
+      this.policeFiling = this.site != null && this.site.policeFiling != null ? ('' + this.site.policeFiling).trim() : ''
+    },
+    goPath(path: string) {
+      go(path)
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 32rpx 32rpx 64rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.hero {
+  padding: 52rpx 40rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+}
+
+.logo {
+  width: 104rpx;
+  height: 104rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  align-items: center;
+  justify-content: center;
+}
+
+.logo-text {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 34rpx;
+  font-weight: bold;
+}
+
+.hero-title {
+  margin-top: 28rpx;
+  color: #ffffff;
+  font-size: 38rpx;
+  font-weight: bold;
+}
+
+.hero-sub {
+  margin-top: 16rpx;
+  color: #ffffff;
+  opacity: 0.8;
+  font-size: 22rpx;
+  line-height: 36rpx;
+  text-align: center;
+}
+
+.version {
+  margin-top: 24rpx;
+  padding: 8rpx 20rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  color: var(--cs-accent, #2f6bff);
+  font-size: 18rpx;
+}
+
+.card {
+  margin-top: 24rpx;
+  padding: 32rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.section-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.body {
+  margin-top: 18rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+  line-height: 42rpx;
+}
+
+.item {
+  margin-top: 24rpx;
+  padding: 22rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.item-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  font-weight: bold;
+}
+
+.item-desc {
+  margin-top: 8rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.tags {
+  margin-top: 20rpx;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.tag {
+  margin-right: 16rpx;
+  margin-bottom: 16rpx;
+  padding: 12rpx 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+  color: var(--cs-accent, #2f6bff);
+  font-size: 20rpx;
+}
+
+.info-row {
+  margin-top: 20rpx;
+  padding: 20rpx 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.info-label {
+  width: 140rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.info-value {
+  flex: 1;
+  color: var(--cs-text, #1c2837);
+  font-size: 22rpx;
+  line-height: 36rpx;
+  text-align: right;
+}
+
+.link-row {
+  height: 92rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom-width: 2rpx;
+  border-bottom-style: solid;
+  border-bottom-color: var(--cs-line, #e7ebf2);
+}
+
+.link-last {
+  border-bottom-width: 0;
+}
+
+.link-label {
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+}
+
+.link-arrow {
+  color: var(--cs-muted, #7a8796);
+  font-size: 32rpx;
+}
+
+.footer {
+  padding: 48rpx 0 12rpx;
+  align-items: center;
+}
+
+.footer-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+  text-align: center;
+}
+
+.footer-line {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+  text-align: center;
+}
+</style>

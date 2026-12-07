@@ -1,0 +1,450 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="消息通知" />
+    <view class="head">
+      <view class="head-main">
+        <text class="title">{{ tr('消息通知') }}</text>
+        <text class="sub">{{ unread > 0 ? (unread + ' ' + tr('条未读')) : tr('暂无未读消息') }}</text>
+      </view>
+      <view :class="['read-all', unread > 0 ? 'read-all-on' : '']" @click="readAll">
+        <text :class="['read-all-text', unread > 0 ? 'read-all-text-on' : '']">{{ tr('全部已读') }}</text>
+      </view>
+    </view>
+
+    <view class="filters">
+      <view v-for="item in kinds" :key="item.value" :class="['chip', kind === item.value ? 'chip-active' : '']" @click="changeKind(item.value)">
+        <text :class="['chip-text', kind === item.value ? 'chip-text-active' : '']">{{ item.label }}</text>
+      </view>
+    </view>
+
+    <view v-if="loading && list.length === 0" class="empty">
+      <view class="deco-spinner"></view>
+      <text class="empty-text empty-gap">{{ tr('加载中…') }}</text>
+    </view>
+    <view v-else-if="visible.length === 0" class="empty">
+      <text class="empty-text">{{ kind === '' ? tr('暂无通知') : tr('该分类暂无通知') }}</text>
+    </view>
+
+    <view v-else>
+      <view v-for="item in visible" :key="item.id" :class="['card', item.read ? '' : 'card-unread']" hover-class="row-hover" @click="toggle(item)">
+        <view class="row">
+          <view :class="['dot', item.read ? 'dot-read' : '']"></view>
+          <view class="content">
+            <view class="tag-row">
+              <view class="tag"><text class="tag-text">{{ item.kindLabel }}</text></view>
+              <view v-if="item.pinned" class="tag"><text class="tag-text">{{ tr('置顶') }}</text></view>
+              <view v-if="item.important" class="tag tag-warn"><text class="tag-text tag-warn-text">{{ tr('重要') }}</text></view>
+            </view>
+            <text :class="['notice-title', item.read ? 'notice-title-read' : '']">{{ item.title }}</text>
+            <text class="time">{{ item.time }}</text>
+            <view :class="['body', item.expanded ? '' : 'body-clamp']">
+              <text v-for="(line, index) in item.lines" :key="index" class="body-line">{{ line }}</text>
+            </view>
+            <view class="foot">
+              <text v-if="item.long" class="expand">{{ item.expanded ? tr('收起') : tr('展开') }}</text>
+              <text v-if="item.read" class="read-flag">{{ tr('已读') }}</text>
+            </view>
+          </view>
+        </view>
+      </view>
+
+      <view v-if="hasMore" class="more" @click="loadMore">
+        <view v-if="loading" class="deco-spinner-sm"></view>
+        <text class="more-text">{{ loading ? tr('加载中…') : tr('加载更多') }}</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { notices as fetchNotices, readNotice, readAllNotices } from '../../utils/api.uts'
+import { getToken } from '../../utils/storage.uts'
+import { fmtTime, toast } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+export default {
+  data() {
+    return {
+      loading: false,
+      page: 1,
+      pageSize: 20,
+      total: 0,
+      hasMore: false,
+      unread: 0,
+      list: [] as any[],
+      visible: [] as any[],
+      kind: '',
+      kinds: [
+        { value: '', label: translate('全部') },
+        { value: 'notice', label: translate('公告') },
+        { value: 'activity', label: translate('活动') },
+        { value: 'system', label: translate('系统') },
+      ],
+    }
+  },
+  onLoad() {
+    if (getToken() == '') {
+      toast(translate('请先登录'))
+      uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/notices/index') })
+      return
+    }
+    this.load(true)
+  },
+  async onPullDownRefresh() {
+    try {
+      await this.load(true)
+    } finally {
+      uni.stopPullDownRefresh()
+    }
+  },
+  onReachBottom() {
+    if (!this.hasMore || this.loading) return
+    this.load(false)
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    async load(reset: boolean) {
+      if (reset) {
+        this.page = 1
+        this.list = []
+        this.visible = []
+      }
+      this.loading = true
+      try {
+        const res = await fetchNotices(this.page, this.pageSize)
+        const source: any[] = res != null && res.list != null ? res.list : []
+        const mapped: any[] = []
+        for (var i = 0; i < source.length; i++) {
+          const item = source[i]
+          const content = item.content != null ? '' + item.content : ''
+          const rawKind = item.kind != null ? '' + item.kind : ''
+          mapped.push({
+            id: '' + item.id,
+            title: item.title != null ? '' + item.title : translate('通知'),
+            content: content,
+            lines: this.splitLines(content),
+            long: content.length > 60,
+            kind: rawKind,
+            kindLabel: this.kindLabel(rawKind),
+            important: item.level != null && '' + item.level == 'warning',
+            pinned: item.pinned === true,
+            read: item.read === true,
+            time: fmtTime(item.publishedAt != null ? '' + item.publishedAt : (item.createdAt != null ? '' + item.createdAt : '')),
+            expanded: false,
+          })
+        }
+        this.list = reset ? mapped : this.list.concat(mapped)
+        this.total = res != null && res.total != null ? res.total : this.list.length
+        this.unread = res != null && res.unreadCount != null ? res.unreadCount : 0
+        this.hasMore = this.list.length < this.total
+        if (this.hasMore) this.page = this.page + 1
+      } catch (e) {
+        if (reset) this.list = []
+        this.hasMore = false
+      } finally {
+        this.loading = false
+        this.applyFilter()
+      }
+    },
+    // 正文按换行拆行渲染（uvue 不支持 v-html / 多行文本）。
+    splitLines(text: string): string[] {
+      if (text == '') return [''] as string[]
+      const parts = text.split('\n')
+      const result: string[] = []
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].trim() != '') result.push(parts[i])
+      }
+      if (result.length == 0) result.push('')
+      return result
+    },
+    kindLabel(kind: string): string {
+      if (kind == 'activity') return translate('活动')
+      if (kind == 'system') return translate('系统')
+      return translate('公告')
+    },
+    applyFilter() {
+      if (this.kind == '') {
+        this.visible = this.list
+        return
+      }
+      const result: any[] = []
+      for (var i = 0; i < this.list.length; i++) {
+        if (this.list[i].kind == this.kind) result.push(this.list[i])
+      }
+      this.visible = result
+    },
+    changeKind(value: string) {
+      if (this.kind == value) return
+      this.kind = value
+      this.applyFilter()
+    },
+    loadMore() {
+      if (this.loading) return
+      this.load(false)
+    },
+    toggle(item: any) {
+      item.expanded = !item.expanded
+      if (!item.read) this.markRead(item)
+    },
+    async markRead(item: any) {
+      try {
+        const res = await readNotice(item.id)
+        item.read = true
+        if (res != null && res.unreadCount != null) {
+          this.unread = res.unreadCount
+        } else if (this.unread > 0) {
+          this.unread = this.unread - 1
+        }
+      } catch (e) {
+        // 已读回执失败不阻断阅读
+      }
+    },
+    async readAll() {
+      if (this.unread == 0) return
+      try {
+        await readAllNotices()
+        for (var i = 0; i < this.list.length; i++) this.list[i].read = true
+        this.unread = 0
+        toast(translate('已全部标记为已读'))
+      } catch (err) {
+        toast((err as Error).message)
+      }
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 32rpx 32rpx 64rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.head {
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 8rpx 4rpx 24rpx;
+}
+
+.head-main {
+  flex: 1;
+}
+
+.title {
+  color: var(--cs-text, #1c2837);
+  font-size: 44rpx;
+  font-weight: bold;
+}
+
+.sub {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.read-all {
+  padding: 14rpx 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-line, #e7ebf2);
+}
+
+.read-all-on {
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.read-all-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.read-all-text-on {
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.filters {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.chip {
+  margin-right: 16rpx;
+  margin-bottom: 16rpx;
+  padding: 14rpx 28rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.chip-active {
+  border-color: var(--cs-accent, #2f6bff);
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.chip-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.chip-text-active {
+  color: #ffffff;
+  font-weight: bold;
+}
+
+.empty {
+  padding: 120rpx 0;
+  align-items: center;
+}
+
+.empty-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+/* 空态容器内的转圈与文案间距。 */
+.empty-gap {
+  margin-top: 16rpx;
+}
+
+.card {
+  margin-bottom: 20rpx;
+  padding: 30rpx;
+  border-radius: 32rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.row-hover {
+  opacity: 0.6;
+}
+
+.card-unread {
+  border-left-width: 6rpx;
+  border-left-style: solid;
+  border-left-color: var(--cs-accent, #2f6bff);
+}
+
+.row {
+  flex-direction: row;
+}
+
+.dot {
+  width: 14rpx;
+  height: 14rpx;
+  margin-top: 14rpx;
+  margin-right: 18rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.dot-read {
+  background-color: var(--cs-line, #e7ebf2);
+}
+
+.content {
+  flex: 1;
+}
+
+.tag-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.tag {
+  margin-right: 12rpx;
+  margin-bottom: 12rpx;
+  padding: 4rpx 14rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.tag-warn {
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.tag-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 18rpx;
+}
+
+.tag-warn-text {
+  color: var(--cs-accent, #2f6bff);
+}
+
+.notice-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.notice-title-read {
+  color: var(--cs-muted, #7a8796);
+  font-weight: normal;
+}
+
+.time {
+  margin-top: 10rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.body {
+  margin-top: 16rpx;
+}
+
+.body-clamp {
+  max-height: 84rpx;
+  overflow: hidden;
+}
+
+.body-line {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+  line-height: 42rpx;
+}
+
+.foot {
+  margin-top: 12rpx;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.expand {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 20rpx;
+}
+
+.read-flag {
+  color: var(--cs-muted, #7a8796);
+  font-size: 20rpx;
+}
+
+.more {
+  margin-top: 12rpx;
+  padding: 24rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface, #ffffff);
+  align-items: center;
+  flex-direction: row;
+  justify-content: center;
+}
+
+.more-text {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+}
+</style>

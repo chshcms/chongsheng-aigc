@@ -1,0 +1,18 @@
+崇胜AIGC 已部署到命名空间 {{ .Release.Namespace }}。
+
+服务端：
+  kubectl -n {{ .Release.Namespace }} get deploy -l app.kubernetes.io/instance={{ .Release.Name }}
+  kubectl -n {{ .Release.Namespace }} logs -f deploy/{{ include "chongsheng.fullname" . }}-server
+
+集群内地址：
+  API: http://{{ include "chongsheng.fullname" . }}-server.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}/api
+  控制台: {{ if .Values.web.enabled }}http://{{ include "chongsheng.fullname" . }}-web.{{ .Release.Namespace }}.svc:{{ .Values.webService.port }}/{{ else }}未启用{{ end }}
+
+{{- if not .Values.ingress.enabled }}
+
+提示：Ingress 未启用。生产环境建议开启 ingress.enabled 并配置 TLS，
+并确保 SSE 关闭代理缓冲（模板已内置 nginx.ingress.kubernetes.io/proxy-buffering=off）。
+{{- end }}
+
+指标：/api/metrics（配置 metrics.token 后需在 Authorization 或 X-Metrics-Token 携带）。
+看板与告警规则见 deploy/observability/。

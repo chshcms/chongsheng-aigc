@@ -1,0 +1,519 @@
+<template>
+  <view class="page" :style="themeVarsStyle()">
+    <cs-navbar title="价格套餐" />
+    <view class="head">
+      <text class="title">{{ tr('价格套餐') }}</text>
+      <text class="sub">{{ tr('选择适合你的套餐，或按量使用余额') }}</text>
+    </view>
+
+    <view v-if="logged && summary != null && isIndependent()" class="summary">
+      <view class="summary-main">
+        <text class="summary-label">{{ tr('当前套餐') }}</text>
+        <text class="summary-plan">{{ currentPlan() }}</text>
+        <text class="summary-expire">{{ expireText() }}</text>
+      </view>
+      <view class="summary-wallet">
+        <text class="wallet-label">{{ tr('余额') }}</text>
+        <text class="wallet-value">¥{{ balanceText() }}</text>
+      </view>
+    </view>
+
+    <view v-if="!logged" class="login-card">
+      <text class="login-title">{{ tr('登录后查看套餐与用量') }}</text>
+      <view class="login-btn" hover-class="row-hover" @click="goLogin"><text class="login-btn-text">{{ tr('去登录') }}</text></view>
+    </view>
+
+    <view v-if="plans.length > 0" class="plans">
+      <view v-for="item in plans" :key="item.id" :class="['plan', item.current ? 'plan-current' : '']">
+        <view class="plan-head">
+          <text class="plan-name">{{ item.name }}</text>
+          <text v-if="item.current" class="current-tag">{{ tr('当前') }}</text>
+        </view>
+        <text class="plan-desc">{{ item.description }}</text>
+        <view class="price-row">
+          <text class="price">¥{{ item.priceText }}</text>
+          <text class="period">/ {{ item.periodDays }} {{ tr('天') }}</text>
+        </view>
+        <view v-if="item.quotas.length > 0" class="quotas">
+          <view v-for="(q, qi) in item.quotas" :key="qi" class="quota">
+            <text class="quota-label">{{ q.label }}</text>
+            <text class="quota-value">{{ q.value }}</text>
+          </view>
+        </view>
+        <view v-if="item.features.length > 0" class="features">
+          <text v-for="(f, fi) in item.features" :key="fi" class="feature">· {{ f }}</text>
+        </view>
+        <view class="buy" hover-class="row-hover" @click="buy(item)">
+          <text class="buy-text">{{ item.current ? tr('续费套餐') : tr('开通套餐') }}</text>
+        </view>
+      </view>
+    </view>
+
+    <view v-else-if="loading" class="empty">
+      <text class="empty-text">{{ tr('加载中…') }}</text>
+    </view>
+
+    <view v-else class="empty">
+      <text class="empty-text">{{ tr('站点暂未配置套餐') }}</text>
+    </view>
+
+    <view class="section">
+      <text class="section-title">{{ tr('其他方式') }}</text>
+      <view class="link-row" hover-class="row-hover" @click="goPath('/pages/recharge/index')">
+        <text class="link-label">{{ tr('余额充值') }}</text><text class="link-arrow">›</text>
+      </view>
+      <view class="link-row" hover-class="row-hover" @click="requireAndGo('/pages/orders/index')">
+        <text class="link-label">{{ tr('我的订单') }}</text><text class="link-arrow">›</text>
+      </view>
+      <view class="link-row" hover-class="row-hover" @click="requireAndGo('/pages/ledger/index')">
+        <text class="link-label">{{ tr('账单流水') }}</text><text class="link-arrow">›</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script>
+import { billingSummary, billingPlans } from '../../utils/api.uts'
+import { getToken } from '../../utils/storage.uts'
+import { go, money, fmtTime, toast } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+
+export default {
+  data() {
+    return {
+      logged: false,
+      loading: false,
+      mode: '',
+      summary: null as any,
+      plans: [] as any[],
+    }
+  },
+  onShow() {
+    this.logged = getToken() != ''
+    this.load()
+  },
+  async onPullDownRefresh() {
+    try {
+      this.logged = getToken() != ''
+      await this.load()
+    } finally {
+      uni.stopPullDownRefresh()
+    }
+  },
+  methods: {
+    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+    themeVarsStyle(): any {
+      return withThemeVars({})
+    },
+    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+    tr(text: string): string {
+      return translate(text)
+    },
+    isIndependent(): boolean {
+      return this.mode == 'independent'
+    },
+    currentPlan(): string {
+      if (this.summary == null || this.summary.subscription == null) return translate('未开通')
+      const plan = this.summary.subscription
+      return plan.planName != null && '' + plan.planName != '' ? '' + plan.planName : translate('未开通')
+    },
+    expireText(): string {
+      if (this.summary == null || this.summary.subscription == null) return translate('按量使用余额')
+      const plan = this.summary.subscription
+      if (plan.expireAt != null && '' + plan.expireAt != '') return translate('到期时间 ') + fmtTime('' + plan.expireAt)
+      return translate('长期有效')
+    },
+    balanceText(): string {
+      if (this.summary == null || this.summary.wallet == null) return '0.00'
+      return money(this.summary.wallet.balance)
+    },
+    async load() {
+      this.loading = true
+      try {
+        if (this.logged) {
+          try {
+            this.summary = await billingSummary()
+            this.mode = this.summary != null && this.summary.mode != null ? '' + this.summary.mode : ''
+          } catch (e) {
+            this.summary = null
+            this.mode = ''
+          }
+        }
+        this.plans = await this.buildPlans()
+      } catch (e) {
+        this.plans = []
+      } finally {
+        this.loading = false
+      }
+    },
+    async buildPlans(): Promise<any[]> {
+      const data = await billingPlans()
+      const raw: any[] = Array.isArray(data) ? data : []
+      // 与 PC Pricing.vue 一致：下架（disabled）套餐不展示、不可下单。
+      const list: any[] = raw.filter((row) => (row != null && row.status != null ? '' + row.status : '') != 'disabled')
+      var currentCode = ''
+      if (this.summary != null && this.summary.mode != null && '' + this.summary.mode == 'independent' && this.summary.subscription != null && this.summary.subscription.planCode != null) {
+        currentCode = '' + this.summary.subscription.planCode
+      }
+      const result: any[] = []
+      for (var i = 0; i < list.length; i++) {
+        const item = list[i]
+        const code = item.code != null ? '' + item.code : ''
+        const features: string[] = []
+        if (item.features != null && Array.isArray(item.features)) {
+          const source: string[] = item.features
+          for (var j = 0; j < source.length; j++) features.push('' + source[j])
+        }
+        result.push({
+          id: '' + item.id,
+          code: code,
+          name: item.name != null ? '' + item.name : translate('套餐'),
+          description: item.description != null && '' + item.description != '' ? '' + item.description : translate('解锁完整创作能力'),
+          priceText: money(item.price),
+          periodDays: item.periodDays != null ? item.periodDays : 30,
+          quotas: this.quotaList(item.quota),
+          features: features,
+          current: currentCode != '' && currentCode == code,
+        })
+      }
+      return result
+    },
+    quotaList(quota: any): any[] {
+      const out: any[] = []
+      if (quota == null) return out
+      if (Array.isArray(quota)) {
+        const list: any[] = quota
+        for (var i = 0; i < list.length; i++) {
+          const q = list[i]
+          const capability = q.capability != null ? '' + q.capability : ''
+          const limit = q.limit != null ? q.limit : 0
+          const unit = q.unit != null && '' + q.unit != '' ? '' + q.unit : this.quotaUnit(capability)
+          const text = this.amountText(limit)
+          out.push({ label: this.quotaLabel(capability), value: unit != '' ? text + ' ' + unit : text })
+        }
+        return out
+      }
+      const keys: string[] = Object.keys(quota)
+      for (var k = 0; k < keys.length; k++) {
+        const key = keys[k]
+        const limit = parseFloat('' + quota[key])
+        if (!(limit > 0)) continue
+        const text = this.amountText(limit)
+        const unit = this.quotaUnit(key)
+        out.push({ label: this.quotaLabel(key), value: unit != '' ? text + ' ' + unit : text })
+      }
+      return out
+    },
+    amountText(value: any): string {
+      const num = parseFloat('' + value)
+      if (isNaN(num)) return '0'
+      if (num == Math.floor(num)) return '' + num
+      return num.toFixed(2)
+    },
+    quotaLabel(capability: string): string {
+      if (capability == 'chat') return translate('对话额度')
+      if (capability == 'embedding') return translate('向量化')
+      if (capability == 'rerank') return translate('重排')
+      if (capability == 'image') return translate('图片')
+      if (capability == 'video') return translate('视频')
+      if (capability == 'audio') return translate('音频')
+      if (capability == 'tts') return translate('语音合成')
+      if (capability == 'asr') return translate('语音识别')
+      if (capability == 'music') return translate('音乐')
+      if (capability == 'moderation') return translate('内容审核')
+      if (capability == 'credit') return translate('积分')
+      return capability
+    },
+    quotaUnit(capability: string): string {
+      if (capability == 'chat' || capability == 'embedding' || capability == 'rerank') return translate('千 tokens')
+      if (capability == 'image') return translate('张')
+      if (capability == 'video' || capability == 'audio') return translate('秒')
+      if (capability == 'tts') return translate('千字符')
+      if (capability == 'asr') return translate('分钟')
+      if (capability == 'music') return translate('首')
+      if (capability == 'moderation') return translate('次')
+      return ''
+    },
+    buy(item: any) {
+      const target = '/pages/recharge/index?tab=plans&plan=' + encodeURIComponent(item.code)
+      if (getToken() == '') {
+        toast(translate('请先登录'))
+        uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(target) })
+        return
+      }
+      go(target)
+    },
+    requireAndGo(path: string) {
+      if (getToken() == '') {
+        toast(translate('请先登录'))
+        uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(path) })
+        return
+      }
+      go(path)
+    },
+    goPath(path: string) {
+      go(path)
+    },
+    goLogin() {
+      uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/pricing/index') })
+    },
+  },
+}
+</script>
+
+<style>
+.page {
+  min-height: 100vh;
+  padding: 32rpx 32rpx 64rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+
+.head {
+  padding: 8rpx 4rpx 28rpx;
+}
+
+.title {
+  color: var(--cs-text, #1c2837);
+  font-size: 44rpx;
+  font-weight: bold;
+}
+
+.sub {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.summary {
+  padding: 32rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.summary-label {
+  color: #ffffff;
+  font-size: 20rpx;
+}
+
+.summary-plan {
+  margin-top: 12rpx;
+  color: #ffffff;
+  font-size: 36rpx;
+  font-weight: bold;
+}
+
+.summary-expire {
+  margin-top: 8rpx;
+  color: #ffffff;
+  font-size: 20rpx;
+}
+
+.summary-wallet {
+  align-items: flex-end;
+}
+
+.wallet-label {
+  color: #ffffff;
+  font-size: 20rpx;
+}
+
+.wallet-value {
+  margin-top: 12rpx;
+  color: #ffffff;
+  font-size: 40rpx;
+  font-weight: bold;
+}
+
+.login-card {
+  padding: 36rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+  align-items: center;
+}
+
+.login-title {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.login-btn {
+  margin-top: 24rpx;
+  padding: 18rpx 44rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.login-btn-text {
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: bold;
+}
+
+.plans {
+  margin-top: 24rpx;
+}
+
+.plan {
+  margin-bottom: 24rpx;
+  padding: 36rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: #ffffff;
+}
+
+.plan-current {
+  border-color: var(--cs-accent, #2f6bff);
+}
+
+.plan-head {
+  flex-direction: row;
+  align-items: center;
+}
+
+.plan-name {
+  color: var(--cs-text, #1c2837);
+  font-size: 32rpx;
+  font-weight: bold;
+}
+
+.current-tag {
+  margin-left: 16rpx;
+  padding: 6rpx 16rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+  color: var(--cs-accent, #2f6bff);
+  font-size: 18rpx;
+}
+
+.plan-desc {
+  margin-top: 14rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.price-row {
+  margin-top: 24rpx;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.price {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 52rpx;
+  font-weight: bold;
+}
+
+.period {
+  margin-left: 10rpx;
+  margin-bottom: 8rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+
+.quotas {
+  margin-top: 24rpx;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.quota {
+  margin-right: 16rpx;
+  margin-bottom: 16rpx;
+  padding: 14rpx 22rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-surface-soft, #f7f9fc);
+}
+
+.quota-label {
+  color: var(--cs-muted, #7a8796);
+  font-size: 18rpx;
+}
+
+.quota-value {
+  margin-top: 6rpx;
+  color: var(--cs-text, #1c2837);
+  font-size: 22rpx;
+  font-weight: bold;
+}
+
+.features {
+  margin-top: 8rpx;
+}
+
+.feature {
+  margin-top: 12rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 36rpx;
+}
+
+.buy {
+  margin-top: 28rpx;
+  height: 84rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-accent, #2f6bff);
+  align-items: center;
+  justify-content: center;
+}
+
+.buy-text {
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: bold;
+}
+
+.empty {
+  padding: 80rpx 0;
+  align-items: center;
+}
+
+.empty-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+
+.section {
+  margin-top: 24rpx;
+  padding: 8rpx 36rpx;
+  border-radius: 32rpx;
+  background-color: var(--cs-surface, #ffffff);
+}
+
+.section-title {
+  padding-top: 28rpx;
+  color: var(--cs-text, #1c2837);
+  font-size: 28rpx;
+  font-weight: bold;
+}
+
+.link-row {
+  height: 92rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom-width: 2rpx;
+  border-bottom-style: solid;
+  border-bottom-color: var(--cs-line, #e7ebf2);
+}
+
+.link-label {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.link-arrow {
+  color: var(--cs-muted, #7a8796);
+  font-size: 32rpx;
+}
+
+.row-hover {
+  opacity: 0.6;
+}
+</style>

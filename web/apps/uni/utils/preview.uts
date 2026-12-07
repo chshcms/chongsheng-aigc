@@ -1,0 +1,11 @@
+// 后台装修画布内嵌预览（?embed=1）标记：
+// 预览只展示应用界面，不做登录判断，也不把 iframe 跳转到登录页。
+var embedPreview = false
+
+export function setEmbedPreview(on: boolean): void {
+  embedPreview = on
+}
+
+export function isEmbedPreview(): boolean {
+  return embedPreview
+}

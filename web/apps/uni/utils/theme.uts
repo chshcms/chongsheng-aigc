@@ -1,0 +1,188 @@
+// 全站设计令牌，与 web/apps/site/src/styles.css 保持一致，供内联 :style 与脚本集中引用。
+// uvue 的 <style> 不支持 CSS 变量，因此样式表内仍用字面值，但必须与这里的令牌取值相同。
+import { readString, writeString } from './storage.uts'
+import { getSchemeKey, schemeOf, isDarkColor } from './site-theme.uts'
+
+export const THEME = {
+  brand: '#2f6bff',
+  ink: '#1c2837',
+  muted: '#7a8796',
+  line: '#e7ebf2',
+  bg: '#f6f8fc',
+  surface: '#ffffff',
+  surfaceSoft: '#f7f9fc',
+  radius: '10px',
+  radiusCard: '16px',
+  // 语义色：成功/危险/警告，用于状态与金额正负，不属于品牌色偏差。
+  success: '#16a34a',
+  danger: '#ef4444',
+  warning: '#b97900',
+  warningText: '#8a5b00',
+  warningBg: '#fff6e5',
+  warningBorder: '#ffd48a',
+  // 品牌渐变起点：页面头图统一使用，属于全站一致的装饰色。
+  brandDeep: '#17306b',
+}
+
+export function themeColor(name: string): string {
+  if (name == 'brand') return THEME.brand
+  if (name == 'ink') return THEME.ink
+  if (name == 'muted') return THEME.muted
+  if (name == 'line') return THEME.line
+  if (name == 'bg') return THEME.bg
+  if (name == 'surface') return THEME.surface
+  if (name == 'surfaceSoft') return THEME.surfaceSoft
+  return ''
+}
+
+const ACCENT_KEY = 'cs-wap-accent'
+
+// 当前生效主色：WAP 配色风格优先，其次装修页面保存的主色，最后回退经典蓝。
+export function getAccent(): string {
+  const scheme: any = schemeOf(getSchemeKey())
+  if (scheme != null && scheme.accent != null && ('' + scheme.accent).trim() != '') {
+    return ('' + scheme.accent).trim()
+  }
+  const stored = readString(ACCENT_KEY)
+  if (stored != null && stored.trim() != '') return stored.trim()
+  return THEME.brand
+}
+
+// 装修页面加载后记录页面主色，供登录、充值等固定页面复用。
+export function setDecorAccent(value: string): void {
+  const text = value != null ? ('' + value).trim() : ''
+  if (text != '') writeString(ACCENT_KEY, text)
+  applyAccentCss()
+}
+
+// 按透明度把主色转成 rgba，用于浅色底与描边。
+export function accentAlpha(alpha: number, color: string): string {
+  const c = color != null ? ('' + color).trim() : ''
+  if (c.indexOf('#') != 0) return c
+  const hex = c.substring(1)
+  if (hex.length != 3 && hex.length != 6) return c
+  var r = 0
+  var g = 0
+  var b = 0
+  if (hex.length == 3) {
+    r = parseInt(hex.substring(0, 1) + hex.substring(0, 1), 16)
+    g = parseInt(hex.substring(1, 2) + hex.substring(1, 2), 16)
+    b = parseInt(hex.substring(2, 3) + hex.substring(2, 3), 16)
+  } else {
+    r = parseInt(hex.substring(0, 2), 16)
+    g = parseInt(hex.substring(2, 4), 16)
+    b = parseInt(hex.substring(4, 6), 16)
+  }
+  if (isNaN(r) || isNaN(g) || isNaN(b)) return c
+  return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')'
+}
+
+// 把主色写入全局 CSS 变量，H5 下所有使用 var(--cs-accent) 的样式自动跟随。
+export function applyAccentCss(): void {
+  // #ifdef H5
+  if (typeof document == 'undefined') return
+  const root: any = document.documentElement
+  if (root == null || root.style == null) return
+  const accent = getAccent()
+  root.style.setProperty('--cs-accent', accent)
+  root.style.setProperty('--cs-accent-soft', accentAlpha(0.10, accent))
+  root.style.setProperty('--cs-accent-line', accentAlpha(0.24, accent))
+
+  // 整体配色：随「配色风格」切换页面底色、卡片表面、正文与分割线，避免只换主色。
+  const scheme: any = schemeOf(getSchemeKey())
+  var bg = THEME.bg
+  var text = THEME.ink
+  if (scheme != null) {
+    const sbg = scheme.background != null ? ('' + scheme.background).trim() : ''
+    const stx = scheme.color != null ? ('' + scheme.color).trim() : ''
+    if (sbg != '') bg = sbg
+    if (stx != '') text = stx
+  }
+  const dark = isDarkColor(bg)
+  root.style.setProperty('--cs-bg', bg)
+  root.style.setProperty('--cs-text', text)
+  root.style.setProperty('--cs-muted', dark ? 'rgba(232, 238, 252, 0.62)' : THEME.muted)
+  root.style.setProperty('--cs-surface', dark ? '#141d2e' : THEME.surface)
+  root.style.setProperty('--cs-surface-soft', dark ? '#101a2b' : THEME.surfaceSoft)
+  root.style.setProperty('--cs-line', dark ? 'rgba(255, 255, 255, 0.14)' : THEME.line)
+  // #endif
+}
+
+// 小程序 / App 没有 :root，样式里的 var(--cs-*) 没有值可继承：
+// 把当前配色写成 CSS 变量合并到页面根节点样式上，页面内容与子组件都会跟随配色。
+// H5 由 applyAccentCss 写入 :root，这里保持原样返回，避免切换配色时行内变量过期。
+export function withThemeVars(style: any): any {
+  const out: any = style != null ? style : {}
+  // #ifndef H5
+  const accent = getAccent()
+  out['--cs-accent'] = accent
+  out['--cs-accent-soft'] = accentAlpha(0.10, accent)
+  out['--cs-accent-line'] = accentAlpha(0.24, accent)
+
+  const scheme: any = schemeOf(getSchemeKey())
+  var bg = THEME.bg
+  var text = THEME.ink
+  if (scheme != null) {
+    const sbg = scheme.background != null ? ('' + scheme.background).trim() : ''
+    const stx = scheme.color != null ? ('' + scheme.color).trim() : ''
+    if (sbg != '') bg = sbg
+    if (stx != '') text = stx
+  }
+  const dark = isDarkColor(bg)
+  out['--cs-bg'] = bg
+  out['--cs-text'] = text
+  out['--cs-muted'] = dark ? 'rgba(232, 238, 252, 0.62)' : THEME.muted
+  out['--cs-surface'] = dark ? '#141d2e' : THEME.surface
+  out['--cs-surface-soft'] = dark ? '#101a2b' : THEME.surfaceSoft
+  out['--cs-line'] = dark ? 'rgba(255, 255, 255, 0.14)' : THEME.line
+  // #endif
+  return out
+}
+
+// 当前配色风格下的导航栏底色：暗色风格用深色导航栏，其余风格保持白色。
+export function getNavigationBarColor(): string {
+  const scheme: any = schemeOf(getSchemeKey())
+  if (scheme != null) {
+    const bg = scheme.background != null ? ('' + scheme.background).trim() : ''
+    if (bg != '') return isDarkColor(bg) ? '#141d2e' : '#ffffff'
+  }
+  return '#ffffff'
+}
+
+// 当前配色风格下的页面底色：暗色风格为深色底，其余为浅色底。
+// 页面切换时窗口会先露出这层底色，必须与页面自身底色一致才不会闪白。
+export function getPageBackground(): string {
+  const scheme: any = schemeOf(getSchemeKey())
+  if (scheme != null) {
+    const bg = scheme.background != null ? ('' + scheme.background).trim() : ''
+    if (bg != '') return bg
+  }
+  return THEME.bg
+}
+
+// 同步原生导航栏 / 状态栏配色（小程序、App）。
+// 使用系统原生导航的页面由它决定整个标题栏颜色；自定义导航页面则用于状态栏背景与前景色。
+export function applyNavigationBarColor(background: string = ''): void {
+  // #ifndef H5
+  const text = background != null ? ('' + background).trim() : ''
+  const bg = text != '' ? text : getNavigationBarColor()
+  uni.setNavigationBarColor({
+    frontColor: isDarkColor(bg) ? '#ffffff' : '#000000',
+    backgroundColor: bg,
+    success: () => {},
+    fail: () => {},
+  })
+  // #endif
+  // #ifdef MP
+  // 小程序切换页面（reLaunch）时窗口底色先于页面内容渲染，
+  // 暗色风格下 app.json 的浅色窗口底色会闪一下白，这里同步成当前配色底色。
+  const pageBg = getPageBackground()
+  uni.setBackgroundColor({
+    backgroundColor: pageBg,
+    backgroundColorTop: pageBg,
+    backgroundColorBottom: pageBg,
+    success: () => {},
+    fail: () => {},
+  })
+  // #endif
+}
