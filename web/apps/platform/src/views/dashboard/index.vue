@@ -1,8 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { appApi, billingApi, type BillingTrendPoint } from '@cs/api-sdk'
+import {
+  appApi,
+  billingApi,
+  commercialApi,
+  systemApi,
+  type BillingTrendPoint,
+  type CommercialLicense,
+  type CommercialPost,
+} from '@cs/api-sdk'
 import { brandName } from '@cs/shared'
 import { TopCard } from '@cs/ui'
 
@@ -12,7 +20,7 @@ const appEnabled = ref(0)
 const monthRequests = ref(0)
 const monthRevenue = ref(0)
 
-const FRAMEWORK_VERSION = '0.1.0'
+const frameworkVersion = ref('')
 const RANGE_OPTIONS = [
   { label: '最近 7 天', value: 7 },
   { label: '最近 15 天', value: 15 },
@@ -126,21 +134,192 @@ const tipStyle = computed(() => {
 interface UpdateItem {
   title: string
   time: string
+  link: string
 }
 
-const updates: UpdateItem[] = [
-  { title: 'v0.1.0 正式发布：多租户 AI 应用框架上线', time: '2026-11-18 10:00:00' },
-  { title: '应用市场支持平台采购与站点分发', time: '2026-11-12 14:30:00' },
-  { title: '计费中心支持平台 / 站点双账本与毛利统计', time: '2026-11-05 09:20:00' },
-  { title: '新增应用授权门槛：未采购应用对站点不可见', time: '2026-10-28 16:40:00' },
-]
+const updates = ref<UpdateItem[]>([])
+const authorized = ref(false)
+
+// 商业授权兑换：在产品信息中直接完成兑换，成功后仅展示一次私钥。
+const redeem = reactive({
+  visible: false,
+  code: '',
+  domain: '',
+  submitting: false,
+  result: null as CommercialLicense | null,
+})
+
+function openRedeem() {
+  redeem.code = ''
+  redeem.domain = window.location.hostname || ''
+  redeem.result = null
+  redeem.visible = true
+}
+
+async function submitRedeem() {
+  const code = redeem.code.trim()
+  const domain = redeem.domain.trim()
+  if (!code) {
+    ElMessage.warning('请输入兑换码')
+    return
+  }
+  if (!domain) {
+    ElMessage.warning('请输入授权域名')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认使用授权域名「${domain}」进行兑换吗？兑换成功后授权将绑定该域名，后续变更需联系市场管理员。`,
+      '确认兑换',
+      { type: 'warning', confirmButtonText: '确认兑换', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  redeem.submitting = true
+  try {
+    const { license } = await commercialApi.redeem({ code, domain })
+    redeem.result = license
+    ElMessage.success('兑换成功')
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '兑换失败，请稍后重试')
+  } finally {
+    redeem.submitting = false
+  }
+}
+
+function copyValue(value: string) {
+  navigator.clipboard?.writeText(value).then(
+    () => ElMessage.success('已复制'),
+    () => ElMessage.error('复制失败，请手动选择复制'),
+  )
+}
+
+// 将授权信息绘制为 PNG 图片，便于用户离线保存（私钥只展示一次，图片同样需妥善保管）。
+function saveLicenseImage() {
+  const license = redeem.result
+  if (!license) return
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  if (!ctx) {
+    ElMessage.error('当前浏览器不支持生成图片')
+    return
+  }
+
+  const width = 760
+  const pad = 40
+  const labelWidth = 96
+  const valueWidth = width - pad * 2 - labelWidth
+  const scale = 2
+  const sansFont = '"Microsoft YaHei", "PingFang SC", sans-serif'
+  const monoFont = '"Consolas", "Courier New", monospace'
+
+  const items = [
+    { label: '授权域名', value: license.domain || '—', mono: false },
+    { label: '有效期', value: formatExpires(license.expiresAt), mono: false },
+    { label: '公钥指纹', value: license.fingerprint || '—', mono: true },
+    { label: '授权公钥', value: license.publicKey || '—', mono: true },
+    { label: '授权私钥', value: license.privateKey || '—', mono: true },
+  ]
+  const wrapped = items.map((item) => {
+    ctx.font = `${item.mono ? 13 : 14}px ${item.mono ? monoFont : sansFont}`
+    return { ...item, lines: wrapCanvasText(ctx, item.value, valueWidth) }
+  })
+
+  const lineHeight = 22
+  const rowGap = 18
+  const headerHeight = 116
+  const footerHeight = 64
+  const bodyHeight = wrapped.reduce((sum, row) => sum + row.lines.length * lineHeight + rowGap, 0)
+  const height = headerHeight + bodyHeight + footerHeight
+
+  canvas.width = width * scale
+  canvas.height = height * scale
+  ctx.scale(scale, scale)
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, width, height)
+  ctx.fillStyle = '#2f6bff'
+  ctx.fillRect(0, 0, width, 8)
+
+  ctx.fillStyle = '#111827'
+  ctx.font = `bold 24px ${sansFont}`
+  ctx.fillText('崇胜 AIGC 商业授权', pad, 56)
+  ctx.fillStyle = '#6b7280'
+  ctx.font = `13px ${sansFont}`
+  ctx.fillText(`兑换时间：${new Date().toLocaleString('zh-CN', { hour12: false })}`, pad, 84)
+  ctx.fillText('一个授权只绑定一个域名，请妥善保管授权私钥。', pad, 104)
+
+  let y = headerHeight
+  wrapped.forEach((row, index) => {
+    if (index > 0) {
+      ctx.strokeStyle = '#eef1f6'
+      ctx.beginPath()
+      ctx.moveTo(pad, y - rowGap / 2)
+      ctx.lineTo(width - pad, y - rowGap / 2)
+      ctx.stroke()
+    }
+    ctx.fillStyle = '#909399'
+    ctx.font = `13px ${sansFont}`
+    ctx.fillText(row.label, pad, y + 14)
+    ctx.fillStyle = '#1f2937'
+    ctx.font = `${row.mono ? 13 : 14}px ${row.mono ? monoFont : sansFont}`
+    row.lines.forEach((line, i) => {
+      ctx.fillText(line, pad + labelWidth, y + 14 + i * lineHeight)
+    })
+    y += row.lines.length * lineHeight + rowGap
+  })
+
+  ctx.fillStyle = '#9ca3af'
+  ctx.font = `12px ${sansFont}`
+  ctx.fillText('私钥仅本次展示，请勿截图外传；丢失后请联系市场管理员处理。', pad, height - 28)
+
+  const domain = (license.domain || 'license').replace(/[^\w.-]+/g, '_')
+  canvas.toBlob((blob) => {
+    if (!blob) {
+      ElMessage.error('生成图片失败')
+      return
+    }
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `商业授权-${domain}-${Date.now()}.png`
+    link.click()
+    URL.revokeObjectURL(url)
+  }, 'image/png')
+}
+
+// 按画布宽度逐字换行，兼容超长的授权公钥与私钥。
+function wrapCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const lines: string[] = []
+  let line = ''
+  for (const char of text) {
+    const next = line + char
+    if (line && ctx.measureText(next).width > maxWidth) {
+      lines.push(line)
+      line = char
+    } else {
+      line = next
+    }
+  }
+  if (line) lines.push(line)
+  return lines.length ? lines : ['']
+}
+
+function formatExpires(expiresAt?: string | null) {
+  if (!expiresAt) return '永久有效'
+  return new Date(expiresAt).toLocaleString('zh-CN', { hour12: false })
+}
 
 async function load() {
   loading.value = true
-  const [overview, trendRes, appStats] = await Promise.allSettled([
+  const [overview, trendRes, appStats, summary, licenseStatus, systemInfo] = await Promise.allSettled([
     billingApi.overview(),
     billingApi.platformTrend(rangeDays.value),
     appApi.stats(),
+    commercialApi.summary(),
+    commercialApi.status(),
+    systemApi.info(),
   ])
   if (overview.status === 'fulfilled') {
     total.value = overview.value.tenantCount
@@ -154,6 +333,21 @@ async function load() {
   }
   if (appStats.status === 'fulfilled') {
     appEnabled.value = appStats.value.reduce((sum, item) => sum + item.enabled, 0)
+  }
+  // 版本号取自后端构建信息，避免前端写死。
+  if (systemInfo.status === 'fulfilled' && systemInfo.value.version) {
+    frameworkVersion.value = systemInfo.value.version
+  }
+  // 授权状态以本地授权记录为准，市场摘要仅用于产品动态，避免市场接口异常时误显示未授权。
+  if (licenseStatus.status === 'fulfilled') {
+    authorized.value = licenseStatus.value.authorized === true
+  }
+  if (summary.status === 'fulfilled') {
+    updates.value = (summary.value.posts || []).map((post: CommercialPost) => ({
+      title: post.title,
+      time: post.published_at || post.created_at || '',
+      link: post.url || '',
+    }))
   }
   loading.value = false
 }
@@ -350,7 +544,7 @@ onBeforeUnmount(() => chartObserver?.disconnect())
           </div>
           <div class="product-row">
             <span>当前版本</span>
-            <b>v{{ FRAMEWORK_VERSION }}</b>
+            <b>{{ frameworkVersion ? `v${frameworkVersion}` : '—' }}</b>
           </div>
           <div class="product-row">
             <span>开发团队</span>
@@ -358,34 +552,107 @@ onBeforeUnmount(() => chartObserver?.disconnect())
           </div>
           <div class="product-row">
             <span>官网地址</span>
-            <a href="https://www.chshsaas.com" target="_blank" rel="noreferrer">
-              https://www.chshsaas.com
+            <a href="https://aigc.chshsaas.net" target="_blank" rel="noreferrer">
+              https://aigc.chshsaas.net
             </a>
           </div>
           <div class="product-row">
             <span>开发文档</span>
-            <a href="https://www.chshsaas.com/docs" target="_blank" rel="noreferrer">
-              https://www.chshsaas.com/docs
+            <a href="https://aigc.chshsaas.net/docs" target="_blank" rel="noreferrer">
+              https://aigc.chshsaas.net/docs
             </a>
           </div>
           <div class="product-row">
             <span>商业授权</span>
-            <b class="license-badge">已授权</b>
+            <div class="license-actions">
+              <b class="license-badge" :class="{ off: !authorized }">{{ authorized ? '已授权' : '未授权' }}</b>
+              <el-button v-if="!authorized" link type="primary" class="license-entry" @click="openRedeem">兑换授权</el-button>
+            </div>
           </div>
         </div>
 
         <div class="updates-head">
           <strong>产品动态</strong>
-          <span>官方更新记录</span>
+          <span>产品最新动态</span>
         </div>
         <ul class="update-list">
-          <li v-for="item in updates" :key="item.title">
-            <p>{{ item.title }}</p>
+          <li v-for="item in updates" :key="item.title + item.time">
+            <a
+              v-if="item.link"
+              class="update-link"
+              :href="item.link"
+              target="_blank"
+              rel="noopener noreferrer"
+            >{{ item.title }}</a>
+            <p v-else>{{ item.title }}</p>
             <time>{{ item.time }}</time>
           </li>
         </ul>
+        <el-empty v-if="!updates.length" description="暂无产品动态" :image-size="64" />
       </section>
     </div>
+
+    <footer class="copyright">
+      <a href="https://aigc.chshsaas.net/" target="_blank" rel="noopener noreferrer">崇胜AIGC</a>
+    </footer>
+
+    <el-dialog
+      v-model="redeem.visible"
+      title="兑换商业授权"
+      width="560px"
+      :close-on-click-modal="false"
+    >
+      <template v-if="!redeem.result">
+        <el-form label-width="90px">
+          <el-form-item label="兑换码">
+            <el-input v-model="redeem.code" placeholder="请输入兑换码，如 RD-XXXX-XXXX-XXXX-XXXX" clearable />
+          </el-form-item>
+          <el-form-item label="授权域名">
+            <el-input v-model="redeem.domain" placeholder="如 demo.example.com" clearable @keyup.enter="submitRedeem" />
+          </el-form-item>
+        </el-form>
+        <p class="redeem-tip">一个授权只绑定一个域名；如需更换域名，请联系市场管理员改绑。</p>
+      </template>
+      <template v-else>
+        <el-alert
+          type="success"
+          :closable="false"
+          show-icon
+          title="兑换成功，私钥仅本次展示，请妥善保存"
+        />
+        <div class="key-list">
+          <div class="key-item">
+            <span>授权域名</span>
+            <b>{{ redeem.result?.domain }}</b>
+          </div>
+          <div class="key-item">
+            <span>有效期</span>
+            <b>{{ formatExpires(redeem.result?.expiresAt) }}</b>
+          </div>
+          <div class="key-item">
+            <span>公钥指纹</span>
+            <b class="mono">{{ redeem.result?.fingerprint }}</b>
+          </div>
+          <div class="key-item">
+            <span>授权公钥</span>
+            <b class="mono">{{ redeem.result?.publicKey }}</b>
+            <el-button link type="primary" @click="copyValue(redeem.result?.publicKey || '')">复制</el-button>
+          </div>
+          <div class="key-item">
+            <span>授权私钥</span>
+            <b class="mono">{{ redeem.result?.privateKey }}</b>
+            <el-button link type="primary" @click="copyValue(redeem.result?.privateKey || '')">复制</el-button>
+          </div>
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="redeem.visible = false">关闭</el-button>
+        <el-button v-if="redeem.result" type="primary" @click="saveLicenseImage">保存图片</el-button>
+        <el-button v-if="!redeem.result" type="primary" :loading="redeem.submitting" @click="submitRedeem">
+          确认兑换
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -631,6 +898,67 @@ onBeforeUnmount(() => chartObserver?.disconnect())
   font-size: 12px;
 }
 
+.license-badge.off {
+  background: #f4f6f9;
+  border-color: #e5e9f0;
+  color: #98a4b5;
+}
+
+.license-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.license-entry {
+  font-size: 12px;
+}
+
+.redeem-tip {
+  margin: 0;
+  font-size: 12px;
+  color: #8c99a9;
+}
+
+.key-list {
+  margin-top: 14px;
+  border: 1px solid #eef1f6;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.key-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-bottom: 1px dashed #eef1f6;
+}
+
+.key-item:last-child {
+  border-bottom: none;
+}
+
+.key-item span {
+  flex: none;
+  width: 72px;
+  color: #8c99a9;
+  font-size: 12px;
+}
+
+.key-item b {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  color: #36507a;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.key-item .mono {
+  font-family: var(--cs-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+}
+
 .updates-head {
   display: flex;
   align-items: baseline;
@@ -666,13 +994,25 @@ onBeforeUnmount(() => chartObserver?.disconnect())
   background: #f6f8fc;
 }
 
-.update-list p {
+.update-list p,
+.update-list .update-link {
   margin: 0;
   font-size: 13px;
   color: #36507a;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.update-list .update-link {
+  display: block;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.update-list .update-link:hover {
+  color: var(--cs-primary, #2f6bff);
+  text-decoration: underline;
 }
 
 .update-list time {
@@ -722,5 +1062,24 @@ onBeforeUnmount(() => chartObserver?.disconnect())
     flex-wrap: wrap;
     gap: 10px;
   }
+}
+
+/* 页脚版权：颜色贴近页面背景，保持低调但可辨识 */
+.copyright {
+  margin-top: 24px;
+  padding: 6px 0 2px;
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: 0.5px;
+}
+
+.copyright a {
+  color: #c3c9d4;
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.copyright a:hover {
+  color: #9aa6b8;
 }
 </style>

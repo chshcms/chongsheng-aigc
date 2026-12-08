@@ -19,6 +19,7 @@ import (
 	"github.com/chongsheng-aigc/server/internal/module/ai"
 	"github.com/chongsheng-aigc/server/internal/module/app"
 	"github.com/chongsheng-aigc/server/internal/module/billing"
+	"github.com/chongsheng-aigc/server/internal/module/commercial"
 	"github.com/chongsheng-aigc/server/internal/module/decoration"
 	"github.com/chongsheng-aigc/server/internal/module/iam"
 	"github.com/chongsheng-aigc/server/internal/module/knowledge"
@@ -106,6 +107,7 @@ func NewContainer(_ context.Context, cfg *config.Config) (*Container, error) {
 	appMod := app.NewModule(db)
 	appMod.Service().SetCipher(cipher)
 	appMod.Service().SetStorageRoot(cfg.Storage.LocalRoot)
+	commercialMod := commercial.NewModule(db, appMod.Service())
 	pluginMod := plugin.NewModule(db, appMod.Service(), storageMgr, billingMod.Service())
 	pluginMod.Host().SetStorageRoot(cfg.Storage.LocalRoot)
 	// 注入子进程公共环境：DB 连接、主密钥、配置文件路径、存储根目录。
@@ -140,11 +142,11 @@ func NewContainer(_ context.Context, cfg *config.Config) (*Container, error) {
 	noticeMod := notice.NewModule(db)
 	userMod := user.NewModule(db)
 
-	registry := NewRegistry(tenantMod, iamMod, aiMod, billingMod, knowledgeMod, agentMod, appMod, pluginMod, decorationMod, noticeMod, userMod)
+	registry := NewRegistry(tenantMod, iamMod, aiMod, billingMod, knowledgeMod, agentMod, appMod, pluginMod, commercialMod, decorationMod, noticeMod, userMod)
 	if err := registry.Validate(); err != nil {
 		return nil, fmt.Errorf("module registry: %w", err)
 	}
-	menus.Add(tenantMod, iamMod, aiMod, billingMod, knowledgeMod, agentMod, appMod, pluginMod, decorationMod, noticeMod, userMod)
+	menus.Add(tenantMod, iamMod, aiMod, billingMod, knowledgeMod, agentMod, appMod, pluginMod, commercialMod, decorationMod, noticeMod, userMod)
 
 	// 权限同步：每次都必须带上静态模块权限，避免 SyncPermissionCatalog 清理掉模块权限。
 	syncPermissions := func(ctx context.Context) error {

@@ -32,6 +32,7 @@ type Service struct {
 	wxPhoneResolver WxPhoneResolver
 	// inviteRewarder 邀请奖励发放实现，由计费模块注入。
 	inviteRewarder InviteRewarder
+	// 系统更新源固定为官方 Gitee 仓库，无需外部配置。
 }
 
 func NewService(db *gorm.DB, jwt *JWTManager, c cache.Cache) *Service {

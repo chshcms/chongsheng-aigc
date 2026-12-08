@@ -12,7 +12,9 @@ import (
 
 	"github.com/chongsheng-aigc/server/internal/bootstrap"
 	"github.com/chongsheng-aigc/server/internal/config"
+	"github.com/chongsheng-aigc/server/internal/core"
 	"github.com/chongsheng-aigc/server/internal/infra/database"
+	"github.com/chongsheng-aigc/server/internal/module/decoration"
 	"github.com/chongsheng-aigc/server/internal/module/iam"
 	"github.com/chongsheng-aigc/server/internal/module/tenant"
 )
@@ -109,6 +111,26 @@ func runSeed(args []string) {
 	result, err := iam.SeedDemo(context.Background(), container.DB, code)
 	if err != nil {
 		fail(err)
+	}
+	// 演示站点与正式开户保持一致：首次写入时套用平台内置默认模板。
+	var demoTenant tenant.Tenant
+	if err := container.DB.WithContext(core.WithPlatform(context.Background())).
+		Where("code = ?", result.TenantCode).First(&demoTenant).Error; err != nil {
+		fail(err)
+	}
+	if demoTenant.IsolationMode == tenant.ModeShared {
+		tc := &core.TenantContext{ID: demoTenant.ID, Code: demoTenant.Code, Mode: demoTenant.IsolationMode}
+		pageCtx := core.WithTenant(context.Background(), tc)
+		var pageCount int64
+		if err := container.DB.WithContext(pageCtx).Model(&decoration.Page{}).
+			Where("tenant_id = ?", demoTenant.ID).Count(&pageCount).Error; err != nil {
+			fail(err)
+		}
+		if pageCount == 0 {
+			if err := decoration.SeedTenantDefaults(context.Background(), container.DB, tc); err != nil {
+				fail(err)
+			}
+		}
 	}
 	printJSON(map[string]any{
 		"platformUsername": result.PlatformUsername,

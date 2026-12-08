@@ -19,7 +19,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// 应用市场后端地址：固定在服务端，前端与后台都不感知；更换域名只需改这一处。
+// 应用市场后端地址：固定在服务端，不支持通过环境变量覆盖；更换域名只需改这一处。
 const marketOpenBaseURL = "https://aigc.chshsaas.net"
 
 const (

@@ -12,13 +12,12 @@ import (
 	"github.com/chongsheng-aigc/server/internal/bootstrap"
 	"github.com/chongsheng-aigc/server/internal/config"
 	"github.com/chongsheng-aigc/server/internal/infra/obs"
+	"github.com/chongsheng-aigc/server/internal/version"
 )
-
-var version = "0.1.0-p0"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "version" {
-		fmt.Println(version)
+		fmt.Println(version.Version)
 		return
 	}
 

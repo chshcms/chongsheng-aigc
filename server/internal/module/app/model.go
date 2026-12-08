@@ -97,18 +97,18 @@ func (AppVersion) TableName() string { return "app_version" }
 // PlatformLicense 平台应用授权：框架平台从官方市场购买应用后生成，一次性买断。
 // 平台未获得授权的应用不会下发给任何站点（租户不可见、不可购买/安装）。
 type PlatformLicense struct {
-	ID         string     `gorm:"column:id;size:26;primaryKey" json:"id"`
-	AppID      string     `gorm:"column:app_id;size:26;not null;uniqueIndex:uk_platform_app" json:"appId"`
-	AppCode    string     `gorm:"column:app_code;size:64;not null" json:"appCode"`
-	Status     string     `gorm:"column:status;size:16;not null;default:active" json:"status"`
-	Source     string     `gorm:"column:source;size:16;not null;default:hub" json:"source"`
+	ID      string `gorm:"column:id;size:26;primaryKey" json:"id"`
+	AppID   string `gorm:"column:app_id;size:26;not null;uniqueIndex:uk_platform_app" json:"appId"`
+	AppCode string `gorm:"column:app_code;size:64;not null" json:"appCode"`
+	Status  string `gorm:"column:status;size:16;not null;default:active" json:"status"`
+	Source  string `gorm:"column:source;size:16;not null;default:hub" json:"source"`
 	// 市场签发的授权码与试用标记：本地据此判断授权是否有效、何时到期。
-	LicenseKey string     `gorm:"column:license_key;size:128" json:"licenseKey"`
+	LicenseKey string `gorm:"column:license_key;size:128" json:"licenseKey"`
 	// MarketAppID 市场侧应用 ID（app_xxx）；本地应用 ID 由框架生成，验签时需用它匹配令牌。
-	MarketAppID string `gorm:"column:market_app_id;size:64" json:"-"`
-	Trial      bool       `gorm:"column:trial;not null;default:false" json:"trial"`
-	AcquiredAt *time.Time `gorm:"column:acquired_at" json:"acquiredAt"`
-	ExpireAt   *time.Time `gorm:"column:expire_at" json:"expireAt"`
+	MarketAppID string     `gorm:"column:market_app_id;size:64" json:"-"`
+	Trial       bool       `gorm:"column:trial;not null;default:false" json:"trial"`
+	AcquiredAt  *time.Time `gorm:"column:acquired_at" json:"acquiredAt"`
+	ExpireAt    *time.Time `gorm:"column:expire_at" json:"expireAt"`
 	// 授权防护：市场签发的 Ed25519 令牌、最近一次联网校验时间、单调时间水位（防时间回拨）。
 	ActivationToken string     `gorm:"column:activation_token;type:text" json:"-"`
 	VerifiedAt      *time.Time `gorm:"column:verified_at" json:"-"`

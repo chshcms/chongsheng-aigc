@@ -16,6 +16,7 @@ import (
 
 	"github.com/chongsheng-aigc/server/internal/core"
 	"github.com/chongsheng-aigc/server/internal/infra/database"
+	"github.com/chongsheng-aigc/server/internal/version"
 )
 
 // 更新检查结果。
@@ -25,8 +26,11 @@ const (
 	UpdateResultFailed    = "failed"
 )
 
-// updateSourceURL 更新源地址（写死）：官方发布清单，如需更换源直接修改此处。
-const updateSourceURL = "https://releases.chongsheng-aigc.com/latest.json"
+// giteeRepo 官方 Gitee 仓库，系统更新固定读取该仓库的 Releases。
+const giteeRepo = "chshcms/chongsheng-aigc"
+
+// giteeReleaseAPI Gitee 最新 Release 接口前缀。
+const giteeReleaseAPI = "https://gitee.com/api/v5/repos/"
 
 // UpdateRecord 更新检查记录。
 type UpdateRecord struct {
@@ -79,7 +83,17 @@ type remoteRelease struct {
 	PublishedAt *time.Time `json:"publishedAt"`
 }
 
-// currentVersion 读取当前版本：优先环境变量，其次构建信息。
+// giteeRelease Gitee Releases API 返回的最新版本描述。
+type giteeRelease struct {
+	TagName     string     `json:"tag_name"`
+	Name        string     `json:"name"`
+	Body        string     `json:"body"`
+	HTMLURL     string     `json:"html_url"`
+	PublishedAt *time.Time `json:"published_at"`
+	CreatedAt   *time.Time `json:"created_at"`
+}
+
+// currentVersion 读取当前版本：优先环境变量，其次构建信息，最后使用框架版本号。
 func currentVersion() string {
 	if v := strings.TrimSpace(os.Getenv("CS_VERSION")); v != "" {
 		return v
@@ -89,7 +103,7 @@ func currentVersion() string {
 			return v
 		}
 	}
-	return "dev"
+	return version.Version
 }
 
 // buildMeta 读取构建时间与提交号。
@@ -153,7 +167,7 @@ func (s *Service) CheckUpdate(ctx context.Context) (UpdateCheckView, error) {
 	record := UpdateRecord{
 		ID: core.NewID(), Action: "check", CurrentVersion: current, CreatedAt: now,
 	}
-	release, err := fetchRelease(ctx, updateSourceURL)
+	release, err := s.fetchRelease(ctx)
 	if err != nil {
 		record.Result, record.Message = UpdateResultFailed, err.Error()
 		_ = s.db.WithContext(ctx).Create(&record).Error
@@ -181,35 +195,64 @@ func (s *Service) CheckUpdate(ctx context.Context) (UpdateCheckView, error) {
 	return view, nil
 }
 
-func fetchRelease(ctx context.Context, sourceURL string) (remoteRelease, error) {
+// fetchRelease 读取官方 Gitee 仓库的最新 Release。
+func (s *Service) fetchRelease(ctx context.Context) (remoteRelease, error) {
+	return s.fetchGiteeRelease(ctx)
+}
+
+// fetchGiteeRelease 读取 Gitee 仓库最新 Release，映射为统一的版本描述。
+func (s *Service) fetchGiteeRelease(ctx context.Context) (remoteRelease, error) {
+	endpoint := giteeReleaseAPI + giteeRepo + "/releases/latest"
+	var release giteeRelease
+	if err := getJSON(ctx, endpoint, &release); err != nil {
+		return remoteRelease{}, err
+	}
+	version := strings.TrimSpace(release.TagName)
+	if version == "" {
+		return remoteRelease{}, errors.New("Gitee 未返回版本号（tag_name），请先在仓库创建 Release")
+	}
+	notes := strings.TrimSpace(release.Body)
+	if notes == "" {
+		notes = strings.TrimSpace(release.Name)
+	}
+	published := release.PublishedAt
+	if published == nil {
+		published = release.CreatedAt
+	}
+	return remoteRelease{
+		Version:     version,
+		Notes:       notes,
+		DownloadURL: strings.TrimSpace(release.HTMLURL),
+		PublishedAt: published,
+	}, nil
+}
+
+// getJSON 发起 GET 请求并解析 JSON，限制响应体大小与超时。
+func getJSON(ctx context.Context, sourceURL string, out any) error {
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, sourceURL, nil)
 	if err != nil {
-		return remoteRelease{}, err
+		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "chongsheng-aigc-updater")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return remoteRelease{}, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return remoteRelease{}, fmt.Errorf("更新源返回状态 %d", resp.StatusCode)
+		return fmt.Errorf("更新源返回状态 %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return remoteRelease{}, err
+		return err
 	}
-	var release remoteRelease
-	if err := json.Unmarshal(body, &release); err != nil {
-		return remoteRelease{}, errors.New("更新源返回格式不正确")
+	if err := json.Unmarshal(body, out); err != nil {
+		return errors.New("更新源返回格式不正确")
 	}
-	release.Version = strings.TrimSpace(release.Version)
-	if release.Version == "" {
-		return remoteRelease{}, errors.New("更新源未返回版本号")
-	}
-	return release, nil
+	return nil
 }
 
 // compareVersions 比较语义化版本号：a>b 返回 1，相等 0，小于 -1。

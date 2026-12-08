@@ -86,6 +86,8 @@ type TenantConfig struct {
 	AdminPassword string `mapstructure:"admin_password"`
 }
 
+// 系统更新固定读取官方 Gitee Releases，不提供配置项。
+
 // Load 加载配置：default.yaml → {env}.yaml → 环境变量（CS_ 前缀，最高优先级）。
 func Load() (*Config, error) {
 	v := viper.New()
