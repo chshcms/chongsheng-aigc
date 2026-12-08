@@ -37,3 +37,14 @@ func (h *Handler) UpdateRecords(c *gin.Context) {
 	}
 	core.OK(c, rows)
 }
+
+// SystemCommits 仓库最近提交记录。
+func (h *Handler) SystemCommits(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	rows, err := h.svc.ListCommits(c.Request.Context(), limit)
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, rows)
+}

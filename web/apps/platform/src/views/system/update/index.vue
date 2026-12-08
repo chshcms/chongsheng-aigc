@@ -2,12 +2,15 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
-import { systemApi, type SystemInfoView, type UpdateCheckView, type UpdateRecord } from '@cs/api-sdk'
+import { systemApi, type CommitRecord, type SystemInfoView, type UpdateCheckView, type UpdateRecord } from '@cs/api-sdk'
 
 const loading = ref(false)
 const checking = ref(false)
 const info = ref<SystemInfoView | null>(null)
 const records = ref<UpdateRecord[]>([])
+const commits = ref<CommitRecord[]>([])
+const commitError = ref('')
+const activeTab = ref<'updates' | 'commits'>('commits')
 const result = ref<UpdateCheckView | null>(null)
 
 const updateVisible = ref(false)
@@ -49,10 +52,20 @@ async function loadRecords() {
   records.value = await systemApi.updateRecords(30)
 }
 
+async function loadCommits() {
+  try {
+    commits.value = await systemApi.commits(30)
+    commitError.value = ''
+  } catch (err: any) {
+    commits.value = []
+    commitError.value = err?.message || '获取提交记录失败'
+  }
+}
+
 async function load() {
   loading.value = true
   try {
-    await Promise.all([loadInfo(), loadRecords()])
+    await Promise.all([loadInfo(), loadRecords(), loadCommits()])
   } finally {
     loading.value = false
   }
@@ -107,20 +120,36 @@ onMounted(load)
     </section>
 
     <section class="cs-card log-card">
-      <h3>更新日志</h3>
-      <div v-if="logs.length" class="log-list">
-        <div v-for="item in logs" :key="item.id" class="log-item">
-          <span class="log-dot" />
-          <div class="log-body">
-            <div class="log-head">
-              <strong>v{{ item.latestVersion }}</strong>
-              <time>{{ formatTime(item.createdAt) }}</time>
+      <el-tabs v-model="activeTab">
+        <el-tab-pane label="提交记录" name="commits">
+          <p v-if="commitError" class="commit-error">{{ commitError }}</p>
+          <div v-if="commits.length" class="commit-list">
+            <div v-for="item in commits" :key="item.hash" class="commit-item">
+              <code class="commit-hash">{{ item.shortHash }}</code>
+              <div class="commit-body">
+                <p class="commit-msg">{{ item.message }}</p>
+                <span class="commit-meta">{{ item.author }} · {{ formatTime(item.committedAt) }}</span>
+              </div>
             </div>
-            <p class="log-notes">{{ item.notes || item.message }}</p>
           </div>
-        </div>
-      </div>
-      <el-empty v-else description="暂无更新日志" :image-size="80" />
+          <el-empty v-else-if="!commitError" description="暂无提交记录" :image-size="80" />
+        </el-tab-pane>
+        <el-tab-pane label="更新记录" name="updates">
+          <div v-if="logs.length" class="log-list">
+            <div v-for="item in logs" :key="item.id" class="log-item">
+              <span class="log-dot" />
+              <div class="log-body">
+                <div class="log-head">
+                  <strong>v{{ item.latestVersion }}</strong>
+                  <time>{{ formatTime(item.createdAt) }}</time>
+                </div>
+                <p class="log-notes">{{ item.notes || item.message }}</p>
+              </div>
+            </div>
+          </div>
+          <el-empty v-else description="暂无更新记录" :image-size="80" />
+        </el-tab-pane>
+      </el-tabs>
     </section>
 
     <el-dialog v-model="updateVisible" title="发现新版本" width="560px" class="update-dialog">
@@ -236,13 +265,7 @@ onMounted(load)
 }
 
 .log-card {
-  padding: 20px 22px;
-}
-
-.log-card h3 {
-  margin: 0 0 16px;
-  font-size: 15px;
-  font-weight: 600;
+  padding: 12px 22px 20px;
 }
 
 .log-list {
@@ -385,5 +408,56 @@ onMounted(load)
   .version-actions {
     justify-content: flex-end;
   }
+}
+
+.commit-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: #d97706;
+}
+
+.commit-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.commit-item {
+  display: flex;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--cs-line);
+}
+
+.commit-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.commit-hash {
+  flex-shrink: 0;
+  height: fit-content;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--cs-brand);
+  background: rgba(47, 107, 255, 0.08);
+}
+
+.commit-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.commit-msg {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--cs-ink);
+  word-break: break-word;
+}
+
+.commit-meta {
+  font-size: 12px;
+  color: var(--cs-muted);
 }
 </style>

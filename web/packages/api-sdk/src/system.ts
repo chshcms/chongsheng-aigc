@@ -37,6 +37,14 @@ export interface UpdateRecord {
   createdAt: string
 }
 
+export interface CommitRecord {
+  hash: string
+  shortHash: string
+  message: string
+  author: string
+  committedAt: string
+}
+
 export const systemApi = {
   info() {
     return request<SystemInfoView>({ url: '/platform/system/info' })
@@ -46,5 +54,8 @@ export const systemApi = {
   },
   updateRecords(limit = 30) {
     return request<UpdateRecord[]>({ url: '/platform/system/update/records', params: { limit } })
+  },
+  commits(limit = 30) {
+    return request<CommitRecord[]>({ url: '/platform/system/commits', params: { limit } })
   },
 }

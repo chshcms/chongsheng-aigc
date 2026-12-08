@@ -262,6 +262,7 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudiencePlatform, http.MethodGet, "/system/info", m.handler.SystemInfo, core.Perm("platform:system:update:view"))
 	r.Add(core.AudiencePlatform, http.MethodPost, "/system/update/check", m.handler.CheckUpdate, core.Perm("platform:system:update:manage"))
 	r.Add(core.AudiencePlatform, http.MethodGet, "/system/update/records", m.handler.UpdateRecords, core.Perm("platform:system:update:view"))
+	r.Add(core.AudiencePlatform, http.MethodGet, "/system/commits", m.handler.SystemCommits, core.Perm("platform:system:update:view"))
 
 	// 平台管理员管理：仅总后台使用，账号与租户隔离。
 	r.Add(core.AudiencePlatform, http.MethodGet, "/users", m.handler.ListPlatformUsers, core.Perm("platform:user:list"))
