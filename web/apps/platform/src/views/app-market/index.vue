@@ -13,6 +13,7 @@ import {
   type MarketUser,
   getCachedMarketUser,
 } from '@cs/api-sdk'
+import { iconOf } from '../../components/icons'
 
 const loading = ref(false)
 const apps = ref<MarketApp[]>([])
@@ -344,6 +345,12 @@ function pickSort(value: string) {
 // 应用图标既支持图片地址，也支持 emoji / 文本图标。
 function isImageIcon(icon?: string): boolean {
   return !!icon && /^(https?:|\/|data:|\.\/|\.\.\/)/.test(icon)
+}
+
+// 开发者中心可选择内置图标，格式为 builtin:Star，由平台图标库渲染。
+function builtinIcon(icon?: string) {
+  if (!icon || !icon.startsWith('builtin:')) return null
+  return iconOf(icon.slice(8))
 }
 
 function openDetail(app: MarketApp) {
@@ -727,6 +734,7 @@ onBeforeUnmount(() => {
         <div class="app-head">
           <div class="app-icon">
             <img v-if="isImageIcon(app.icon)" :src="app.icon" :alt="app.name" />
+            <el-icon v-else-if="builtinIcon(app.icon)" :size="20"><component :is="builtinIcon(app.icon)" /></el-icon>
             <span v-else-if="app.icon" class="emoji">{{ app.icon }}</span>
             <el-icon v-else :size="20"><Grid /></el-icon>
           </div>
@@ -1037,6 +1045,7 @@ onBeforeUnmount(() => {
               :src="detailDialog.app.icon"
               :alt="detailDialog.app.name"
             />
+            <el-icon v-else-if="builtinIcon(detailDialog.app.icon)" :size="28"><component :is="builtinIcon(detailDialog.app.icon)" /></el-icon>
             <span v-else-if="detailDialog.app.icon" class="emoji">{{ detailDialog.app.icon }}</span>
             <el-icon v-else :size="28"><Grid /></el-icon>
           </div>
@@ -1158,6 +1167,7 @@ onBeforeUnmount(() => {
         <div class="order-app">
           <div class="order-icon">
             <img v-if="isImageIcon(orderDialog.app.icon)" :src="orderDialog.app.icon" :alt="orderDialog.app.name" />
+            <el-icon v-else-if="builtinIcon(orderDialog.app.icon)" :size="20"><component :is="builtinIcon(orderDialog.app.icon)" /></el-icon>
             <span v-else-if="orderDialog.app.icon" class="emoji">{{ orderDialog.app.icon }}</span>
             <el-icon v-else :size="20"><Grid /></el-icon>
           </div>
