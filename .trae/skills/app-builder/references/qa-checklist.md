@@ -62,7 +62,7 @@
 - [ ] `server/data/storage/apps/<code>/module.css`（有样式时）
 - [ ] manifest `version` 已按状态处理：从未提交上架可保持原版本；已提交上架或分发后再次改动必须提升
 - [ ] 已执行 `scripts/pack.ps1` 生成 `dist/<code>-<version>.zip`，可导入总后台提交上架
-- [ ] 已生成源码包 `dist/<code>-<version>-src.zip`（含 `server/cmd/<code>/`、`web/apps/<code>/`、`manifest.json`，排除 `node_modules` 与 `dist`）
+- [ ] 已生成源码包 `dist/<code>-<version>-src.zip`（根目录 `<code>-source/`：`manifest.json`、`module.mjs`、`module.css` 与 `backend/`（`go.mod`、`go.sum`、`cmd/<code>/main.go`、`internal/...`）；不含前端源码，`backend/` 已验证可独立 `go build`）
 
 ## 体验
 

@@ -36,7 +36,7 @@ description: Generate a shippable ChongshengAIGC app plugin from a feature descr
 9. 涉及模型选择时，只能展示厂商 `overridden === true` 的模型，不得用「零售价 > 0」等其他条件替代；每个选项必须同时显示厂商 LOGO（无 LOGO 用厂商首字占位）、模型名称、输入价格（如有）与输出价格。
 10. 交付必须产出并汇报两个包，缺一不可：
     - `dist/<code>-<version>.zip`：运行包，可直接导入总后台完成上架；
-    - `dist/<code>-<version>-src.zip`：源码包，含 `server/cmd/<code>/`、`web/apps/<code>/` 与 `manifest.json`，排除 `node_modules`、`dist`，用于提交上架审核 / 源码交付。
+    - `dist/<code>-<version>-src.zip`：源码包，根目录为 `<code>-source/`，含 `manifest.json`、`module.mjs`、`module.css`（可选）与 `backend/`（`go.mod`、`go.sum`、`cmd/<code>/main.go`、`internal/` 及其依赖的公共包）；不包含 `web/apps/<code>/` 前端源码，用于提交上架审核 / 源码交付。
     版本未提交上架前可用同一 `version` 重新打包；已提交上架或分发后再次改动需先提升 manifest `version`。只交源码或只构建不打包视为未完成。
 11. 交付前必须通过 `scripts/verify.ps1`；验证失败不得声称完成。
 12. 登录态必须显式处理：接口 401 与登录按钮统一走同一跳转逻辑，优先调用 `ctx.onAuthRequired`。Web 端（站点 / 租户后台 / 总后台）登录页为 `/login?redirect=<当前完整路径>`；手机端（uni H5 / APP / 小程序）登录页为 `/pages/login/index?redirect=<uni 路由>`，禁止跳 `/login`。需要登录才能使用的页面，未登录时必须显示登录按钮入口，不能只留空白或直接报错。
@@ -174,10 +174,26 @@ powershell -ExecutionPolicy Bypass -File "<skill-dir>\scripts\pack.ps1" -Code <c
 
 输出 `dist/<code>-<version>.zip`，zip 根目录包含 `manifest.json`、可执行文件、`module.mjs`、`module.css`，可直接导入总后台提交上架。
 
-同时必须产出源码包 `dist/<code>-<version>-src.zip`：
+同时必须产出源码包 `dist/<code>-<version>-src.zip`，根目录为 `<code>-source/`：
 
-- 包含 `server/cmd/<code>/`、`web/apps/<code>/`（排除 `node_modules`、`dist`）以及一份 `manifest.json`。
-- 用 `robocopy ... /XD node_modules dist` 拷贝到临时目录后 `Compress-Archive`，避免把依赖和构建产物打进源码包。
+```text
+<code>-source/
+├── manifest.json            # 插件清单（必需）
+├── module.mjs               # 前端 ESM 入口（有界面时必需）
+├── module.css               # 前端样式（可选）
+└── backend/                 # Go 后端源码
+    ├── go.mod               # 必需
+    ├── go.sum
+    ├── cmd/
+    │   └── <code>/
+    │       └── main.go      # package main（必需）
+    └── internal/
+        └── ...              # 依赖的公共包（如 plugin/sdk）
+```
+
+- 前端不交付源码，禁止把 `web/apps/<code>/` 打进源码包；`module.mjs` / `module.css` 直接取构建产物。
+- `backend/go.mod` 的 module 路径与主框架一致（`github.com/chongsheng-aigc/server`），把 main.go 引用的公共包（如 `server/internal/plugin/sdk`）复制到 `backend/internal/` 下。
+- 在 `backend/` 执行 `go mod tidy` 补全依赖与 `go.sum`，并用 `go build ./cmd/<code>` 验证可独立编译后再打包。
 
 - 版本处理：从未在总后台提交 / 上架过的包，可直接用同一 `version` 重新构建打包覆盖；已经提交上架或分发后再改动，必须先提升 manifest `version` 再打包，避免缓存与版本混淆。
 - 没有这两个 zip 就不要声称任务完成；汇报时必须给出两个路径。
