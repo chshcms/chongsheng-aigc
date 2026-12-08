@@ -73,6 +73,8 @@ chongsheng-aigc/
 | `web/apps/<code>/dist/` | 前端构建产物 | `vite build` | ❌（`web/**/dist/` 已忽略） |
 | `server/data/storage/apps/<code>/` | 二进制 + manifest + 前端产物 | `go build` + `vite build` | ❌（`data/` 已忽略，运行时目录） |
 
+> 对外交付源码包时按 §9 Step 1.1 的结构组织：`manifest.json` + 前端产物（`module.mjs` / `module.css`）+ `backend/` 后端源码；前端 Vue 源码不随源码包交付。
+
 ### 2.2 产物命名约定（强制）
 
 | 文件 | 固定名 | 说明 |
@@ -498,6 +500,8 @@ platform 模块 /plugins/:code/logs
 开发者本地 → 产出 zip → 总后台导入 → 租户安装 → C 端刷新即生效
 ```
 
+> 提交上架审核 / 源码交付时，还需额外产出源码包（见 Step 1.1）。总后台「导入应用包」只使用运行包，源码包不作为导入输入。
+
 ### Step 1 · 打包
 
 `server/data/storage/apps/<code>/` 已经是可直接打包的目录（构建产物 + manifest）：
@@ -515,6 +519,32 @@ server/data/storage/apps/my-feature/  →  zip -r my-feature.zip 该目录下所
 ```bash
 GOOS=linux GOARCH=amd64 go build -o ./data/storage/apps/my-feature/my-feature ./cmd/my-feature
 ```
+
+### Step 1.1 · 打包源码包（提交上架审核 / 源码交付）
+
+源码包与运行包分开：前端只交付构建产物，不交付 Vue 源码。
+
+```text
+<code>-source/
+├── manifest.json            # 插件清单（必需）
+├── module.mjs               # 前端 ESM 入口（有界面时必需）
+├── module.css               # 前端样式（可选）
+└── backend/                 # Go 后端源码
+    ├── go.mod               # 必需
+    ├── go.sum
+    ├── cmd/
+    │   └── <code>/
+    │       └── main.go      # package main（必需）
+    └── internal/
+        └── ...              # main.go 依赖的公共包（如 plugin/sdk）
+```
+
+打包要求：
+
+- 前端不提交 `web/apps/<code>/` 源码，直接取构建产物 `module.mjs` / `module.css`。
+- `backend/go.mod` 的 module 路径与主框架一致（`github.com/chongsheng-aigc/server`），把 `server/internal/plugin/sdk` 等被 `main.go` 引用的公共包复制到 `backend/internal/` 下。
+- 在 `backend/` 执行 `go mod tidy` 生成完整 `go.sum`，并用 `go build ./cmd/<code>` 验证可独立编译。
+- 源码包用于提交上架审核 / 源码交付，**不是**总后台「导入应用包」的输入；总后台导入仍使用 Step 1 的运行包。
 
 ### Step 2 · 总后台导入
 
@@ -667,5 +697,7 @@ sdk 暴露 `LoadRedis()` 方法即可（改动在 Host 层，一次加所有子�
 - [ ] **种子只加在 officialCatalog**：没改 container.go 的 import 或注册行
 - [ ] **AutoMigrate 在 Run 里调用**：启动时自动建表，不影响主框架 migration
 - [ ] **能独立编译**：`go build ./cmd/my-feature/` 零错误
+- [ ] **源码包结构**：`dist/<code>-<version>-src.zip` 根目录为 `<code>-source/`，含 `manifest.json`、`module.mjs`、`module.css` 与 `backend/`（`go.mod`、`go.sum`、`cmd/<code>/main.go`、`internal/...`）
+- [ ] **源码包不含前端源码**：没有 `web/apps/<code>/`；`backend/` 在独立目录 `go mod tidy` 后 `go build ./cmd/<code>` 通过
 - [ ] **本地能直跑**：不经过主框架也能 `go run` + `curl /healthz`
 - [ ] **有前端时**：`setContext(ctx)` 在 mount 时调用，api.ts 从 ctx.app.code 推导代理路径
