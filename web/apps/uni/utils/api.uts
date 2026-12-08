@@ -60,6 +60,15 @@ export function changePassword(oldPassword: string, newPassword: string): Promis
   return post('/client/auth/password', { oldPassword: oldPassword, newPassword: newPassword })
 }
 
+// AI 合规水印：读取与更新当前用户的显示水印偏好（会员可按站点策略关闭）。
+export function fetchWatermarkPref(): Promise<any> {
+  return get('/client/auth/watermark')
+}
+
+export function updateWatermarkPref(enabled: boolean): Promise<any> {
+  return put('/client/auth/watermark', { enabled: enabled })
+}
+
 export function logoutApi(): Promise<any> {
   return post('/client/auth/logout', null)
 }

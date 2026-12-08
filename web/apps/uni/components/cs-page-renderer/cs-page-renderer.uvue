@@ -82,7 +82,8 @@
             <view v-if="appLayoutOf(n) == 'icons'" class="tiles">
               <view v-for="(a, j) in g.items" :key="j" class="tile" @click="goPath(appLink(a))">
                 <view :class="['tile-icon', 'tile-color-' + (j % 4)]">
-                  <image v-if="appIconUrl(a) != ''" class="tile-icon-img" :src="appIconUrl(a)" mode="aspectFit" />
+                  <image v-if="appCoverUrl(a) != ''" class="tile-icon-photo" :src="appCoverUrl(a)" mode="aspectFill" />
+                  <image v-else-if="appIconUrl(a) != ''" class="tile-icon-img" :src="appIconUrl(a)" mode="aspectFit" />
                   <text v-else :class="appIconGlyph(a) != '' ? 'tile-glyph cs-icon' : 'tile-glyph'" :style="appIconTextStyle(a)">{{ appIconText(a) }}</text>
                 </view>
                 <text class="tile-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
@@ -98,7 +99,8 @@
               <view v-for="(a, j) in g.items" :key="j" :class="['app-cell', 'app-col-' + appColumnsOf(n)]" @click="goPath(appLink(a))">
                 <view class="app-card" :style="appCardStyle(n)">
                   <view :class="['app-card-cover', 'tile-color-' + (j % 4)]">
-                    <image v-if="appIconUrl(a) != ''" class="app-card-cover-img" :src="appIconUrl(a)" mode="aspectFit" />
+                    <image v-if="appCoverUrl(a) != ''" class="app-card-cover-photo" :src="appCoverUrl(a)" mode="aspectFill" />
+                    <image v-else-if="appIconUrl(a) != ''" class="app-card-cover-img" :src="appIconUrl(a)" mode="aspectFit" />
                     <text v-else :class="appIconGlyph(a) != '' ? 'app-card-cover-glyph cs-icon' : 'app-card-cover-glyph'" :style="appIconTextStyle(a)">{{ appIconText(a) }}</text>
                   </view>
                   <text class="app-card-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
@@ -113,7 +115,8 @@
         <view v-else-if="appLayoutOf(n) == 'icons'" class="tiles">
           <view v-for="(a, j) in appItemsOf(n)" :key="j" class="tile" @click="goPath(appLink(a))">
             <view :class="['tile-icon', 'tile-color-' + (j % 4)]">
-              <image v-if="appIconUrl(a) != ''" class="tile-icon-img" :src="appIconUrl(a)" mode="aspectFit" />
+              <image v-if="appCoverUrl(a) != ''" class="tile-icon-photo" :src="appCoverUrl(a)" mode="aspectFill" />
+              <image v-else-if="appIconUrl(a) != ''" class="tile-icon-img" :src="appIconUrl(a)" mode="aspectFit" />
               <text v-else :class="appIconGlyph(a) != '' ? 'tile-glyph cs-icon' : 'tile-glyph'" :style="appIconTextStyle(a)">{{ appIconText(a) }}</text>
             </view>
             <text class="tile-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
@@ -133,7 +136,8 @@
           <view v-for="(a, j) in appItemsOf(n)" :key="j" :class="['app-cell', 'app-col-' + appColumnsOf(n)]" @click="goPath(appLink(a))">
             <view class="app-card" :style="appCardStyle(n)">
               <view :class="['app-card-cover', 'tile-color-' + (j % 4)]">
-                <image v-if="appIconUrl(a) != ''" class="app-card-cover-img" :src="appIconUrl(a)" mode="aspectFit" />
+                <image v-if="appCoverUrl(a) != ''" class="app-card-cover-photo" :src="appCoverUrl(a)" mode="aspectFill" />
+                <image v-else-if="appIconUrl(a) != ''" class="app-card-cover-img" :src="appIconUrl(a)" mode="aspectFit" />
                 <text v-else :class="appIconGlyph(a) != '' ? 'app-card-cover-glyph cs-icon' : 'app-card-cover-glyph'" :style="appIconTextStyle(a)">{{ appIconText(a) }}</text>
               </view>
               <text class="app-card-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
@@ -1482,6 +1486,8 @@ export default {
           summary: a.summary,
           icon: a.icon,
           image: '',
+          // 应用配置了封面图时优先展示封面。
+          cover: a.cover != null ? '' + a.cover : '',
           link: a.path,
           group: group,
         })
@@ -1512,6 +1518,11 @@ export default {
         }
       }
       return out
+    },
+    appCoverUrl(app: any): string {
+      const cover = app != null && app.cover != null ? '' + app.cover : ''
+      if (cover != '') return fileUrl(cover)
+      return ''
     },
     appIconUrl(app: any): string {
       const image = app != null && app.image != null ? '' + app.image : ''
@@ -1560,11 +1571,13 @@ export default {
 		  const summary = item.summary != null ? '' + item.summary : ''
           const code = item.code != null ? '' + item.code : ''
           const icon = item.icon != null ? '' + item.icon : ''
+          const cover = item.cover != null ? '' + item.cover : ''
           out.push({
             id: item.id != null ? '' + item.id : '' + i,
             name: name,
 			summary: summary,
 			icon: icon,
+            cover: cover,
             code: code,
             path: this.appPath(code),
             group: item.category != null ? '' + item.category : '',
@@ -3377,6 +3390,13 @@ export default {
   height: 88rpx;
 }
 
+/* 应用封面图铺满 1:1 封面区域。 */
+.app-card-cover-photo {
+  width: 100%;
+  height: 100%;
+  border-radius: 16rpx;
+}
+
 .app-card-cover-glyph {
   color: #ffffff;
   font-size: 36rpx;
@@ -3469,6 +3489,13 @@ export default {
 .tile-icon-img {
   width: 40rpx;
   height: 40rpx;
+}
+
+/* 应用封面图铺满图标宫格。 */
+.tile-icon-photo {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 24rpx;
 }
 
 .tile-glyph {

@@ -5,7 +5,7 @@ import { ElMessage, type UploadRequestOptions } from 'element-plus'
 import { clientAuthApi, type ClientWatermarkPref, type EndUserView } from '@cs/api-sdk'
 import { clearAuth } from '@cs/shared'
 import { siteState } from '../utils/site'
-import { t } from '../utils/i18n'
+import { locale, t } from '../utils/i18n'
 
 // 账号设置：展示账号信息，支持修改头像、昵称与登录密码
 const router = useRouter()
@@ -35,6 +35,19 @@ const watermarkHint = computed(() => {
 const nickname = computed(() => profile.value?.nickname || siteState.user?.nickname || t('me.user'))
 const account = computed(() => profile.value?.phone || profile.value?.email || t('settings.unboundAccount'))
 const avatar = computed(() => profile.value?.avatar || siteState.user?.avatar || '')
+
+/** 日期/时间按当前语言格式化。 */
+function dateLocale() {
+  return locale.value === 'en' ? 'en-US' : 'zh-CN'
+}
+
+function createdAtText() {
+  const value = profile.value?.createdAt
+  if (!value) return '-'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString(dateLocale(), { hour12: false })
+}
 
 async function load() {
   loading.value = true
@@ -217,11 +230,11 @@ onMounted(() => {
         </div>
         <div class="row">
           <span class="label">{{ t('me.balance') }}</span>
-          <span>{{ profile?.walletBalance ?? 0 }}</span>
+          <span>¥{{ (profile?.walletBalance ?? 0).toFixed(2) }}</span>
         </div>
         <div class="row">
           <span class="label">{{ t('settings.registeredAt') }}</span>
-          <span>{{ profile?.createdAt || '-' }}</span>
+          <span>{{ createdAtText() }}</span>
         </div>
       </div>
     </section>

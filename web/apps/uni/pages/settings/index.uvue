@@ -40,6 +40,22 @@
       </view>
     </view>
 
+    <view v-if="watermark != null" class="card">
+      <text class="section-title">{{ tr('AI 生成内容水印') }}</text>
+      <view class="wm-row">
+        <view class="wm-info">
+          <text class="wm-label">{{ tr('显示水印') }}</text>
+          <text class="wm-hint">{{ watermarkHint() }}</text>
+        </view>
+        <view
+          :class="['toggle', watermark.enabled == true ? 'toggle-on' : '', (watermark.canClose != true || savingWatermark) ? 'toggle-disabled' : '']"
+          @click="toggleWatermark"
+        >
+          <view class="toggle-dot" />
+        </view>
+      </view>
+    </view>
+
     <view class="card">
       <text class="section-title">{{ tr('安全设置') }}</text>
       <view class="menu-row" @click="openPwd">
@@ -76,6 +92,30 @@
       <text class="logout-text">{{ tr('退出登录') }}</text>
     </view>
 
+    <view v-if="watermarkAckVisible" class="mask" @click="closeWatermarkAck" @touchmove.stop="noop">
+      <view class="dialog" @click.stop="noop">
+        <view class="dialog-head">
+          <text class="dialog-title">{{ tr('关闭显示水印') }}</text>
+          <text class="dialog-close" @click="closeWatermarkAck">×</text>
+        </view>
+        <text class="wm-ack-text">{{ tr('根据《人工智能生成合成内容标识办法》，关闭显示水印后仍会保留文件元数据中的隐式标识。请勿利用关闭水印功能传播虚假信息或误导他人。') }}</text>
+        <view class="ack-row" @click="toggleWatermarkAck">
+          <view :class="['ack-box', watermarkAck ? 'ack-box-on' : '']">
+            <text v-if="watermarkAck" class="ack-check">✓</text>
+          </view>
+          <text class="ack-text">{{ tr('我已了解上述合规要求并承担相应责任') }}</text>
+        </view>
+        <view class="dialog-actions">
+          <view class="dialog-btn dialog-btn-cancel" @click="closeWatermarkAck">
+            <text class="dialog-btn-cancel-text">{{ tr('取消') }}</text>
+          </view>
+          <view :class="['dialog-btn', 'dialog-btn-ok', (watermarkAck && !savingWatermark) ? '' : 'dialog-btn-disabled']" @click="confirmDisableWatermark">
+            <text class="dialog-btn-ok-text">{{ savingWatermark ? tr('提交中…') : tr('确认关闭') }}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
     <view v-if="pwdVisible" class="mask" @click="closePwd" @touchmove.stop="noop">
       <view class="dialog" @click.stop="noop">
         <view class="dialog-head">
@@ -103,7 +143,7 @@
 </template>
 
 <script>
-import { fetchProfile, updateProfile, changePassword, logoutApi, uploadAvatar, wallet } from '../../utils/api.uts'
+import { fetchProfile, updateProfile, changePassword, logoutApi, uploadAvatar, wallet, fetchWatermarkPref, updateWatermarkPref } from '../../utils/api.uts'
 import { getToken, saveUser, clearAuth, getStoredUser } from '../../utils/storage.uts'
 import { go, toast, fmtTime, money, fileUrl } from '../../utils/util.uts'
 import { iconGlyph } from '../../utils/icon-font.uts'
@@ -125,6 +165,11 @@ export default {
       confirmPassword: '',
       saving: false,
       pwdVisible: false,
+      // AI 合规水印：非会员强制显示，会员按站点策略可手动关闭。
+      watermark: null as any,
+      savingWatermark: false,
+      watermarkAck: false,
+      watermarkAckVisible: false,
       shortcuts: [
         { label: '资产', path: '/pages/assets/index', icon: 'PictureFilled', color: accent },
         { label: '任务', path: '/pages/tasks/index', icon: 'List', color: accent },
@@ -145,10 +190,16 @@ export default {
     const cached = getStoredUser()
     if (cached != null) this.applyUser(cached)
     this.load()
+    this.loadWatermark()
   },
   watch: {
     // 修改密码弹窗打开时锁住页面滚动，关闭后恢复。
     pwdVisible: function (value: any) {
+      if (value) lockPageScroll()
+      else unlockPageScroll()
+    },
+    // 关闭显示水印的合规提示弹窗同样锁定页面滚动。
+    watermarkAckVisible: function (value: any) {
       if (value) lockPageScroll()
       else unlockPageScroll()
     },
@@ -182,6 +233,61 @@ export default {
       } catch (e) {
         // 余额加载失败时使用资料中的 walletBalance
       }
+    },
+    async loadWatermark() {
+      try {
+        this.watermark = await fetchWatermarkPref()
+      } catch (e) {
+        // 未开启水印或无权限时不展示该卡片
+        this.watermark = null
+      }
+    },
+    watermarkHint(): string {
+      if (this.watermark == null) return ''
+      if (this.watermark.canClose != true) return translate('当前账号不支持关闭显示水印，AI 生成内容将保留水印标识。')
+      if (this.watermark.isMember == true) return translate('会员可关闭显示水印，关闭后仍保留文件元数据中的隐式标识。')
+      return translate('站点已开放所有用户关闭显示水印，关闭后仍保留文件元数据中的隐式标识。')
+    },
+    toggleWatermark() {
+      if (this.watermark == null || this.savingWatermark) return
+      if (this.watermark.canClose != true) {
+        toast(translate('当前账号不支持关闭显示水印'))
+        return
+      }
+      // 关闭前弹合规提示，开启直接提交。
+      if (this.watermark.enabled != true) {
+        this.saveWatermark(true)
+        return
+      }
+      this.watermarkAck = false
+      this.watermarkAckVisible = true
+    },
+    toggleWatermarkAck() {
+      this.watermarkAck = !this.watermarkAck
+    },
+    closeWatermarkAck() {
+      this.watermarkAckVisible = false
+    },
+    async saveWatermark(enabled: boolean) {
+      this.savingWatermark = true
+      try {
+        this.watermark = await updateWatermarkPref(enabled)
+        toast(translate(enabled ? '已开启显示水印' : '已关闭显示水印'))
+      } catch (err) {
+        toast((err as Error).message)
+        this.loadWatermark()
+      } finally {
+        this.savingWatermark = false
+      }
+    },
+    async confirmDisableWatermark() {
+      if (this.savingWatermark) return
+      if (!this.watermarkAck) {
+        toast(translate('请先勾选合规提示'))
+        return
+      }
+      this.watermarkAckVisible = false
+      await this.saveWatermark(false)
     },
     nickFirst(): string {
       if (this.nickname != '') return this.nickname.substring(0, 1)
@@ -676,5 +782,99 @@ export default {
 
 .dialog-btn-disabled {
   opacity: 0.6;
+}
+
+.wm-row {
+  margin-top: 20rpx;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wm-info {
+  flex: 1;
+  margin-right: 24rpx;
+}
+
+.wm-label {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+
+.wm-hint {
+  margin-top: 8rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 32rpx;
+}
+
+.toggle {
+  width: 88rpx;
+  height: 50rpx;
+  padding: 4rpx;
+  border-radius: 25rpx;
+  background-color: #cfd6e2;
+  flex-direction: row;
+  align-items: center;
+}
+
+.toggle-on {
+  background-color: var(--cs-accent, #2f6bff);
+  justify-content: flex-end;
+}
+
+.toggle-disabled {
+  opacity: 0.5;
+}
+
+.toggle-dot {
+  width: 42rpx;
+  height: 42rpx;
+  border-radius: 21rpx;
+  background-color: #ffffff;
+}
+
+.wm-ack-text {
+  margin-top: 24rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+  line-height: 36rpx;
+}
+
+.ack-row {
+  margin-top: 28rpx;
+  flex-direction: row;
+  align-items: flex-start;
+}
+
+.ack-box {
+  width: 36rpx;
+  height: 36rpx;
+  margin-top: 2rpx;
+  margin-right: 16rpx;
+  border-radius: 8rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  align-items: center;
+  justify-content: center;
+}
+
+.ack-box-on {
+  border-color: var(--cs-accent, #2f6bff);
+  background-color: var(--cs-accent, #2f6bff);
+}
+
+.ack-check {
+  color: #ffffff;
+  font-size: 24rpx;
+  line-height: 24rpx;
+}
+
+.ack-text {
+  flex: 1;
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  line-height: 36rpx;
 }
 </style>

@@ -744,13 +744,15 @@ function appItems(): AppCard[] {
       .map((app) => {
         const name = text(app, 'name') || text(app, 'title')
         const icon = text(app, 'icon')
+        const cover = text(app, 'image')
         const code = text(app, 'code')
         const isImage = /^(https?:\/\/|\/)/i.test(icon)
         return {
           name,
           summary: text(app, 'summary') || text(app, 'description'),
           icon: isImage ? '' : icon,
-          image: isImage ? icon : '',
+          // 应用封面优先于图标图片。
+          image: cover || (isImage ? icon : ''),
           // 统一应用入口：所有应用都走 /app/<code>，由应用页决定装修与承载方式。
           link: code ? `/app/${code}` : text(app, 'entryPath') || text(app, 'link'),
           group: text(app, 'category') || '全部应用',

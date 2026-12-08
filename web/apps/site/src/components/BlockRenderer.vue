@@ -557,6 +557,8 @@ const appCards = computed<Array<Record<string, unknown>>>(() =>
     name: app.name,
     summary: app.summary || app.description,
     icon: app.icon,
+    // 应用配置了封面图时优先展示封面，未配置时回退图标。
+    image: app.cover || '',
     entryPath: app.entryPath,
     category: app.category,
   })),
