@@ -25,6 +25,7 @@ logs/
 # editor / os
 .idea/
 .vscode/
+.trae/
 .DS_Store
 Thumbs.db
 *.log
