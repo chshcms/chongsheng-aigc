@@ -110,7 +110,10 @@ pnpm dev:site       # 站点，默认 http://localhost:5175
 
 Vite 会把 `/api` 与 `/storage` 代理到 `http://127.0.0.1:8080`，可通过 `VITE_PROXY_TARGET` 覆盖。
 
-移动端：用 HBuilderX 打开 `web/apps/uni`，运行到浏览器 / App / 小程序。页面读取本地存储的 `cs_api_base`（默认 `http://localhost:8080/api`）与 `cs_tenant_code`（默认 `demo`）。
+移动端：用 HBuilderX 打开 `web/apps/uni`，运行到浏览器 / App / 小程序。首次使用先复制 `web/apps/uni/utils/config.local.example.uts` 为 `config.local.uts`，填写服务器域名 `SERVER_ORIGIN`（该文件已被 `.gitignore` 忽略，不会提交）。
+
+- H5 本地开发：自动按当前访问 IP 拼接 8080（API）/ 5175（站点）/ 5176（WAP），无需改配置
+- 生产 / APP / 小程序：所有地址由 `SERVER_ORIGIN` 一处派生，要求同域部署 `/api/v1`、`/h5/` 与站点根路径
 
 ## 配置说明
 

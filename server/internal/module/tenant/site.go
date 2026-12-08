@@ -295,6 +295,118 @@ func (s *Service) UpdateSite(ctx context.Context, tenantID string, in SiteInput)
 	return s.GetSite(ctx, tenantID)
 }
 
+// WatermarkView 水印配置视图，未配置时返回默认值。
+type WatermarkView struct {
+	ExplicitEnabled bool   `json:"explicitEnabled"`
+	ExplicitText    string `json:"explicitText"`
+	ImplicitEnabled bool   `json:"implicitEnabled"`
+	MemberShow      bool   `json:"memberShow"`
+	CloseScope      string `json:"closeScope"`
+}
+
+// WatermarkCloseScopes C 端可关闭显示水印的范围。
+const (
+	WatermarkCloseAll    = "all"
+	WatermarkCloseMember = "member"
+)
+
+const defaultWatermarkText = "AI生成"
+
+func toWatermarkView(cfg WatermarkConfig) WatermarkView {
+	// 未配置过水印时按合规默认值返回：显示水印与隐式水印均开启。
+	explicit := true
+	if cfg.ExplicitEnabled != nil {
+		explicit = *cfg.ExplicitEnabled
+	}
+	implicit := true
+	if cfg.ImplicitEnabled != nil {
+		implicit = *cfg.ImplicitEnabled
+	}
+	show := true
+	if cfg.MemberShow != nil {
+		show = *cfg.MemberShow
+	}
+	scope := cfg.CloseScope
+	if scope != WatermarkCloseAll {
+		scope = WatermarkCloseMember
+	}
+	text := strings.TrimSpace(cfg.ExplicitText)
+	if text == "" {
+		text = defaultWatermarkText
+	}
+	return WatermarkView{
+		ExplicitEnabled: explicit,
+		ExplicitText:    text,
+		ImplicitEnabled: implicit,
+		MemberShow:      show,
+		CloseScope:      scope,
+	}
+}
+
+// GetWatermark 读取当前租户的 AI 合规水印配置。
+func (s *Service) GetWatermark(ctx context.Context) (*WatermarkView, error) {
+	tc := core.TenantFrom(ctx)
+	if tc == nil {
+		return nil, core.TenantRequired()
+	}
+	var t Tenant
+	if err := s.db.WithContext(core.WithPlatform(ctx)).Where("id = ?", tc.ID).First(&t).Error; err != nil {
+		return nil, core.Internal(err)
+	}
+	view := toWatermarkView(decodeSiteConfig(t.SiteConfigRaw).Watermark)
+	return &view, nil
+}
+
+// WatermarkInput 水印配置保存入参。
+type WatermarkInput struct {
+	ExplicitEnabled bool   `json:"explicitEnabled"`
+	ExplicitText    string `json:"explicitText"`
+	ImplicitEnabled bool   `json:"implicitEnabled"`
+	MemberShow      bool   `json:"memberShow"`
+	CloseScope      string `json:"closeScope"`
+}
+
+// UpdateWatermark 保存当前租户的 AI 合规水印配置。
+func (s *Service) UpdateWatermark(ctx context.Context, in WatermarkInput) (*WatermarkView, error) {
+	tc := core.TenantFrom(ctx)
+	if tc == nil {
+		return nil, core.TenantRequired()
+	}
+	var t Tenant
+	if err := s.db.WithContext(core.WithPlatform(ctx)).Where("id = ?", tc.ID).First(&t).Error; err != nil {
+		return nil, core.Internal(err)
+	}
+	text := strings.TrimSpace(in.ExplicitText)
+	if len([]rune(text)) > 100 {
+		return nil, core.BadRequest("水印内容不能超过 100 个字符")
+	}
+	if text == "" {
+		text = defaultWatermarkText
+	}
+	scope := in.CloseScope
+	if scope != WatermarkCloseAll {
+		scope = WatermarkCloseMember
+	}
+	cfg := decodeSiteConfig(t.SiteConfigRaw)
+	show, explicit, implicit := in.MemberShow, in.ExplicitEnabled, in.ImplicitEnabled
+	cfg.Watermark = WatermarkConfig{
+		ExplicitEnabled: &explicit,
+		ExplicitText:    text,
+		ImplicitEnabled: &implicit,
+		MemberShow:      &show,
+		CloseScope:      scope,
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, core.Internal(err)
+	}
+	if err := s.db.WithContext(core.WithPlatform(ctx)).Model(&Tenant{}).Where("id = ?", tc.ID).
+		Updates(map[string]any{"site_config_json": string(raw), "updated_at": nowUTC()}).Error; err != nil {
+		return nil, core.Internal(err)
+	}
+	return s.GetWatermark(ctx)
+}
+
 // AllowEndUserRegister 当前站点的 C 端注册开关。
 func (s *Service) AllowEndUserRegister(ctx context.Context) (bool, error) {
 	tc := core.TenantFrom(ctx)

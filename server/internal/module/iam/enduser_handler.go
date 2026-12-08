@@ -199,6 +199,33 @@ func (h *Handler) ClientUpdateProfile(c *gin.Context) {
 	core.OK(c, view)
 }
 
+// ClientWatermark 当前用户的水印偏好与可操作性。
+func (h *Handler) ClientWatermark(c *gin.Context) {
+	view, err := h.svc.ClientWatermark(c.Request.Context())
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
+// ClientUpdateWatermark 会员手动开启/关闭显示水印。
+func (h *Handler) ClientUpdateWatermark(c *gin.Context) {
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		core.Fail(c, core.BadRequest("参数错误"))
+		return
+	}
+	view, err := h.svc.UpdateClientWatermark(c.Request.Context(), req.Enabled)
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
 // ClientChangePassword 当前 C 端用户修改密码。
 func (h *Handler) ClientChangePassword(c *gin.Context) {
 	var req struct {

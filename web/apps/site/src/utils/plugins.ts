@@ -1,6 +1,7 @@
 import type { Router } from 'vue-router'
 import { ref } from 'vue'
 import { appApi, type AppView } from '@cs/api-sdk'
+import { setAssetDetail } from '@cs/ui'
 import { registerMaterials, type MaterialDefinition } from '@cs/page-schema'
 import {
   loadPluginModule,
@@ -10,6 +11,7 @@ import {
   type PluginContext,
   type PluginModule,
 } from '@cs/plugin-contract'
+import router from './router'
 import { siteState } from './site'
 
 // 站点插件装载：拉取已启用应用，注册清单/物料/插槽与前端模块。
@@ -50,6 +52,34 @@ export function contextOf(
       id: siteState.profile?.id || '',
       code: siteState.profile?.code || 'demo',
       name: siteState.profile?.name || '',
+    },
+    // 插件查看大图 / 任务详情统一进入站点资产详情页，不在插件内直接打开原文件。
+    openAssetDetail(asset) {
+      setAssetDetail(
+        {
+          id: asset.id || asset.taskId || '',
+          kind: asset.kind || 'image',
+          fileId: '',
+          url: asset.url,
+          thumbUrl: asset.cover || asset.url,
+          width: 0,
+          height: 0,
+          durationMs: 0,
+          sizeBytes: 0,
+          mime: asset.mime || '',
+          source: 'plugin',
+          taskId: asset.taskId || '',
+          moderationStatus: '',
+          public: false,
+          meta: {
+            title: asset.title || '',
+            prompt: asset.prompt || '',
+          },
+          createdAt: asset.createdAt || '',
+        },
+        asset.mine !== false,
+      )
+      void router.push('/asset-detail')
     },
   }
 }

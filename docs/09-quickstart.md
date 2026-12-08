@@ -65,10 +65,17 @@ Vite 会把 `/api` 与 `/storage` 代理到 `http://127.0.0.1:8080`，可用 `VI
 
 ## 3. 启动 uni-app x
 
-用 HBuilderX 打开 `web/apps/uni`，选择「运行到浏览器 / App / 小程序」。页面会读取本地存储的 `cs_api_base` 与 `cs_tenant_code`：
+用 HBuilderX 打开 `web/apps/uni`，选择「运行到浏览器 / App / 小程序」。
 
-- `cs_api_base`：默认 `http://localhost:8080/api`
-- `cs_tenant_code`：默认 `demo`
+首次使用先复制 `web/apps/uni/utils/config.local.example.uts` 为 `config.local.uts`，填写服务器域名：
+
+```ts
+export const SERVER_ORIGIN = 'https://your-domain.com'
+```
+
+- `config.local.uts` 已被 `.gitignore` 忽略，真实域名不要提交到仓库
+- H5 本地开发：自动按当前访问 IP 拼接 8080（API）/ 5175（站点）/ 5176（WAP），无需修改
+- 生产 / APP / 小程序：API、站点、WAP 地址全部由 `SERVER_ORIGIN` 派生，要求同域部署 `/api/v1`、`/h5/` 与站点根路径
 
 移动端已包含物料渲染器（`cs-page-renderer`）、自定义 TabBar（`cs-tabbar`）与装修多页面入口（`pages/page/index`）。
 

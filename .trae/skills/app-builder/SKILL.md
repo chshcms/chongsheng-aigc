@@ -31,7 +31,18 @@ description: Generate a shippable ChongshengAIGC app plugin from a feature descr
 4. 前端只能通过 `/api/v1/client/plugins/<code>/proxy/...` 调自身后端；AI 能力走 `/api/v1/client/ai/*`；禁止在插件里硬编码 AI Key。
 5. manifest 只允许白名单字段，禁止写 `workDir`、`routePrefix`、`entryPath`，详见 `references/manifest-schema.md`。
 6. 前端产物固定为 `module.mjs` + `module.css`；`vue` 必须打进包，不能设为 external。
-7. 交付前必须通过 `scripts/verify.ps1`；验证失败不得声称完成。
+7. 前端必须适配站点主题：颜色、背景、边框只用站点下发的 `--site-*` CSS 变量（可带兜底值），禁止写死十六进制色值，禁止假设浅色背景；交付前必须在亮色与暗夜黑主题下各检查一次文字与背景对比度。
+8. 界面文案必须中英双语并跟随站点语言（`@cs/ui/i18n` 的 `locale` 或 `localStorage['cs-site-locale']`），禁止只写死中文文案。
+9. 涉及模型选择时，只能展示厂商 `overridden === true` 的模型，不得用「零售价 > 0」等其他条件替代；每个选项必须同时显示厂商 LOGO（无 LOGO 用厂商首字占位）、模型名称、输入价格（如有）与输出价格。
+10. 交付必须产出并汇报两个包，缺一不可：
+    - `dist/<code>-<version>.zip`：运行包，可直接导入总后台完成上架；
+    - `dist/<code>-<version>-src.zip`：源码包，含 `server/cmd/<code>/`、`web/apps/<code>/` 与 `manifest.json`，排除 `node_modules`、`dist`，用于提交上架审核 / 源码交付。
+    版本未提交上架前可用同一 `version` 重新打包；已提交上架或分发后再次改动需先提升 manifest `version`。只交源码或只构建不打包视为未完成。
+11. 交付前必须通过 `scripts/verify.ps1`；验证失败不得声称完成。
+12. 登录态必须显式处理：接口 401 与登录按钮统一走同一跳转逻辑，优先调用 `ctx.onAuthRequired`。Web 端（站点 / 租户后台 / 总后台）登录页为 `/login?redirect=<当前完整路径>`；手机端（uni H5 / APP / 小程序）登录页为 `/pages/login/index?redirect=<uni 路由>`，禁止跳 `/login`。需要登录才能使用的页面，未登录时必须显示登录按钮入口，不能只留空白或直接报错。
+13. 任务结果、作品列表中的「查看大图 / 查看详情」必须跳转宿主资产详情页：调用 `ctx.openAssetDetail({ id, kind, title, url, cover, prompt, mime, taskId, createdAt, mine })`，禁止用 `window.open` 或 `<a target="_blank">` 直接打开原文件；仅当宿主未提供该能力时才允许回退到原文件。能取到资产 ID 时应先补齐 `id`，保证详情页的下载、删除可用。
+14. 首屏样式必须先于挂载：有样式的插件必须在 `mount` 中先等待 `module.css` 注入完成，再 `createApp().mount()`；允许 `mount` 返回 `Promise<cleanup>`（宿主会 await 并保持加载态）。禁止先挂载再异步补样式，导致首屏无样式闪动。样式按 `ctx.app.code` 幂等注入（`style[data-app-css-<code>]`）；宿主已用 `<link data-cs-app="<code>">` 预加载时直接复用，不要重复 fetch。
+15. 自定义下拉 / 浮层必须做方向自适应：展开前测量触发元素上下方的视口剩余空间，下方不足以容纳面板且上方更宽裕时向上展开，并设置 `max-height` + 内部滚动；禁止固定向下展开导致面板被视口裁切、必须滚动页面才能看到选项。
 
 ## 工作流
 
@@ -117,6 +128,15 @@ cd <root>\web
 pnpm install
 ```
 
+实现界面时必须遵守：
+
+- 主题：样式统一使用 `var(--site-bg)`、`var(--site-surface)`、`var(--site-surface-soft)`、`var(--site-ink)`、`var(--site-muted)`、`var(--site-line)`、`var(--site-brand)`，不要写死颜色；暗色主题由站点装修配色下发。
+- 语言：文案走中英双语词条，跟随站点语言（`@cs/ui/i18n` 的 `locale`，存储键 `cs-site-locale`），不要在模板里只写死中文。
+- 模型选择：调用 `/api/v1/client/ai/catalog?capability=<能力>` 后，仅保留 `overridden === true` 的厂商；选项展示厂商 LOGO、模型名、输入价格（如有）和输出价格。
+- 登录态：401 与登录按钮统一处理；Web 端跳 `/login?redirect=<当前路径>`，手机端（uni）跳 `/pages/login/index?redirect=<uni 路由>`；需要登录的页面未登录时展示登录按钮入口。参考 `references/frontend-contract.md` 的「登录态与 401 处理」。
+- 首屏样式：`src/index.ts` 必须在 `mount` 里 `await ensureCss(ctx.app.code)` 后再创建 Vue 应用（模板已实现），样式按应用 code 幂等注入；不要先挂载再异步补样式。
+- 下拉 / 浮层：自定义下拉按视口空间自动向上或向下展开（下方不足时向上），面板设置 `max-height` + 内部滚动，避免移动端被底部裁切或必须滚动整页。
+
 具体契约见 `references/frontend-contract.md`。
 
 ### Step 4 · 编写 manifest
@@ -146,13 +166,21 @@ powershell -ExecutionPolicy Bypass -File "<skill-dir>\scripts\verify.ps1" -Code 
 
 检查 manifest 字段、表名前缀、鉴权调用、禁用依赖、产物完整性。任何 FAIL 都必须修复后重跑，直到通过。
 
-### Step 7 · 打包
+### Step 7 · 打包（必做）
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "<skill-dir>\scripts\pack.ps1" -Code <code> -Root "<root>"
 ```
 
-输出 `dist/<code>-<version>.zip`，zip 根目录包含 `manifest.json`、可执行文件、`module.mjs`、`module.css`。
+输出 `dist/<code>-<version>.zip`，zip 根目录包含 `manifest.json`、可执行文件、`module.mjs`、`module.css`，可直接导入总后台提交上架。
+
+同时必须产出源码包 `dist/<code>-<version>-src.zip`：
+
+- 包含 `server/cmd/<code>/`、`web/apps/<code>/`（排除 `node_modules`、`dist`）以及一份 `manifest.json`。
+- 用 `robocopy ... /XD node_modules dist` 拷贝到临时目录后 `Compress-Archive`，避免把依赖和构建产物打进源码包。
+
+- 版本处理：从未在总后台提交 / 上架过的包，可直接用同一 `version` 重新构建打包覆盖；已经提交上架或分发后再改动，必须先提升 manifest `version` 再打包，避免缓存与版本混淆。
+- 没有这两个 zip 就不要声称任务完成；汇报时必须给出两个路径。
 
 ### Step 8 · 启动本地环境（刚安装框架或用户要求时）
 

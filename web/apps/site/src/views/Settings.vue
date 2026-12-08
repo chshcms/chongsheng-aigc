@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type UploadRequestOptions } from 'element-plus'
-import { clientAuthApi, type EndUserView } from '@cs/api-sdk'
+import { clientAuthApi, type ClientWatermarkPref, type EndUserView } from '@cs/api-sdk'
 import { clearAuth } from '@cs/shared'
 import { siteState } from '../utils/site'
 import { t } from '../utils/i18n'
@@ -17,6 +17,20 @@ const uploading = ref(false)
 const pwdVisible = ref(false)
 const savingPwd = ref(false)
 const pwdForm = reactive({ oldPassword: '', newPassword: '', confirm: '' })
+// AI 合规水印：非会员强制显示，会员按站点策略可手动关闭。
+const watermarkPref = ref<ClientWatermarkPref | null>(null)
+const savingWatermark = ref(false)
+// 关闭显示水印前需勾选合规提示。
+const watermarkAckVisible = ref(false)
+const watermarkAck = ref(false)
+
+const watermarkHint = computed(() => {
+  const pref = watermarkPref.value
+  if (!pref) return ''
+  if (!pref.canClose) return t('settings.watermarkLockedHint')
+  if (pref.isMember) return t('settings.watermarkMemberHint')
+  return t('settings.watermarkAllHint')
+})
 
 const nickname = computed(() => profile.value?.nickname || siteState.user?.nickname || t('me.user'))
 const account = computed(() => profile.value?.phone || profile.value?.email || t('settings.unboundAccount'))
@@ -110,6 +124,46 @@ async function savePassword() {
   }
 }
 
+async function loadWatermark() {
+  try {
+    watermarkPref.value = await clientAuthApi.watermark()
+  } catch {
+    watermarkPref.value = null
+  }
+}
+
+async function toggleWatermark(value: string | number | boolean) {
+  if (!value) {
+    // 关闭前必须勾选合规提示，确认后才提交。
+    watermarkAck.value = false
+    watermarkAckVisible.value = true
+    return
+  }
+  await saveWatermark(true)
+}
+
+async function saveWatermark(enabled: boolean) {
+  savingWatermark.value = true
+  try {
+    watermarkPref.value = await clientAuthApi.updateWatermark(enabled)
+    ElMessage.success(t('settings.watermarkSaved'))
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : t('settings.watermarkSaveFail'))
+    await loadWatermark()
+  } finally {
+    savingWatermark.value = false
+  }
+}
+
+async function confirmDisableWatermark() {
+  if (!watermarkAck.value) {
+    ElMessage.warning(t('settings.watermarkAckRequired'))
+    return
+  }
+  watermarkAckVisible.value = false
+  await saveWatermark(false)
+}
+
 function logout() {
   clearAuth()
   siteState.user = null
@@ -117,7 +171,10 @@ function logout() {
   router.push('/login')
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  void loadWatermark()
+})
 </script>
 
 <template>
@@ -169,6 +226,22 @@ onMounted(load)
       </div>
     </section>
 
+    <section v-if="watermarkPref" class="card">
+      <h2>{{ t('settings.watermark') }}</h2>
+      <div class="watermark-row">
+        <div class="watermark-meta">
+          <span>{{ t('settings.watermarkShow') }}</span>
+          <p>{{ watermarkHint }}</p>
+        </div>
+        <el-switch
+          :model-value="watermarkPref.enabled"
+          :disabled="!watermarkPref.canClose"
+          :loading="savingWatermark"
+          @change="toggleWatermark"
+        />
+      </div>
+    </section>
+
     <section class="card">
       <h2>{{ t('settings.security') }}</h2>
       <div class="security">
@@ -194,6 +267,22 @@ onMounted(load)
     <section class="card">
       <el-button type="danger" plain @click="logout">{{ t('me.logout') }}</el-button>
     </section>
+
+    <el-dialog v-model="watermarkAckVisible" :title="t('settings.watermarkAckTitle')" width="420px">
+      <p class="watermark-ack-text">{{ t('settings.watermarkAckText') }}</p>
+      <el-checkbox v-model="watermarkAck">{{ t('settings.watermarkAckCheck') }}</el-checkbox>
+      <template #footer>
+        <el-button @click="watermarkAckVisible = false">{{ t('settings.watermarkAckCancel') }}</el-button>
+        <el-button
+          type="primary"
+          :disabled="!watermarkAck"
+          :loading="savingWatermark"
+          @click="confirmDisableWatermark"
+        >
+          {{ t('settings.watermarkAckConfirm') }}
+        </el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="pwdVisible" :title="t('settings.changePassword')" width="380px">
       <el-form label-position="top">
@@ -243,6 +332,27 @@ onMounted(load)
   border-radius: 16px;
   background: var(--site-surface, #ffffff);
   border: 1px solid var(--site-line, #e5e9f2);
+}
+
+.watermark-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.watermark-meta p {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--site-muted, #536174);
+}
+
+.watermark-ack-text {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--site-muted, #536174);
 }
 
 .account {

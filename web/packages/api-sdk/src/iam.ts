@@ -177,3 +177,55 @@ export const iamApi = {
     },
   },
 }
+
+// PlatformUser 总后台管理员账号。
+export interface PlatformUser {
+  id: string
+  username: string
+  nickname: string
+  avatar: string
+  status: string
+  mfaEnabled: boolean
+  lastLoginAt: string | null
+  createdAt: string
+  // self 标记当前登录账号，前端据此禁用禁用/删除操作。
+  self: boolean
+}
+
+export interface PlatformUserListParams {
+  page?: number
+  pageSize?: number
+  keyword?: string
+  status?: string
+}
+
+export interface CreatePlatformUserPayload {
+  username: string
+  nickname?: string
+  password: string
+}
+
+export interface UpdatePlatformUserPayload {
+  nickname?: string
+  avatar?: string
+  status?: string
+}
+
+// platformUsersApi 总后台管理员管理，仅平台端可用。
+export const platformUsersApi = {
+  list(params: PlatformUserListParams = {}) {
+    return request<PageResult<PlatformUser>>({ url: '/platform/users', params })
+  },
+  create(payload: CreatePlatformUserPayload) {
+    return request<PlatformUser>({ url: '/platform/users', method: 'POST', data: payload })
+  },
+  update(id: string, payload: UpdatePlatformUserPayload) {
+    return request<null>({ url: `/platform/users/${id}`, method: 'PUT', data: payload })
+  },
+  resetPassword(id: string, password: string) {
+    return request<null>({ url: `/platform/users/${id}/reset-password`, method: 'POST', data: { password } })
+  },
+  remove(id: string) {
+    return request<null>({ url: `/platform/users/${id}`, method: 'DELETE' })
+  },
+}

@@ -37,3 +37,18 @@ web/playwright-report/
 web/apps/uni/unpackage/
 docs/.vitepress/cache/
 .gotmp/
+
+# 插件应用源码（以应用包 zip 分发，不提交到框架仓库）
+# 只放行框架自身的 cmd / web 应用，其余目录视作插件应用自动忽略
+server/cmd/*
+!server/cmd/server/
+!server/cmd/csctl/
+!server/cmd/probe/
+web/apps/*
+!web/apps/admin/
+!web/apps/platform/
+!web/apps/site/
+!web/apps/uni/
+
+# uni 本地环境配置（含真实服务器域名，禁止提交）
+web/apps/uni/utils/config.local.uts

@@ -226,55 +226,88 @@ app.directive('perm', {
 ### 3.1 目录结构
 
 ```text
-apps/uni/
-├── src/
-│   ├── pages/                    # 固定壳页面（tab 页 + 核心功能页）
-│   │   ├── home/index.uvue       # 装修首页（壳）
-│   │   ├── chat/index.uvue       # AI 对话
-│   │   ├── create/index.uvue     # 创作中心
-│   │   ├── image/index.uvue      # 生图
-│   │   ├── video/index.uvue      # 生视频
-│   │   ├── audio/index.uvue      # 配音/音频
-│   │   ├── works/index.uvue      # 我的作品
-│   │   ├── mine/index.uvue       # 我的
-│   │   ├── login/index.uvue
-│   │   └── webview/index.uvue
-│   ├── components/
-│   │   ├── cs-tabbar.uvue        # 自定义 TabBar
-│   │   ├── page-renderer.uvue    # 装修渲染器入口
-│   │   └── ...
-│   ├── materials/                # 装修物料（uvue 实现）
-│   ├── api/                      # 请求封装与模块 API
-│   ├── store/                    # user / app / chat
-│   ├── utils/                    # sse.ts、task.ts、expr.ts、format.ts
-│   ├── static/
-│   ├── app.uvue
-│   ├── pages.json
-│   └── manifest.json
-├── vite.config.ts
-└── package.json
+web/apps/uni/                     # uni-app x 工程（用 HBuilderX 打开）
+├── App.uvue                      # 应用入口与全局生命周期
+├── main.uts                      # 运行时入口
+├── manifest.json                 # 应用名称、AppID、各平台配置
+├── pages.json                    # 页面路由、TabBar、分包
+├── index.html                    # H5 入口模板
+├── package.json
+├── pages/                        # 页面（一个目录一个页面，入口 index.uvue）
+│   ├── index/                    # 装修首页
+│   ├── page/                     # 装修多页面入口
+│   ├── apps/                     # 应用中心 / 应用详情（小程序、APP 用 web-view 加载 WAP 页）
+│   ├── tasks/                    # 任务中心
+│   ├── assets/ · asset-detail/   # 我的资产 / 资产明细
+│   ├── mine/ · settings/         # 我的 / 设置
+│   ├── login/ · forgot/          # 登录 / 找回密码
+│   ├── invite/                   # 邀请
+│   ├── ledger/ · orders/ · recharge/ · pricing/   # 账单 / 订单 / 充值 / 定价
+│   └── agents/ · notices/ · help/ · contact/ · feedback/ · agreement/ · about/
+├── components/                   # uvue 组件
+│   ├── cs-page-renderer/         # 装修 JSON 渲染器
+│   ├── cs-tabbar/                # 自定义 TabBar
+│   ├── cs-navbar/                # 自定义导航栏
+│   ├── cs-ai-creator/            # AI 创作面板
+│   ├── cs-model-picker/          # 模型选择
+│   ├── chat-view/                # 对话视图
+│   ├── image-view/ · video-view/ · speech-view/ · music-view/ · digital-view/
+├── utils/                        # 工具与请求封装
+│   ├── config.uts                # 服务器域名派生（API / 站点 / WAP）
+│   ├── config.local.example.uts  # 本地配置示例
+│   ├── config.local.uts          # 真实域名（本地文件，不提交）
+│   ├── request.uts               # 请求封装、401 登录处理
+│   ├── i18n.uts · content-i18n.uts
+│   ├── theme.uts · site-theme.uts
+│   └── ...                       # 存储、分享、预览、缓存、安全区等
+├── static/                       # 图标字体、封面、webview SDK
+└── uni_modules/                  # 可选：uni 插件（安装后生成）
 ```
 
 ### 3.2 页面清单
 
-| 页面 | 说明 |
-| --- | --- |
-| 首页 | 装修渲染（`page.code=home`），下拉刷新、骨架屏 |
-| AI 对话 | 会话列表、流式消息、引用、工具调用卡片、模型切换 |
-| 创作中心 | 生图/生视频/配音入口、模板、最近作品、额度提示 |
-| 生图 | 提示词、参考图、尺寸/风格/批量、进度与结果、保存与分享 |
-| 生视频 | 文/图生视频、时长与分辨率、进度轮询、预览与保存 |
-| 配音/音频 | 文本转语音、音色选择、上传转写（ASR）、音频播放 |
-| 作品 | 我的作品、收藏、删除、下载、分享 |
-| 知识库/内容 | 列表、详情（数据源驱动，可被装修替代） |
-| 我的 | 登录态、额度、订单、收藏、反馈、设置 |
-| 登录 | 手机号验证码 / 微信小程序授权 |
-| WebView | 外链白名单页面 |
-| 装修自定义页 | 通用页 `/pages/diy/index?code=xxx`，由 Schema 决定内容 |
+| 页面 | 路由 | 说明 |
+| --- | --- | --- |
+| 首页 | `pages/index/index` | 装修首页（`page.code=home`），下拉刷新、骨架屏 |
+| 应用中心 | `pages/apps/index` | 应用列表，下拉刷新 |
+| 应用详情 | `pages/apps/detail` | 应用详情；小程序 / APP 用 web-view 加载 WAP 同名页面 |
+| 智能体 | `pages/agents/index` | 智能体列表 |
+| 智能体对话 | `pages/agents/detail` | 智能体对话，流式消息 |
+| 任务记录 | `pages/tasks/index` | AI 任务列表、进度与结果查看 |
+| 我的 | `pages/mine/index` | 用户中心：资产、订单、任务等入口 |
+| 我的资产 | `pages/assets/index` | 资产列表 |
+| 资产明细 | `pages/asset-detail/index` | 单条资产详情 |
+| 账单流水 | `pages/ledger/index` | 余额 / 算力流水 |
+| 我的订单 | `pages/orders/index` | 订单列表 |
+| 充值中心 | `pages/recharge/index` | 套餐充值 / 支付 |
+| 价格套餐 | `pages/pricing/index` | 套餐与模型价格展示 |
+| 邀请有礼 | `pages/invite/index` | 邀请码与分享链接（使用 `WEB_BASE`） |
+| 消息通知 | `pages/notices/index` | 站内公告 / 通知 |
+| 登录注册 | `pages/login/index` | 手机号验证码 / 微信小程序授权 |
+| 找回密码 | `pages/forgot/index` | 密码找回 |
+| 账号设置 | `pages/settings/index` | 个人资料、密码、退出登录 |
+| 帮助中心 | `pages/help/index` | 常见问题 |
+| 在线反馈 | `pages/feedback/index` | 提交反馈 |
+| 联系我们 | `pages/contact/index` | 联系方式 |
+| 关于我们 | `pages/about/index` | 版本与简介 |
+| 协议 | `pages/agreement/index` | 用户协议 / 隐私政策 |
+| 装修自定义页 | `pages/page/index` | 通用装修页，由页面 Schema 决定内容 |
 
-> 价格展示：创作页（生图/生视频/配音）在参数变化时调用 `/api/v1/ai/quote` 展示预估零售价与剩余额度；余额不足时置灰提交并引导充值或升级套餐，不在前端内置任何单价，避免与后台调价不一致。
+> 价格展示：涉及 AI 创作的页面在参数变化时调用 `/api/v1/ai/quote` 展示预估零售价与剩余额度；余额不足时置灰提交并引导充值或升级套餐，不在前端内置任何单价，避免与后台调价不一致。
 
-### 3.3 网络层
+### 3.3 环境配置
+
+uni 端不用 Vite 环境变量，服务器地址统一在本地文件 `utils/config.local.uts` 中维护：
+
+```ts
+export const SERVER_ORIGIN = 'https://your-domain.com'
+```
+
+- 首次使用复制 `utils/config.local.example.uts` 为 `utils/config.local.uts`；该文件已被 `.gitignore` 忽略，真实域名不提交仓库。
+- H5 本地开发：自动按当前访问 IP 拼接 8080（API）/ 5175（站点）/ 5176（WAP），无需修改配置。
+- 生产 / APP / 小程序：`API_BASE`、`API_ORIGIN`、`WEB_BASE`、`WAP_BASE` 全部由 `SERVER_ORIGIN` 派生，要求同域部署 `/api/v1`、`/h5/` 与站点根路径。
+
+### 3.4 网络层
 
 ```ts
 // src/api/request.ts
@@ -304,7 +337,7 @@ export function request<T>(options: RequestOptions): Promise<T> {
 }
 ```
 
-### 3.4 流式对话（SSE / 分块）
+### 3.5 流式对话（SSE / 分块）
 
 ```ts
 // src/utils/sse.ts —— 编译期分端实现
@@ -357,7 +390,7 @@ export function chatStream(payload: ChatPayload, handlers: StreamHandlers) {
 - 小程序需在 `manifest.json` 配置 request 合法域名（HTTPS）。
 - 图像/视频/音频**不走 SSE**：使用 `src/utils/task.ts` 创建任务后轮询（2s 起，指数退避至 10s），支持取消与进度展示；H5 可选用 SSE 订阅 `/ai/tasks/{id}/stream`。
 
-### 3.5 装修渲染接入
+### 3.6 装修渲染接入
 
 ```vue
 <!-- pages/home/index.uvue -->
@@ -384,14 +417,14 @@ onLoad(async () => {
 - 物料按需注册；未注册或端不支持的物料渲染占位（可配置隐藏）。
 - 渲染日志：物料缺失/表达式错误上报 `/api/v1/client/telemetry/render-error`（采样 10%）。
 
-### 3.6 自定义 TabBar
+### 3.7 自定义 TabBar
 
 - `pages.json`：固定 2~5 个 tab 壳页面（`pages/home/index`、`pages/mine/index` 等），`tabBar.custom=true`。
 - `cs-tabbar.uvue`：从页面配置（`page.type=tabbar`）读取图标/文案/顺序/跳转，使用 `uni.switchTab` 切换。
 - 安全区：`const { safeAreaInsets } = uni.getSystemInfoSync()`，底部 padding 动态计算。
 - PC/H5 宽屏：底部 TabBar 转为顶部导航（`#ifdef H5` + 媒体查询），保持同一份配置。
 
-### 3.7 分包与性能
+### 3.8 分包与性能
 
 | 项 | 策略 |
 | --- | --- |
@@ -402,7 +435,7 @@ onLoad(async () => {
 | 长列表 | 分页 + 触底加载，单页 ≤ 20 条；超过 200 节点拆分页面 |
 | 首屏 | 骨架屏 + 数据并行请求；装修 Schema 走 CDN 缓存（ETag） |
 
-### 3.8 uvue 兼容限制清单（物料开发必须遵守）
+### 3.9 uvue 兼容限制清单（物料开发必须遵守）
 
 | 限制 | 说明 |
 | --- | --- |
@@ -416,7 +449,7 @@ onLoad(async () => {
 
 > 物料同时提供 H5 与 MP 两个实现时，H5 分支可用标准 Vue + CSS，但需保证**视觉一致**。
 
-### 3.9 构建与发布
+### 3.10 构建与发布
 
 | 目标 | 命令 | 产物 |
 | --- | --- | --- |
@@ -448,7 +481,8 @@ CI 中使用 `miniprogram-ci` 上传体验版，需配置 `private.{appid}.key` 
 
 | 变量 | admin | uni | 说明 |
 | --- | --- | --- | --- |
-| `VITE_API_BASE` | ✅ | ✅ | API 网关地址 |
+| `VITE_API_BASE` | ✅ | - | admin API 网关地址 |
+| `SERVER_ORIGIN`（`utils/config.local.uts`） | - | ✅ | uni 服务器域名，API / 站点 / WAP 均由它派生（本地文件，不提交） |
 | `VITE_PORTAL` | ✅ | - | `platform` / `tenant` |
 | `VITE_APP_TITLE` | ✅ | ✅ | 品牌名 |
 | `VITE_CDN_BASE` | ✅ | ✅ | 静态资源与素材 CDN |

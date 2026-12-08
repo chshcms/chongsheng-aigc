@@ -30,6 +30,8 @@ type EndUser struct {
 	Avatar       string `gorm:"column:avatar;size:255" json:"avatar"`
 	Level        string `gorm:"column:level;size:32" json:"level"`
 	TagsJSON     string `gorm:"column:tags_json;type:text" json:"tags"`
+	// WatermarkDisabled 会员手动关闭显示水印的偏好，非会员始终显示水印。
+	WatermarkDisabled bool `gorm:"column:watermark_disabled;not null;default:false" json:"-"`
 	// InviteCode 专属邀请码，用于生成邀请链接；注册后首次进入邀请页时生成。
 	InviteCode  string         `gorm:"column:invite_code;size:32;index" json:"inviteCode"`
 	Status      string         `gorm:"column:status;size:16;not null;default:active" json:"status"`

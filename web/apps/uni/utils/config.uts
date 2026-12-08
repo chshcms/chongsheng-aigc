@@ -1,33 +1,53 @@
 // 站点 API 基础配置。
-// H5 下按当前访问域名动态拼接，便于用 localhost 或局域网 IP（如 192.168.x.x）联调；
-// 非 H5 环境没有 location，继续使用 localhost。
-function resolveHost(): string {
+// 服务器域名从 config.local.uts 读取（该文件已被 .gitignore 忽略，禁止提交真实域名），
+// 首次使用请复制 config.local.example.uts 为 config.local.uts 并填写。
+// 其余地址都由这一个域名派生，要求同域部署：
+//   https://xxx.com/api/v1  -> 服务端 8080
+//   https://xxx.com/h5/     -> 移动端（uni H5）
+//   https://xxx.com/        -> 站点前台
+// H5 开发态（带 5175 / 5176 等端口）自动按本机 IP + 各服务端口拼接，无需改配置。
+import { SERVER_ORIGIN } from './config.local.uts'
+
+// 非 80 / 443 端口视为 H5 本地开发。
+function isDevPort(port: string): boolean {
+  return port != '' && port != '80' && port != '443'
+}
+
+function h5Host(): string {
   // #ifdef H5
   if (typeof location != 'undefined' && location.hostname != '') {
     return location.hostname
   }
   // #endif
-  return '192.168.0.29'
+  return ''
 }
 
-const host: string = resolveHost()
+function h5Port(): string {
+  // #ifdef H5
+  if (typeof location != 'undefined') {
+    return location.port
+  }
+  // #endif
+  return ''
+}
 
-//export const API_BASE: string = 'http://' + host + ':8080/api/v1'
-export const API_BASE: string = 'https://y56.cdn.dj92.cc/api/v1'
+const devHost: string = h5Host()
+const isDev: boolean = devHost != '' && isDevPort(h5Port())
+
+// API 服务地址（含 /api/v1）：开发直连 8080，生产同域走网关。
+export const API_BASE: string = (isDev ? 'http://' + devHost + ':8080' : SERVER_ORIGIN) + '/api/v1'
 
 // 服务端域名，用于补齐接口返回的 /storage/... 文件相对地址。
-//export const API_ORIGIN: string = 'http://' + host + ':8080'
-export const API_ORIGIN: string = 'https://y56.cdn.dj92.cc'
+export const API_ORIGIN: string = isDev ? 'http://' + devHost + ':8080' : SERVER_ORIGIN
 
 // 站点标识：未显式指定时使用 demo，可通过 ?site=xxx 覆盖并缓存。
 export const DEFAULT_SITE_CODE: string = 'demo'
 
 // 站点网页访问地址，用于生成邀请链接等对外地址。
-export const WEB_BASE: string = 'http://' + host + ':5175'
+export const WEB_BASE: string = isDev ? 'http://' + devHost + ':5175' : SERVER_ORIGIN
 
 // wap（uni H5）端访问地址：小程序 / APP 的 web-view 直接加载移动端同名应用页。
-//export const WAP_BASE: string = 'http://' + host + ':5176/h5/'
-export const WAP_BASE: string = 'https://y56.cdn.dj92.cc/h5/'
+export const WAP_BASE: string = isDev ? 'http://' + devHost + ':5176/h5/' : SERVER_ORIGIN + '/h5/'
 
 // 终端类型：uni 端固定读取移动端装修。
 export const TERMINAL: string = 'wap'

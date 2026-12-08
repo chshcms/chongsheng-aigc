@@ -28,7 +28,7 @@
 | --- | --- | --- |
 | `platform_user` | 平台管理员 | `username` `password_hash` `status` `mfa_secret_enc` `last_login_at` |
 | `platform_role` / `platform_permission` | 平台 RBAC | `code` `name` |
-| `tenant` | 租户 | `code` `name` `isolation_mode` `db_dsn_enc` `schema_name` `ai_mode`(platform/byok，创建后不可改) `status` `expire_at` `quota_json` |
+| `tenant` | 租户 | `code` `name` `isolation_mode` `db_dsn_enc` `schema_name` `ai_mode`(platform/byok，创建后不可改) `status` `expire_at` `quota_json` `site_config_json`(站点配置，含水印策略) |
 | `tenant_domain` | 租户域名 | `tenant_id` `domain` `type`(sub/custom) `verified` |
 | `tenant_setting` | 租户配置 | `tenant_id` `group` `key` `value_json` `is_secret` |
 | `tenant_app` | 租户应用实例 | `tenant_id` `app_id` `version` `status` `settings_enc` `plan_code` `expire_at` |
@@ -41,7 +41,7 @@
 | `account` | 全局账号 | `phone` `email` `password_hash` `status` `mfa_enabled` |
 | `account_identity` | 第三方绑定 | `account_id` `provider` `open_id` `union_id` |
 | `tenant_member` | 租户成员 | `tenant_id` `account_id` `nickname` `avatar` `dept_id` `status` |
-| `end_user` | C 端用户 | `tenant_id` `phone` `nickname` `avatar` `level` `tags` `status` |
+| `end_user` | C 端用户 | `tenant_id` `phone` `nickname` `avatar` `level` `tags` `status` `watermark_disabled`(关闭显示水印偏好) |
 | `end_user_identity` | C 端第三方绑定 | `tenant_id` `end_user_id` `provider` `open_id` |
 | `role` | 角色 | `tenant_id`(平台角色为 0) `code` `name` `data_scope` `builtin` |
 | `permission` | 权限码 | `code` `name` `module` `type`(menu/button/api) `parent_id` |

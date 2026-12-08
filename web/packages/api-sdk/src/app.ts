@@ -32,6 +32,8 @@ export interface AppView {
   code: string
   name: string
   icon: string
+  /** 应用封面图地址，用于应用市场与卡片展示。 */
+  cover: string
   category: string
   source: string
   summary: string
@@ -202,6 +204,7 @@ export interface AppPayload {
   code?: string
   name: string
   icon?: string
+  cover?: string
   category?: string
   source?: string
   summary?: string

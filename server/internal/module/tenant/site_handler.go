@@ -221,6 +221,31 @@ func (r storageSaveRequest) toInput() StorageConfigInput {
 }
 
 // GetStorageConfig 当前站点附件存储配置（运营端）。
+// GetWatermark 读取当前站点 AI 合规水印配置（运营端）。
+func (h *Handler) GetWatermark(c *gin.Context) {
+	view, err := h.svc.GetWatermark(c.Request.Context())
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
+// SaveWatermark 保存当前站点 AI 合规水印配置（运营端）。
+func (h *Handler) SaveWatermark(c *gin.Context) {
+	var req WatermarkInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		core.Fail(c, core.BadRequest("参数错误"))
+		return
+	}
+	view, err := h.svc.UpdateWatermark(c.Request.Context(), req)
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
 func (h *Handler) GetStorageConfig(c *gin.Context) {
 	view, err := h.svc.StorageConfig(c.Request.Context())
 	if err != nil {

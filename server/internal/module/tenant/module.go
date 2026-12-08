@@ -191,6 +191,17 @@ func (m *Module) Menus() []core.Menu {
 			Sort:       15,
 		},
 		{
+			Key:        "admin-site-watermark",
+			Parent:     "admin-group-site",
+			Title:      "AI合规水印",
+			Icon:       "Stamp",
+			Path:       "/site/watermark",
+			Component:  "tenant/site/watermark",
+			Permission: "admin:site:view",
+			Audience:   core.AudienceAdmin,
+			Sort:       19,
+		},
+		{
 			Key:        "admin-site-invite",
 			Parent:     "admin-group-site",
 			Title:      "邀请有礼",
@@ -283,6 +294,10 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	// 站点运营端：附件存储方式（本机 / 阿里 OSS / 腾讯云 / 七牛云 / FTP），切换即时生效无需重启。
 	r.Add(core.AudienceAdmin, http.MethodGet, "/site/storage", m.handler.GetStorageConfig, core.Perm("admin:site:view"))
 	r.Add(core.AudienceAdmin, http.MethodPut, "/site/storage", m.handler.SaveStorageConfig, core.Perm("admin:site:update"))
+
+	// 站点运营端：AI 合规水印（显式文字水印 + 隐式元数据）与会员策略。
+	r.Add(core.AudienceAdmin, http.MethodGet, "/site/watermark", m.handler.GetWatermark, core.Perm("admin:site:view"))
+	r.Add(core.AudienceAdmin, http.MethodPut, "/site/watermark", m.handler.SaveWatermark, core.Perm("admin:site:update"))
 
 	// 站点运营端：小程序配置、版本与体验版上传。
 	r.Add(core.AudienceAdmin, http.MethodGet, "/miniapp/config", m.handler.MiniAppConfig, core.Perm("admin:site:view"))

@@ -42,3 +42,11 @@ otel:
 
 tenant:
   default_code: demo
+
+media:
+  # 音视频合规水印依赖 ffmpeg / ffprobe；留空则从系统 PATH 查找，
+  # 也可填写绝对路径，如 /usr/local/bin/ffmpeg 或 C:\ffmpeg\bin\ffmpeg.exe。
+  ffmpeg_path: ""
+  ffprobe_path: ""
+  # 水印中文字体；留空时依次查找内置字体 assets/fonts/watermark.ttf 与系统中文字体。
+  watermark_font_path: ""

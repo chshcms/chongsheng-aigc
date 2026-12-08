@@ -2066,6 +2066,11 @@ func (s *Service) executeVideo(ctx context.Context, taskID string) {
 	if strings.Contains(mime, "webm") {
 		ext = "webm"
 	}
+	// 合规水印：视频叠加显式文字提示，并按国标写入隐式标识元数据。
+	decision := s.watermarkFor(ctx, task)
+	if decision.showExplicit || decision.implicit {
+		result.Data, mime, ext = s.applyComplianceWatermark(ctx, decision, fileID, "video", result.Data, mime, ext)
+	}
 	path := storage.TenantObjectPath(ctx, "ai/video", fileID, ext)
 	if err := s.st.Put(ctx, path, bytes.NewReader(result.Data), int64(len(result.Data)), mime); err != nil {
 		s.failTask(ctx, taskID, core.CodeInternal, "保存视频失败: "+err.Error())
@@ -2080,9 +2085,9 @@ func (s *Service) executeVideo(ctx context.Context, taskID string) {
 	if duration <= 0 {
 		duration = params.Duration
 	}
-	meta, _ := json.Marshal(map[string]any{
+	meta := complianceMeta(map[string]any{
 		"provider": rp.ProviderKey, "model": rp.Model, "prompt": params.Prompt, "duration": duration,
-	})
+	}, decision, fileID)
 	asset := Asset{
 		ID:               core.NewID(),
 		Kind:             CapVideo,
@@ -2441,6 +2446,11 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 	if strings.Contains(mime, "webm") {
 		ext = "webm"
 	}
+	// 合规水印：数字人视频叠加显式文字提示，并按国标写入隐式标识元数据。
+	decision := s.watermarkFor(ctx, task)
+	if decision.showExplicit || decision.implicit {
+		result.Data, mime, ext = s.applyComplianceWatermark(ctx, decision, fileID, "video", result.Data, mime, ext)
+	}
 	path := storage.TenantObjectPath(ctx, "ai/digital-human", fileID, ext)
 	if err := s.st.Put(ctx, path, bytes.NewReader(result.Data), int64(len(result.Data)), mime); err != nil {
 		s.failTask(ctx, taskID, core.CodeInternal, "保存数字人视频失败: "+err.Error())
@@ -2462,10 +2472,10 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 	if strings.TrimSpace(params.Audio) == "" {
 		drive = "text"
 	}
-	meta, _ := json.Marshal(map[string]any{
+	meta := complianceMeta(map[string]any{
 		"provider": rp.ProviderKey, "model": rp.Model, "prompt": params.Prompt,
 		"duration": duration, "mode": digitalHumanVariantSafe(params.Mode), "drive": drive,
-	})
+	}, decision, fileID)
 	asset := Asset{
 		ID: core.NewID(),
 		// 数字人作品使用独立类型，避免混入普通视频作品列表。
@@ -2936,7 +2946,12 @@ func (s *Service) saveImageAsset(ctx context.Context, task GenerationTask, out I
 	if mime == "" {
 		mime = "image/png"
 	}
+	// 合规水印：显式文字绘制到图片像素，隐式标识写入文件元数据（JPEG XMP / PNG iTXt）。
+	decision := s.watermarkFor(ctx, task)
 	ext := imageExt(mime)
+	if len(out.Data) > 0 && (decision.showExplicit || decision.implicit) {
+		out.Data, mime, ext = s.applyComplianceWatermark(ctx, decision, fileID, "image", out.Data, mime, ext)
+	}
 	url := out.URL
 	var size int64
 	if len(out.Data) > 0 {
@@ -2954,7 +2969,7 @@ func (s *Service) saveImageAsset(ctx context.Context, task GenerationTask, out I
 	if url == "" {
 		return nil, fmt.Errorf("厂商未返回图像地址")
 	}
-	meta, _ := json.Marshal(map[string]any{"provider": providerKey, "model": model})
+	meta := complianceMeta(map[string]any{"provider": providerKey, "model": model}, decision, fileID)
 	asset := Asset{
 		ID:               core.NewID(),
 		Kind:             CapImage,
@@ -3210,17 +3225,23 @@ func (s *Service) GenerateSpeech(ctx context.Context, in SpeechInput) (*AssetVie
 	case strings.Contains(result.Mime, "flac"):
 		ext = "flac"
 	}
+	// 合规水印：音频混入显式节奏提示，并按国标写入隐式标识元数据。
+	decision := s.watermarkFor(ctx, GenerationTask{UserType: userType, UserID: in.UserID})
+	mime := result.Mime
+	if decision.showExplicit || decision.implicit {
+		result.Data, mime, ext = s.applyComplianceWatermark(ctx, decision, fileID, "audio", result.Data, mime, ext)
+	}
 	path := storage.TenantObjectPath(ctx, "ai/audio", fileID, ext)
-	if err := s.st.Put(ctx, path, bytes.NewReader(result.Data), int64(len(result.Data)), result.Mime); err != nil {
+	if err := s.st.Put(ctx, path, bytes.NewReader(result.Data), int64(len(result.Data)), mime); err != nil {
 		return nil, core.Internal(fmt.Errorf("保存音频失败: %w", err))
 	}
 	url, err := s.st.URL(ctx, path, 24*time.Hour)
 	if err != nil {
 		return nil, core.Internal(err)
 	}
-	meta, _ := json.Marshal(map[string]any{
+	meta := complianceMeta(map[string]any{
 		"provider": rp.ProviderKey, "model": rp.Model, "voice": voice, "characters": runes,
-	})
+	}, decision, fileID)
 	asset := Asset{
 		ID:               core.NewID(),
 		Kind:             CapTTS,
@@ -3229,10 +3250,10 @@ func (s *Service) GenerateSpeech(ctx context.Context, in SpeechInput) (*AssetVie
 		FileID:           fileID,
 		URL:              url,
 		SizeBytes:        int64(len(result.Data)),
-		Mime:             result.Mime,
+		Mime:             mime,
 		Source:           "generated",
 		ModerationStatus: "approved",
-		MetaJSON:         string(meta),
+		MetaJSON:         meta,
 		CreatedAt:        nowUTC(),
 	}
 	if err := s.conn(ctx).Create(&asset).Error; err != nil {
@@ -3556,6 +3577,11 @@ func (s *Service) GenerateMusic(ctx context.Context, in MusicInput) (*AssetView,
 		ext = "wav"
 	}
 	fileID := core.NewID()
+	// 合规水印：音频混入显式节奏提示，并按国标写入隐式标识元数据。
+	decision := s.watermarkFor(ctx, GenerationTask{UserType: userType, UserID: in.UserID})
+	if decision.showExplicit || decision.implicit {
+		result.Data, mime, ext = s.applyComplianceWatermark(ctx, decision, fileID, "audio", result.Data, mime, ext)
+	}
 	path := storage.TenantObjectPath(ctx, "ai/music", fileID, ext)
 	if err := s.st.Put(ctx, path, bytes.NewReader(result.Data), int64(len(result.Data)), mime); err != nil {
 		return nil, core.Internal(fmt.Errorf("保存音乐失败: %w", err))
@@ -3568,9 +3594,9 @@ func (s *Service) GenerateMusic(ctx context.Context, in MusicInput) (*AssetView,
 	if actual <= 0 {
 		actual = duration
 	}
-	meta, _ := json.Marshal(map[string]any{
+	meta := complianceMeta(map[string]any{
 		"provider": rp.ProviderKey, "model": rp.Model, "prompt": prompt, "style": in.Style, "duration": actual,
-	})
+	}, decision, fileID)
 	asset := Asset{
 		ID:               core.NewID(),
 		Kind:             CapMusic,

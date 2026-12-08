@@ -2,6 +2,7 @@ package iam
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -326,6 +327,90 @@ func (s *Service) issueEndUserLogin(ctx context.Context, tc *core.TenantContext,
 		User:         UserInfo{ID: user.ID, Name: user.Nickname, Avatar: user.Avatar, Permissions: []string{}},
 		Tenant:       &TenantInfo{ID: tc.ID, Code: tc.Code, Name: tc.Name, AIMode: tc.AIMode},
 	}, nil
+}
+
+// WatermarkPrefView C 端水印偏好：会员状态、是否可关闭、当前是否显示水印。
+type WatermarkPrefView struct {
+	IsMember bool `json:"isMember"`
+	CanClose bool `json:"canClose"`
+	Enabled  bool `json:"enabled"`
+}
+
+// clientWatermarkPolicy 汇总站点水印策略与当前用户偏好。
+// closeScope=member 时仅会员可关闭；closeScope=all 时所有用户均可关闭。
+func (s *Service) clientWatermarkPolicy(ctx context.Context) (member, canClose, enabled bool, err error) {
+	auth := core.AuthFrom(ctx)
+	if auth == nil || auth.SubjectType != core.SubjectEndUser {
+		return false, false, false, core.Unauthorized("未登录")
+	}
+	tc := core.TenantFrom(ctx)
+	if tc == nil {
+		return false, false, false, core.TenantRequired()
+	}
+	var row struct {
+		SiteConfigRaw string
+	}
+	if err := s.db.WithContext(core.WithPlatform(ctx)).Table("tenant").
+		Select("COALESCE(site_config_json, '') AS site_config_raw").
+		Where("id = ?", tc.ID).Scan(&row).Error; err != nil {
+		return false, false, false, core.Internal(err)
+	}
+	var cfg struct {
+		Watermark struct {
+			ExplicitEnabled *bool  `json:"explicitEnabled"`
+			CloseScope      string `json:"closeScope"`
+		} `json:"watermark"`
+	}
+	if row.SiteConfigRaw != "" {
+		_ = json.Unmarshal([]byte(row.SiteConfigRaw), &cfg)
+	}
+	// 未配置时显示水印默认开启。
+	explicitEnabled := true
+	if cfg.Watermark.ExplicitEnabled != nil {
+		explicitEnabled = *cfg.Watermark.ExplicitEnabled
+	}
+	var user EndUser
+	if err := s.scoped(ctx).Where("id = ? AND status = ?", auth.SubjectID, "active").First(&user).Error; err != nil {
+		return false, false, false, core.Unauthorized("账号不可用")
+	}
+	var count int64
+	if err := s.db.WithContext(core.WithPlatform(ctx)).Table("billing_client_subscription").
+		Where("tenant_id = ? AND user_type = ? AND user_id = ? AND status = ?", tc.ID, string(core.SubjectEndUser), auth.SubjectID, "active").
+		Where("expire_at IS NULL OR expire_at > ?", time.Now().UTC()).
+		Count(&count).Error; err != nil {
+		return false, false, false, core.Internal(err)
+	}
+	member = count > 0
+	// 所有用户可关闭，或会员可关闭（默认）。
+	canClose = explicitEnabled && (cfg.Watermark.CloseScope == "all" || member)
+	enabled = explicitEnabled && !user.WatermarkDisabled
+	return member, canClose, enabled, nil
+}
+
+// ClientWatermark 当前用户的水印偏好与可操作性。
+func (s *Service) ClientWatermark(ctx context.Context) (*WatermarkPrefView, error) {
+	member, canClose, enabled, err := s.clientWatermarkPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &WatermarkPrefView{IsMember: member, CanClose: canClose, Enabled: enabled}, nil
+}
+
+// UpdateClientWatermark 会员手动开启/关闭显示水印。
+func (s *Service) UpdateClientWatermark(ctx context.Context, enabled bool) (*WatermarkPrefView, error) {
+	_, canClose, _, err := s.clientWatermarkPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !canClose {
+		return nil, core.BadRequest("当前账号不支持关闭显示水印")
+	}
+	auth := core.AuthFrom(ctx)
+	if err := s.scoped(ctx).Model(&EndUser{}).Where("id = ?", auth.SubjectID).
+		Updates(map[string]any{"watermark_disabled": !enabled, "updated_at": time.Now().UTC()}).Error; err != nil {
+		return nil, core.Internal(err)
+	}
+	return s.ClientWatermark(ctx)
 }
 
 // EndUserProfile 当前 C 端用户资料。

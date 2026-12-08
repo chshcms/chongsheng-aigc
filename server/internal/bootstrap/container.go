@@ -91,6 +91,8 @@ func NewContainer(_ context.Context, cfg *config.Config) (*Container, error) {
 	billingMod.Service().SetCipher(cipher)
 	aiMod := ai.NewModule(db, cipher, q, storageMgr, c)
 	aiMod.Service().SetMeter(billingMod.Service())
+	aiMod.Service().SetMediaTools(cfg.Media.FFmpegPath, cfg.Media.FFProbePath)
+	aiMod.Service().SetWatermarkFont(cfg.Media.WatermarkFontPath)
 	knowledgeMod := knowledge.NewModule(db)
 	vectorStore, _ := vectorstore.FromEnv(db)
 	knowledgeMod.Service().SetVectorStore(vectorStore, os.Getenv("CS_VECTOR_COLLECTION"))

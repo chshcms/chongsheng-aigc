@@ -96,6 +96,15 @@ func (m *Module) Migrations() []core.Migration {
 				return db.AutoMigrate(&EndUser{}, &EndUserInvite{})
 			},
 		},
+		{
+			Module:  "iam",
+			Version: 8,
+			Name:    "end_user_watermark",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// AI 合规水印：会员可手动关闭显示水印的偏好。
+				return db.AutoMigrate(&EndUser{})
+			},
+		},
 	}
 }
 
@@ -104,6 +113,11 @@ func (m *Module) Permissions() []core.Permission {
 		{Code: "platform:dashboard:view", Name: "平台工作台", Module: "platform", Type: "menu"},
 		{Code: "platform:system:update:view", Name: "系统更新", Module: "platform", Type: "menu"},
 		{Code: "platform:system:update:manage", Name: "检查系统更新", Module: "platform", Type: "button"},
+		{Code: "platform:user:list", Name: "管理员列表", Module: "platform", Type: "menu"},
+		{Code: "platform:user:create", Name: "新增管理员", Module: "platform", Type: "button"},
+		{Code: "platform:user:update", Name: "编辑管理员", Module: "platform", Type: "button"},
+		{Code: "platform:user:reset", Name: "重置管理员密码", Module: "platform", Type: "button"},
+		{Code: "platform:user:delete", Name: "删除管理员", Module: "platform", Type: "button"},
 
 		{Code: "admin:dashboard:view", Name: "站点工作台", Module: "iam", Type: "menu"},
 		{Code: "admin:enduser:list", Name: "C 端用户列表", Module: "iam", Type: "menu"},
@@ -143,6 +157,16 @@ func (m *Module) Menus() []core.Menu {
 			Path:       "/system/update",
 			Component:  "platform/system/update/index",
 			Permission: "platform:system:update:view",
+			Audience:   core.AudiencePlatform,
+			Sort:       8,
+		},
+		{
+			Key:        "platform-admins",
+			Title:      "管理员管理",
+			Icon:       "UserFilled",
+			Path:       "/admins",
+			Component:  "platform/system/admin/index",
+			Permission: "platform:user:list",
 			Audience:   core.AudiencePlatform,
 			Sort:       7,
 		},
@@ -239,6 +263,13 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudiencePlatform, http.MethodPost, "/system/update/check", m.handler.CheckUpdate, core.Perm("platform:system:update:manage"))
 	r.Add(core.AudiencePlatform, http.MethodGet, "/system/update/records", m.handler.UpdateRecords, core.Perm("platform:system:update:view"))
 
+	// 平台管理员管理：仅总后台使用，账号与租户隔离。
+	r.Add(core.AudiencePlatform, http.MethodGet, "/users", m.handler.ListPlatformUsers, core.Perm("platform:user:list"))
+	r.Add(core.AudiencePlatform, http.MethodPost, "/users", m.handler.CreatePlatformUser, core.Perm("platform:user:create"))
+	r.Add(core.AudiencePlatform, http.MethodPut, "/users/:id", m.handler.UpdatePlatformUser, core.Perm("platform:user:update"))
+	r.Add(core.AudiencePlatform, http.MethodPost, "/users/:id/reset-password", m.handler.ResetPlatformUserPassword, core.Perm("platform:user:reset"))
+	r.Add(core.AudiencePlatform, http.MethodDelete, "/users/:id", m.handler.DeletePlatformUser, core.Perm("platform:user:delete"))
+
 	r.Add(core.AudienceAdmin, http.MethodPost, "/auth/login", m.handler.LoginAdmin, loginOpts...)
 	r.Add(core.AudienceAdmin, http.MethodPost, "/auth/refresh", m.handler.Refresh, refreshOpts...)
 	r.Add(core.AudienceAdmin, http.MethodGet, "/auth/profile", m.handler.Profile)
@@ -256,6 +287,8 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudienceClient, http.MethodPost, "/auth/refresh", m.handler.Refresh, refreshOpts...)
 	r.Add(core.AudienceClient, http.MethodGet, "/auth/profile", m.handler.ClientProfile)
 	r.Add(core.AudienceClient, http.MethodPut, "/auth/profile", m.handler.ClientUpdateProfile)
+	r.Add(core.AudienceClient, http.MethodGet, "/auth/watermark", m.handler.ClientWatermark)
+	r.Add(core.AudienceClient, http.MethodPut, "/auth/watermark", m.handler.ClientUpdateWatermark)
 	r.Add(core.AudienceClient, http.MethodPost, "/auth/password", m.handler.ClientChangePassword)
 	r.Add(core.AudienceClient, http.MethodPost, "/auth/logout", m.handler.Logout)
 

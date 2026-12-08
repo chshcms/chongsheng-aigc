@@ -38,6 +38,7 @@ type appRequest struct {
 	Code           string         `json:"code"`
 	Name           string         `json:"name" binding:"required"`
 	Icon           string         `json:"icon"`
+	Cover          string         `json:"cover"`
 	Category       string         `json:"category"`
 	Source         string         `json:"source"`
 	Summary        string         `json:"summary"`
@@ -61,7 +62,7 @@ func (h *Handler) Save(c *gin.Context) {
 		return
 	}
 	view, err := h.svc.Save(c.Request.Context(), c.Param("id"), Input{
-		Code: req.Code, Name: req.Name, Icon: req.Icon, Category: req.Category,
+		Code: req.Code, Name: req.Name, Icon: req.Icon, Cover: req.Cover, Category: req.Category,
 		Source: req.Source, Summary: req.Summary, Description: req.Description,
 		Author: req.Author, Version: req.Version, Status: req.Status,
 		WholesalePrice: req.WholesalePrice, Price: req.Price,

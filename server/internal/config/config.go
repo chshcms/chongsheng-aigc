@@ -30,6 +30,15 @@ type Config struct {
 	Log         LogConfig     `mapstructure:"log"`
 	OTel        OTelConfig    `mapstructure:"otel"`
 	Tenant      TenantConfig  `mapstructure:"tenant"`
+	Media       MediaConfig   `mapstructure:"media"`
+}
+
+// MediaConfig 音视频处理工具与合规水印依赖的路径；留空时使用内置默认值。
+type MediaConfig struct {
+	FFmpegPath  string `mapstructure:"ffmpeg_path"`
+	FFProbePath string `mapstructure:"ffprobe_path"`
+	// WatermarkFontPath 水印渲染使用的中文字体文件，留空时使用内置字体或系统字体。
+	WatermarkFontPath string `mapstructure:"watermark_font_path"`
 }
 
 type HTTPConfig struct {
@@ -236,4 +245,9 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("otel.endpoint", "")
 	v.SetDefault("tenant.default_code", "demo")
 	v.SetDefault("tenant.self_register", false)
+
+	// 音视频合规水印依赖 ffmpeg / ffprobe，可配置绝对路径或命令名。
+	v.SetDefault("media.ffmpeg_path", "")
+	v.SetDefault("media.ffprobe_path", "")
+	v.SetDefault("media.watermark_font_path", "")
 }

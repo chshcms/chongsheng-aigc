@@ -53,6 +53,7 @@ type App struct {
 	Code               string         `gorm:"column:code;size:64;uniqueIndex;not null" json:"code"`
 	Name               string         `gorm:"column:name;size:64;not null" json:"name"`
 	Icon               string         `gorm:"column:icon;size:64" json:"icon"`
+	Cover              string         `gorm:"column:cover;size:512" json:"cover"`
 	Category           string         `gorm:"column:category;size:32" json:"category"`
 	Source             string         `gorm:"column:source;size:16;not null;default:official" json:"source"`
 	Summary            string         `gorm:"column:summary;size:255" json:"summary"`
@@ -82,6 +83,7 @@ type AppVersion struct {
 	Version            string    `gorm:"column:version;size:32;not null" json:"version"`
 	Name               string    `gorm:"column:name;size:64;not null" json:"name"`
 	Icon               string    `gorm:"column:icon;size:64" json:"icon"`
+	Cover              string    `gorm:"column:cover;size:512" json:"cover"`
 	Category           string    `gorm:"column:category;size:32" json:"category"`
 	Summary            string    `gorm:"column:summary;size:255" json:"summary"`
 	Description        string    `gorm:"column:description;type:text" json:"description"`

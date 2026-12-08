@@ -23,19 +23,52 @@
 ## 前端
 
 - [ ] `mount` 时调用 `setContext(ctx)`
+- [ ] `mount` 中先等待 `module.css` 注入完成，再创建并挂载 Vue 应用（允许返回 `Promise<cleanup>`）
+- [ ] 样式按 `ctx.app.code` 幂等注入（`style[data-app-css-<code>]`），宿主已预加载 `link[data-cs-app]` 时复用
 - [ ] 请求走 `/api/v1/client/plugins/<code>/proxy`
 - [ ] 构建产出 `dist/module.mjs` + `dist/module.css`
 - [ ] `vue` 已打包，未设 external
 
-## 部署目录
+## 主题与语言
+
+- [ ] 颜色、背景、边框使用 `--site-*` 变量，没有写死十六进制色值
+- [ ] 亮色主题下文字、边框、弹层清晰可读
+- [ ] 暗夜黑主题下文字、边框、下拉/浮层没有白底白字或刺眼亮块
+- [ ] 界面文案有中英两份，跟随站点语言（`cs-site-locale`）切换
+- [ ] 空状态、加载态、错误提示均已双语
+
+## 登录态
+
+- [ ] 统一请求封装在 401 时自动跳转登录（有 `ctx.onAuthRequired` 时优先调用）
+- [ ] Web 端跳 `/login?redirect=<当前完整路径>`，登录页自身不重复跳转
+- [ ] 手机端（uni H5 / APP / 小程序）跳 `/pages/login/index?redirect=<uni 路由>`，未硬编码 `/login`
+- [ ] 需要登录的页面在未登录时显示说明文案 + 登录按钮入口
+- [ ] 登录态判断兼容 `ctx.token` 与站点 / 租户 / 总后台三类 token 存储键
+
+## 模型选择（涉及 AI 模型时）
+
+- [ ] 目录接口使用 `/api/v1/client/ai/catalog?capability=<能力>`
+- [ ] 只展示厂商 `overridden === true` 的模型
+- [ ] 选项显示厂商 LOGO（无则首字占位）和模型名称
+- [ ] 选项显示输入价格（如有，文本/图片等）和输出价格
+- [ ] 价格优先 `retailPrice`，为 0 时回退 `suggestPrice`
+- [ ] 无可用模型时有明确空状态提示
+
+## 部署目录与交付包
 
 - [ ] `server/data/storage/apps/<code>/manifest.json`
 - [ ] `server/data/storage/apps/<code>/<code>[.exe]`
 - [ ] `server/data/storage/apps/<code>/module.mjs`（有前端时）
 - [ ] `server/data/storage/apps/<code>/module.css`（有样式时）
+- [ ] manifest `version` 已按状态处理：从未提交上架可保持原版本；已提交上架或分发后再次改动必须提升
+- [ ] 已执行 `scripts/pack.ps1` 生成 `dist/<code>-<version>.zip`，可导入总后台提交上架
+- [ ] 已生成源码包 `dist/<code>-<version>-src.zip`（含 `server/cmd/<code>/`、`web/apps/<code>/`、`manifest.json`，排除 `node_modules` 与 `dist`）
 
 ## 体验
 
+- [ ] 首次进入页面无样式闪动，宿主加载态保持到真正挂载完成
+- [ ] 自定义下拉 / 浮层按视口空间自动向上或向下展开，不被视口底部裁切
+- [ ] 选项较多时面板 `max-height` + 内部滚动，不需要滚动整个页面才能看到选项
 - [ ] 空状态、加载态、错误提示齐全
 - [ ] 移动端可用，按钮不溢出
 - [ ] 不依赖主框架未开放的接口

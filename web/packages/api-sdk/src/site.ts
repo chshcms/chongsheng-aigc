@@ -210,6 +210,17 @@ export interface SiteStorageConfigPayload {
   ftpPrefix?: string
 }
 
+/** AI 合规水印配置：显示水印绘制在图片/视频/音频上，隐式水印写入文件元数据。 */
+export interface SiteWatermarkConfig {
+  explicitEnabled: boolean
+  explicitText: string
+  implicitEnabled: boolean
+  /** 会员是否默认显示水印 */
+  memberShow: boolean
+  /** C 端可关闭显示水印的范围：all 所有用户，member 仅会员 */
+  closeScope: 'all' | 'member'
+}
+
 export const siteApi = {
   // 当前站点（运营端）
   get() {
@@ -242,6 +253,13 @@ export const siteApi = {
   },
   saveStorageConfig(payload: SiteStorageConfigPayload) {
     return request<SiteStorageConfig>({ url: '/admin/site/storage', method: 'PUT', data: payload })
+  },
+  // AI 合规水印：显示水印、隐式水印与会员策略。
+  watermarkConfig() {
+    return request<SiteWatermarkConfig>({ url: '/admin/site/watermark' })
+  },
+  saveWatermarkConfig(payload: SiteWatermarkConfig) {
+    return request<SiteWatermarkConfig>({ url: '/admin/site/watermark', method: 'PUT', data: payload })
   },
   // 站点续期：租户到期状态与平台客服联系方式。
   support() {
@@ -378,6 +396,13 @@ export interface ClientInviteSummary {
   totalReward: number
 }
 
+/** C 端用户显示水印偏好：非会员强制显示，会员可按站点策略关闭。 */
+export interface ClientWatermarkPref {
+  isMember: boolean
+  canClose: boolean
+  enabled: boolean
+}
+
 export const clientAuthApi = {
   register(payload: ClientRegisterPayload) {
     return request<ClientAuthResult>({ url: '/client/auth/register', method: 'POST', data: payload })
@@ -422,6 +447,13 @@ export const clientAuthApi = {
   // 修改登录密码。
   changePassword(payload: { oldPassword: string; newPassword: string }) {
     return request<{ ok: boolean }>({ url: '/client/auth/password', method: 'POST', data: payload })
+  },
+  // AI 合规显示水印偏好：会员可手动开启/关闭。
+  watermark() {
+    return request<ClientWatermarkPref>({ url: '/client/auth/watermark' })
+  },
+  updateWatermark(enabled: boolean) {
+    return request<ClientWatermarkPref>({ url: '/client/auth/watermark', method: 'PUT', data: { enabled } })
   },
   // 上传头像，返回可访问地址。
   uploadAvatar(file: File) {

@@ -3,6 +3,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { appApi, type AppPayload, type AppStats, type AppVersion, type AppView } from '@cs/api-sdk'
 import { useIsMobile } from '@/composables/useResponsive'
+import MediaPicker from '@/components/MediaPicker.vue'
+import IconPicker from '@/components/IconPicker.vue'
 import TableActions from '@/components/TableActions.vue'
 
 const isMobile = useIsMobile()
@@ -63,6 +65,7 @@ const editorForm = reactive({
   code: '',
   name: '',
   icon: '',
+  cover: '',
   category: '',
   summary: '',
   description: '',
@@ -309,16 +312,16 @@ function validateManifestForm(): string {
 // 只读预览：便于核对最终写入的清单内容。
 const manifestPreview = computed(() => JSON.stringify(buildManifest(), null, 2))
 
-// 插件清单仅对本地私有应用开放；新建应用默认按私有应用创建。
-const showManifest = computed(() => {
+// 完整编辑：自建应用可改标识、入口路径与插件清单；
+// 内置、官方与应用市场应用只开放基础信息，入口路径由应用包决定。
+const canEditFull = computed(() => {
   const target = editorTarget.value
   if (!target) return true
-  return target.source === 'private' || target.editable === true
+  return target.editable === true
 })
 
-function isEditableRow(row: AppView) {
-  return row.source === 'private' || row.editable === true
-}
+// 插件清单仅对自建应用开放；新建应用默认按自建应用创建。
+const showManifest = computed(() => canEditFull.value)
 
 function openEditor(row?: AppView) {
   editorTarget.value = row || null
@@ -326,6 +329,7 @@ function openEditor(row?: AppView) {
     code: row?.code || '',
     name: row?.name || '',
     icon: row?.icon || '',
+    cover: row?.cover || '',
     category: row?.category || '',
     summary: row?.summary || '',
     description: row?.description || '',
@@ -621,7 +625,8 @@ onMounted(() => {
         <template #default="{ row }">
           <div class="app-cell">
             <div class="icon">
-              <el-icon><component :is="row.icon || 'Grid'" /></el-icon>
+              <img v-if="row.cover" :src="row.cover" class="icon__cover" alt="" />
+              <el-icon v-else><component :is="row.icon || 'Grid'" /></el-icon>
             </div>
             <div>
               <div class="name">{{ row.name }}</div>
@@ -681,7 +686,7 @@ onMounted(() => {
         <template #default="{ row }">
           <TableActions
             :actions="[
-              { key: 'edit', label: '编辑', hidden: !isEditableRow(row), onClick: () => openEditor(row) },
+              { key: 'edit', label: '编辑', onClick: () => openEditor(row) },
               { key: 'versions', label: '版本', onClick: () => openVersions(row) },
               { key: 'upgrade', label: '升级', type: 'primary', hidden: !row.upgradable, onClick: () => upgradeApp(row) },
               { key: 'price', label: '设置零售价', onClick: () => openPrice(row) },
@@ -743,15 +748,29 @@ onMounted(() => {
       <el-form label-position="top" @submit.prevent>
         <div class="form-section">
           <h4>基本信息</h4>
+          <el-alert
+            v-if="!canEditFull"
+            type="info"
+            :closable="false"
+            show-icon
+            class="manifest-tip"
+          >
+            内置 / 官方 / 应用市场应用由应用包维护，仅可编辑名称、图标、封面、分类、简介等基础信息，应用标识、入口路径、插件清单与配置项不可修改。
+          </el-alert>
           <div class="form-grid">
             <el-form-item label="应用标识" required>
-              <el-input v-model="editorForm.code" placeholder="小写字母开头，如 my-plugin" maxlength="64" />
+              <el-input
+                v-model="editorForm.code"
+                placeholder="小写字母开头，如 my-plugin"
+                maxlength="64"
+                :disabled="!canEditFull"
+              />
             </el-form-item>
             <el-form-item label="应用名称" required>
               <el-input v-model="editorForm.name" maxlength="64" />
             </el-form-item>
             <el-form-item label="图标">
-              <el-input v-model="editorForm.icon" placeholder="Element Plus 图标名，如 Grid" />
+              <IconPicker v-model="editorForm.icon" />
             </el-form-item>
             <el-form-item label="分类">
               <el-input v-model="editorForm.category" maxlength="32" />
@@ -760,7 +779,12 @@ onMounted(() => {
               <el-input v-model="editorForm.version" placeholder="1.0.0" />
             </el-form-item>
             <el-form-item label="入口路径">
-              <el-input v-model="editorForm.entryPath" placeholder="前端路由或 ESM 入口地址" />
+              <el-input
+                v-model="editorForm.entryPath"
+                placeholder="前端路由或 ESM 入口地址"
+                :disabled="!canEditFull"
+              />
+              <div v-if="!canEditFull" class="form-hint">入口路径由应用包决定，不可修改。</div>
             </el-form-item>
             <el-form-item label="作者">
               <el-input v-model="editorForm.author" maxlength="64" />
@@ -771,6 +795,12 @@ onMounted(() => {
           </div>
           <el-form-item label="描述">
             <el-input v-model="editorForm.description" type="textarea" :rows="3" />
+          </el-form-item>
+          <el-form-item label="应用封面">
+            <div class="cover-field">
+              <MediaPicker v-model="editorForm.cover" />
+              <div class="cover-hint">建议 750×420，支持 JPG / PNG / WebP，5MB 以内；用于应用市场与应用卡片展示。</div>
+            </div>
           </el-form-item>
         </div>
 
@@ -862,7 +892,7 @@ onMounted(() => {
                 </el-table-column>
                 <el-table-column label="图标" min-width="100">
                   <template #default="{ row }">
-                    <el-input v-model="row.icon" size="small" placeholder="VideoPlay" />
+                    <IconPicker v-model="row.icon" />
                   </template>
                 </el-table-column>
                 <el-table-column label="权限码" min-width="150">
@@ -1056,6 +1086,22 @@ onMounted(() => {
   place-items: center;
   background: var(--el-fill-color-light);
   font-size: 18px;
+  overflow: hidden;
+}
+.icon__cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cover-field {
+  width: 100%;
+  max-width: 360px;
+}
+.cover-hint {
+  margin-top: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .name {
   font-weight: 600;

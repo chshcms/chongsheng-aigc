@@ -65,6 +65,24 @@ export interface PluginManifest {
   terminalHandlers?: Record<string, TerminalHandler>
 }
 
+/** 插件提交给宿主资产详情页的数据：查看大图、任务结果统一走该入口。 */
+export interface PluginAssetDetail {
+  /** 资产 ID；未知时可传 AITask ID，删除等操作仅在宿主能对应到资产时可用。 */
+  id?: string
+  /** 媒体类型：image / video / audio / music / tts / digital。 */
+  kind: string
+  title?: string
+  url: string
+  cover?: string
+  /** 创作内容（提示词 / 场景描述）。 */
+  prompt?: string
+  mime?: string
+  taskId?: string
+  createdAt?: string
+  /** 是否本人资产：决定详情页是否展示下载、删除等操作，默认 true。 */
+  mine?: boolean
+}
+
 /** 插件挂载上下文：宿主注入的租户与应用信息。 */
 export interface PluginContext {
   app: {
@@ -82,6 +100,8 @@ export interface PluginContext {
   token?: string
   /** 接口鉴权失败（401）时回调宿主：web-view 内由小程序 / APP 跳自己的登录页。 */
   onAuthRequired?: () => void
+  /** 打开宿主资产详情页：查看大图、任务详情必须走该入口，不要直接打开原文件。 */
+  openAssetDetail?: (asset: PluginAssetDetail) => void
 }
 
 /** 插件前端模块：由 entry 脚本导出。 */

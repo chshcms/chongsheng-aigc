@@ -81,10 +81,11 @@ import { tr as translate } from '../../utils/i18n.uts'
 import { setEmbedPreview } from '../../utils/preview.uts'
 import { getToken, getSiteCode, saveUser, setToken, setSiteCode } from '../../utils/storage.uts'
 import { WEB_BASE, WAP_BASE } from '../../utils/config.uts'
-import { notifyHostLoginRequired, setHostWebview } from '../../utils/host.uts'
+import { ensureHostBridge, notifyHostLoginRequired, setHostWebview } from '../../utils/host.uts'
 import { getSafeAreaBottom, getStatusBarHeight, hasStickyNavbar } from '../../utils/safe-area.uts'
 import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
-import { applyNavigationBarColor, withThemeVars } from '../../utils/theme.uts'
+import { setDetailItem } from '../../utils/detail.uts'
+import { applyAccentCss, applyNavigationBarColor, applyThemeFromPageStyle, currentPalette, withThemeVars } from '../../utils/theme.uts'
 import { enableShareMenu } from '../../utils/share.uts'
 import { emitReachBottom } from '../../utils/app-events.uts'
 
@@ -188,6 +189,8 @@ export default {
     // 小程序 / APP 通过 web-view 打开本页时会带上宿主登录态与站点标识，落到本地存储后从地址栏移除。
     const queryToken = options != null && options.token != null ? '' + options.token : ''
     setHostWebview(options != null && options.from != null && '' + options.from == 'webview')
+    // web-view 内提前加载通信 SDK，避免接口先返回 401 时桥接未就绪、登录事件发不出去。
+    ensureHostBridge()
     if (queryToken != '') {
       setToken(queryToken)
       this.stripTokenFromUrl()
@@ -210,9 +213,32 @@ export default {
     // #endif
     // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
     applyNavigationBarColor()
+    // web-view 宿主传入的主题参数：保证 H5 首屏即为站点配色。
+    // #ifdef H5
+    const qAccent = options != null && options.accent != null ? '' + options.accent : ''
+    const qBg = options != null && options.bg != null ? '' + options.bg : ''
+    const qInk = options != null && options.ink != null ? '' + options.ink : ''
+    if (qAccent != '' || qBg != '' || qInk != '') {
+      const queryTheme: any = { accent: qAccent, background: qBg, color: qInk }
+      applyThemeFromPageStyle(queryTheme)
+    }
+    // #endif
     this.load()
 	  // 设置标题
 	  uni.setNavigationBarTitle({title: this.navTitle()})
+  },
+  onShow() {
+    // #ifdef H5
+    // 从登录页返回后恢复插件层，并允许再次触发登录。
+    if (moduleHostEl != null) moduleHostEl.style.display = 'flex'
+    this.loginHandled = false
+    // #endif
+  },
+  onHide() {
+    // #ifdef H5
+    // 插件层是 fixed 全屏遮罩，离开页面时先隐藏，避免盖住登录页等新页面。
+    if (moduleHostEl != null) moduleHostEl.style.display = 'none'
+    // #endif
   },
   onUnload() {
     // #ifdef H5
@@ -253,6 +279,8 @@ export default {
       if (!this.isH5Module()) return
       this.unmountModule()
       this.moduleReady = false
+      // 挂载前按当前装修页配色同步 CSS 变量，插件界面才能继承 --site-* 主题。
+      applyThemeFromPageStyle(this.pageStyle)
       // 入口是相对路径时按当前 H5 源拼接，保持与 /api 同源（生产同域，开发走 vite 代理）。
       const entry: string = this.moduleEntry()
       const lower: string = entry.toLowerCase()
@@ -268,11 +296,12 @@ export default {
       const padBottom: string = this.safeBottom > 0 ? this.safeBottom + 'px' : '0px'
       const host: any = document.createElement('div')
       host.setAttribute('data-cs-app-module', this.code)
-      host.style.cssText = 'position:fixed;inset:0;z-index:9999;box-sizing:border-box;display:flex;flex-direction:column;padding-top:' + padTop + ';padding-bottom:' + padBottom + ';background:var(--cs-bg,#f6f8fc);'
+      host.style.cssText = 'position:fixed;inset:0;z-index:9999;box-sizing:border-box;display:flex;flex-direction:column;padding-top:' + padTop + ';padding-bottom:' + padBottom + ';background:var(--site-bg,var(--cs-bg,#f6f8fc));'
       // 插件 mount 会把容器改成 position:relative，所以单独给一层挂载点，外层固定满屏。
       // max-height:100% 用来兜住插件按视口自算的高度，避免把底部安全区撑掉。
       const mountEl: any = document.createElement('div')
-      mountEl.style.cssText = 'flex:1;min-height:0;max-height:100%;display:flex;flex-direction:column;'
+      // 插件内容通常超过一屏，固定满屏容器必须自己滚动，否则超出部分被直接裁掉。
+      mountEl.style.cssText = 'flex:1;min-height:0;max-height:100%;display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;'
       host.appendChild(mountEl)
       document.body.appendChild(host)
       moduleHostEl = host
@@ -298,6 +327,25 @@ export default {
         onAuthRequired: function () {
           self.handleAuthRequired()
         },
+        // 插件查看大图 / 任务详情统一进入资产详情页，不在插件内直接打开原文件。
+        openAssetDetail: function (asset: any) {
+          if (asset == null || asset.url == null || '' + asset.url == '') return
+          const mine: boolean = asset.mine != null ? asset.mine == true : true
+          setDetailItem({
+            id: asset.id != null ? '' + asset.id : '',
+            kind: asset.kind != null ? '' + asset.kind : 'image',
+            title: asset.title != null ? '' + asset.title : '',
+            url: '' + asset.url,
+            cover: asset.cover != null ? '' + asset.cover : '',
+            mime: asset.mime != null ? '' + asset.mime : '',
+            createdAt: asset.createdAt != null ? '' + asset.createdAt : '',
+            width: asset.width != null ? Number('' + asset.width) : 0,
+            height: asset.height != null ? Number('' + asset.height) : 0,
+            durationMs: asset.durationMs != null ? Number('' + asset.durationMs) : 0,
+            sizeBytes: asset.sizeBytes != null ? Number('' + asset.sizeBytes) : 0,
+          }, mine)
+          uni.navigateTo({ url: '/pages/asset-detail/index' })
+        },
       }
 
       const win: any = window
@@ -309,21 +357,71 @@ export default {
           console.error('app module has no mount export')
           return
         }
-        const cleanup: any = target.mount(mountEl, ctx)
-        if (cleanup != null) {
-          moduleDispose = cleanup
-        } else {
-          moduleDispose = function () {
-            if (target.unmount != null) target.unmount()
+        const result: any = target.mount(mountEl, ctx)
+        const finish = (cleanup: any) => {
+          // 挂载期间页面已卸载或容器已替换：直接清理，避免留下游离组件。
+          if (moduleHostEl != host) {
+            if (typeof cleanup == 'function') {
+              try {
+                cleanup()
+              } catch (e) {}
+            }
+            return
           }
+          if (cleanup != null) {
+            moduleDispose = cleanup
+          } else {
+            moduleDispose = function () {
+              if (target.unmount != null) target.unmount()
+            }
+          }
+          // 插件等样式就绪后才真正挂载，加载态保持到这一刻，避免无样式闪动。
+          self.moduleReady = true
         }
-        self.moduleReady = true
+        // 兼容插件 mount 等待样式后返回 Promise<cleanup>。
+        if (result != null && typeof result.then == 'function') {
+          result.then(finish).catch((e: any) => {
+            console.error('app module mount failed', e)
+          })
+          return
+        }
+        finish(result)
       }
       // 用 module 脚本做动态加载，避免编译器改写入参形式的 import()。
-      const script: any = document.createElement('script')
-      script.type = 'module'
-      script.textContent = 'import("' + url + '").then(function(m){if(window.__csCanvasMount){window.__csCanvasMount(m)}}).catch(function(e){console.error("app module load failed",e)})'
-      document.head.appendChild(script)
+      const startScript = function () {
+        const script: any = document.createElement('script')
+        script.type = 'module'
+        script.textContent = 'import("' + url + '").then(function(m){if(window.__csCanvasMount){window.__csCanvasMount(m)}}).catch(function(e){console.error("app module load failed",e)})'
+        document.head.appendChild(script)
+      }
+      // 插件样式与入口同目录固定为 module.css：先等样式就绪再执行挂载，避免首屏无样式闪动。
+      const cleanURL: string = url.split('?')[0]
+      const slash: number = cleanURL.lastIndexOf('/')
+      if (slash < 0) {
+        startScript()
+        return
+      }
+      const cssHref: string = cleanURL.slice(0, slash + 1) + 'module.css'
+      const existing: any = document.querySelector('link[data-cs-app="' + this.code + '"]')
+      if (existing != null) {
+        startScript()
+        return
+      }
+      const link: any = document.createElement('link')
+      link.rel = 'stylesheet'
+      link.href = cssHref + '?v=' + Date.now()
+      link.setAttribute('data-cs-app', this.code)
+      let finished: boolean = false
+      const proceed = function () {
+        if (finished) return
+        finished = true
+        startScript()
+      }
+      link.onload = proceed
+      link.onerror = proceed
+      document.head.appendChild(link)
+      // 兜底：样式地址异常时不能一直卡在加载中。
+      setTimeout(proceed, 1500)
     },
     unmountModule() {
       if (moduleDispose != null) {
@@ -342,6 +440,8 @@ export default {
     // #endif
     onSchemeChange() {
       this.pageScheme = schemeOf(getSchemeKey())
+      // 配色切换后同步刷新 CSS 变量，插件应用随之更新。
+      applyAccentCss()
       applyNavigationBarColor()
     },
     // 推荐文案点击：写入应用输入框（应用组件监听 initialPrompt 变化后回填）。
@@ -631,6 +731,9 @@ export default {
       if (site != '') url = url + '&site=' + encodeURIComponent(site)
       // web-view 内的 H5 拿不到宿主的状态栏尺寸，把原生安全区高度一并带过去。
       url = url + '&sbh=' + this.safeTop + '&sab=' + this.safeBottom
+      // 同时带上当前主题，web-view 内 H5 首屏即可使用站点配色。
+      const palette: any = currentPalette()
+      url = url + '&accent=' + encodeURIComponent(palette.accent) + '&bg=' + encodeURIComponent(palette.bg) + '&ink=' + encodeURIComponent(palette.text)
       // 非 H5 宿主的 web-view 自带原生标题栏（无法隐藏），H5 页内不再渲染返回导航与顶部安全距离。
       // #ifndef H5
       url = url + '&nav=0'
@@ -673,8 +776,34 @@ export default {
       if (this.loginHandled || this.embed) return
       this.loginHandled = true
       if (notifyHostLoginRequired(this.code)) return
+      // 先隐藏全屏插件层，否则会盖住即将打开的登录页。
+      // #ifdef H5
+      if (moduleHostEl != null) moduleHostEl.style.display = 'none'
+      // #endif
       const target = '/pages/apps/detail?code=' + this.code
-      uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(target) })
+      const url = '/pages/login/index?redirect=' + encodeURIComponent(target)
+      let attempts = 0
+      const open = () => {
+        attempts = attempts + 1
+        uni.navigateTo({
+          url: url,
+          fail: () => {
+            // 页面切换过程中 navigateTo 可能失败，短暂重试；仍失败时用 redirectTo 兜底。
+            if (attempts < 3) {
+              setTimeout(open, 150)
+              return
+            }
+            uni.redirectTo({
+              url: url,
+              fail: () => {
+                this.loginHandled = false
+              },
+            })
+          },
+        })
+      }
+      // 插件接口往往在页面进入动画期间就返回 401，延后一拍避免路由未就绪导致跳转失败。
+      setTimeout(open, 80)
     },
     // 地址里带过来的 token 落到本地存储后立刻从 URL 移除，避免被复制或留在浏览历史。
     stripTokenFromUrl() {
@@ -777,7 +906,11 @@ export default {
       const cached: any = readPageCache(cacheKey)
       if (cached != null) {
         this.blocks = cached.blocks
-        if (cached.style != null) this.pageStyle = cached.style
+        if (cached.style != null) {
+          this.pageStyle = cached.style
+          // 缓存先渲染时也先套用配色，避免插件容器白屏闪一下。
+          applyThemeFromPageStyle(this.pageStyle)
+        }
         if (cached.appTitle != null && '' + cached.appTitle != '') {
           this.title = '' + cached.appTitle
           uni.setNavigationBarTitle({ title: this.title })
@@ -821,7 +954,11 @@ export default {
         if (page != null) {
           const blocks = page.blocks
           this.blocks = blocks == null ? [] : blocks
-          if (page.style != null) this.pageStyle = page.style
+          if (page.style != null) {
+            this.pageStyle = page.style
+            // 装修页配色同步到全局变量，插件应用与内置页面同时生效。
+            applyThemeFromPageStyle(this.pageStyle)
+          }
           writePageCache(cacheKey, this.blocks, this.pageStyle, this.title)
         } else if (this.blocks.length == 0) {
           this.blocks = [] as any[]

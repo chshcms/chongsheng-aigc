@@ -101,6 +101,24 @@ type SiteConfig struct {
 	Storage StorageConfig `json:"storage"`
 	// Invite 邀请有礼配置。
 	Invite InviteConfig `json:"invite"`
+	// Watermark AI 生成内容合规水印配置。
+	Watermark WatermarkConfig `json:"watermark"`
+}
+
+// WatermarkConfig AI 生成内容合规水印配置。
+type WatermarkConfig struct {
+	// ExplicitEnabled 显示水印（可见文字）总开关，nil 视为开启（默认合规要求）。
+	ExplicitEnabled *bool `json:"explicitEnabled,omitempty"`
+	// ExplicitText 水印文字，支持 {site} 站点名称与 {date} 日期占位符。
+	ExplicitText string `json:"explicitText"`
+	// ImplicitEnabled 隐式水印（写入文件元数据）开关，nil 视为开启。
+	ImplicitEnabled *bool `json:"implicitEnabled,omitempty"`
+	// MemberShow 会员是否默认显示水印，nil 视为显示（兼容旧配置）。
+	MemberShow *bool `json:"memberShow,omitempty"`
+	// CloseScope C 端可关闭显示水印的范围：all 所有用户，member 仅会员（默认）。
+	CloseScope string `json:"closeScope,omitempty"`
+	// MemberCanClose 旧版会员关闭开关，仅用于兼容历史配置。
+	MemberCanClose *bool `json:"memberCanClose,omitempty"`
 }
 
 // InviteConfig 邀请有礼配置：好友通过专属邀请链接注册后，邀请人与被邀请人各得钱包余额奖励。

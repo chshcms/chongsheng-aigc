@@ -223,6 +223,15 @@ func (m *Module) Migrations() []core.Migration {
 				return db.Exec("DELETE FROM app WHERE code = ?", code).Error
 			},
 		},
+		{
+			Module:  "app",
+			Version: 15,
+			Name:    "app_cover",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 应用增加封面图，用于应用市场与应用卡片展示。
+				return db.AutoMigrate(&App{}, &AppVersion{})
+			},
+		},
 	}
 }
 

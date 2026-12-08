@@ -110,7 +110,7 @@ export function mount(el, ctx) {
 
 ### uni-app x 页面数据从哪里来？
 
-页面读取本地存储 `cs_api_base`（默认 `http://localhost:8080/api`）与 `cs_tenant_code`（默认 `demo`），调用 `GET /site/pages/:key`。接口不可用时展示演示内容。
+服务器地址来自 `web/apps/uni/utils/config.local.uts` 的 `SERVER_ORIGIN`（该文件被 `.gitignore` 忽略，首次使用需复制 `config.local.example.uts` 并填写域名），站点标识默认 `demo`。页面调用 `GET /site/pages/:key`，接口不可用时展示演示内容。
 
 ## 开发与贡献
 

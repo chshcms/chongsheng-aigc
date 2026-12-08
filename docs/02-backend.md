@@ -483,6 +483,51 @@ GET /api/v1/ai/catalog?capability=image&tenantScoped=true
 
 **应用开发视角**：应用只声明能力与场景（如 `capability=image, scene=poster`），由宿主按租户模式选实例、计量与结算，插件不接触密钥；需要展示或预估价格时调用 Host API `AIQuote`。
 
+### 5.7 AI 合规水印
+
+生成结果落盘前统一经过合规水印处理，依据《人工智能生成合成内容标识办法》与 **GB 45438-2025**《网络安全技术 人工智能生成合成内容标识方法》，同时提供显式标识与隐式标识。
+
+**显式标识（可见）**
+
+| 媒体 | 处理方式 |
+| --- | --- |
+| 图片 | 右下角绘制半透明文字水印，字号不小于画面短边的 5%，纯 Go 绘制 |
+| 视频 | 全程在右下角叠加文字水印（非仅前 5 秒），ffmpeg `drawtext` 渲染 |
+| 音频 | 结尾混入 880Hz 短提示音作为音频节奏标识，保持原始时长；读不到时长时退化为结尾拼接 |
+
+**隐式标识（元数据）**
+
+字段遵循国标：`Label`、`ContentProducer`、`ProduceID`、`ReservedCode1`、`ContentPropagator`、`PropagateID`、`ReservedCode2`，其中内容制作/传播方取站点名称，ID 取资产生成 ID，同时写入 `ai_asset.meta_json.aigc`。
+
+| 格式 | 写入位置 |
+| --- | --- |
+| JPEG | XMP APP1 段（`dc:description` + `xmp:Label=AIGC`） |
+| PNG | IHDR 之后的 iTXt chunk（keyword=`AIGC`） |
+| MP4 / WebM | 容器元数据（MP4 需 `use_metadata_tags`，否则自定义键会被丢弃） |
+| MP3 / FLAC / OGG | 音频标签 |
+| WAV | RIFF INFO 的 `comment` 字段 |
+| AAC | 转封装为 m4a 后写入标签 |
+
+**配置与策略**
+
+| 配置项 | 说明 | 默认 |
+| --- | --- | --- |
+| `watermark.explicitEnabled` | 显示水印总开关 | 开启 |
+| `watermark.explicitText` | 水印文字，支持 `{site}`、`{date}` 占位符，最多 100 字符 | `AI生成` |
+| `watermark.implicitEnabled` | 隐式水印开关 | 开启 |
+| `watermark.memberShow` | 会员是否默认显示水印 | 显示 |
+| `watermark.closeScope` | C 端可关闭范围：`all` 所有用户、`member` 仅会员 | `member` |
+
+- 配置保存在 `tenant.site_config_json.watermark`，通过租户后台「站点运营 → AI 合规水印」（`GET/PUT /admin/site/watermark`）维护。
+- C 端偏好通过 `GET/PUT /auth/watermark` 读写 `end_user.watermark_disabled`；关闭显示水印前需勾选合规提示。
+- 非会员与 `closeScope=member` 时强制显示；管理员/后台生成内容始终显示。
+
+**依赖与降级**
+
+- 图片水印与元数据嵌入不依赖外部工具；音视频依赖 ffmpeg / ffprobe，缺失时跳过音视频水印处理并保留数据库标识。
+- 中文字体优先级：`media.watermark_font_path` → 内置 `assets/fonts/watermark.ttf`（文泉驿微米黑，Apache 2.0）→ 系统中文字体。
+- 相关配置项：`media.ffmpeg_path`、`media.ffprobe_path`、`media.watermark_font_path`（对应环境变量 `CS_MEDIA_FFMPEG_PATH`、`CS_MEDIA_FFPROBE_PATH`、`CS_MEDIA_WATERMARK_FONT_PATH`）。
+
 ---
 
 ## 6. 知识库（RAG）

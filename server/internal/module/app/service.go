@@ -128,7 +128,7 @@ func (s *Service) snapshotVersion(ctx context.Context, row *App, dedupe bool) {
 	}
 	snap := AppVersion{
 		ID: core.NewID(), AppID: row.ID, AppCode: row.Code, Version: row.Version,
-		Name: row.Name, Icon: row.Icon, Category: row.Category, Summary: row.Summary,
+		Name: row.Name, Icon: row.Icon, Cover: row.Cover, Category: row.Category, Summary: row.Summary,
 		Description: row.Description, Author: row.Author, EntryPath: row.EntryPath,
 		ManifestJSON: row.ManifestJSON, SettingsSchemaJSON: row.SettingsSchemaJSON,
 		CreatedAt: nowUTC(),
@@ -203,6 +203,7 @@ type Input struct {
 	Code           string
 	Name           string
 	Icon           string
+	Cover          string
 	Category       string
 	Source         string
 	Summary        string
@@ -259,7 +260,8 @@ func toLicenseView(row PlatformLicense) LicenseView {
 	}
 }
 
-// isEditableApp 判断应用是否允许完整编辑：官方/内置应用只允许改售价与配置。
+// isEditableApp 判断应用是否允许完整编辑：自建应用可改标识、入口路径与插件清单，
+// 内置与应用市场安装的应用只允许编辑名称、图标、封面、分类、简介等基础信息。
 func (s *Service) isEditableApp(ctx context.Context, row *App) bool {
 	if isBuiltinRow(*row) {
 		return false
@@ -268,11 +270,10 @@ func (s *Service) isEditableApp(ctx context.Context, row *App) bool {
 	if err != nil {
 		return false
 	}
-	lic := licenses[row.ID]
-	return editableOf(*row, lic)
+	return editableOf(*row, licenses[row.ID])
 }
 
-// editableOf 官方（hub/legacy 授权或内置目录）应用只允许修改售价与配置。
+// editableOf 自建（本地授权）应用允许完整编辑；内置目录与市场授权应用只开放基础信息。
 func editableOf(row App, lic PlatformLicense) bool {
 	return !isBuiltinRow(row) && lic.Source != LicenseSourceHub && lic.Source != LicenseSourceLegacy
 }
@@ -667,18 +668,14 @@ func (s *Service) Save(ctx context.Context, id string, in Input) (*View, error) 
 			return nil, err
 		}
 		row = *existing
-		// 官方应用只允许修改售价与配置项，其余信息以官方目录为准。
+		// 内置、官方与应用市场应用只允许修改基础信息：
+		// 标识、入口路径、插件清单、配置项与商业字段均以现有记录为准。
 		if !s.isEditableApp(ctx, existing) {
-			in.Name = row.Name
-			in.Icon = row.Icon
-			in.Category = row.Category
-			in.Source = row.Source
-			in.Summary = row.Summary
-			in.Description = row.Description
-			in.Author = row.Author
-			in.Version = row.Version
-			in.WholesalePrice = row.WholesalePrice
+			in.Code = row.Code
 			in.EntryPath = row.EntryPath
+			in.Source = row.Source
+			in.WholesalePrice = row.WholesalePrice
+			in.Price = row.Price
 			in.Manifest = nil
 			// 配置项由应用包内置定义，不允许通过保存接口增删或修改。
 			rawSettings = []byte(row.SettingsSchemaJSON)
@@ -708,6 +705,7 @@ func (s *Service) Save(ctx context.Context, id string, in Input) (*View, error) 
 	}
 	row.Name = in.Name
 	row.Icon = in.Icon
+	row.Cover = in.Cover
 	row.Category = in.Category
 	row.Source = in.Source
 	row.Summary = in.Summary
@@ -1829,6 +1827,7 @@ func (s *Service) Rollback(ctx context.Context, appID, versionID string) (*View,
 	row.Version = snap.Version
 	row.Name = snap.Name
 	row.Icon = snap.Icon
+	row.Cover = snap.Cover
 	row.Category = snap.Category
 	row.Summary = snap.Summary
 	row.Description = snap.Description

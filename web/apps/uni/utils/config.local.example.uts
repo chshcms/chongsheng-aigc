@@ -1,0 +1,4 @@
+// 本地环境配置示例：复制为 config.local.uts 后填写实际服务器域名。
+// config.local.uts 已被 .gitignore 忽略，禁止把真实域名提交到仓库。
+// 同域部署要求：/api/v1 -> 8080，/h5/ -> uni H5，/ -> 站点前台。
+export const SERVER_ORIGIN = 'https://your-domain.com'

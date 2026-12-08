@@ -50,14 +50,27 @@ function handleUnauthorized(): void {
       redirectingLogin = false
     }, 600)
   }
-  uni.navigateTo({
-    url: url,
-    success: done,
-    fail: () => {
-      // 页面栈已满时用 redirectTo 兜底，保证一定进入登录页。
-      uni.redirectTo({ url: url, complete: done })
-    },
-  })
+  let attempts = 0
+  const open = function (): void {
+    attempts = attempts + 1
+    uni.navigateTo({
+      url: url,
+      success: done,
+      fail: () => {
+        // 页面切换过程中可能失败，短暂重试；仍失败用 redirectTo 兜底，保证一定进入登录页。
+        if (attempts < 3) {
+          setTimeout(open, 150)
+          return
+        }
+        uni.redirectTo({
+          url: url,
+          complete: done,
+        })
+      },
+    })
+  }
+  // 移动端页面刚进入时接口就可能返回 401，延后一拍再跳，避免页面切换期间路由失败。
+  setTimeout(open, 80)
 }
 
 function authValue(): string {
