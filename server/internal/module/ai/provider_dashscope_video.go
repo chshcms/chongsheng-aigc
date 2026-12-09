@@ -55,10 +55,23 @@ func (d *dashscopeVideo) nativeURL(defPath string) string {
 	return d.nativeBase() + ep
 }
 
-// isAllInOneVideo 判断是否万相 3.0 / 参考生视频模型（使用 input.media 协议）。
+// isAllInOneVideo 判断是否参考生视频模型（使用 input.media 协议）。
+// HappyWan 同样支持图片/视频/音频参考，走全能参考协议。
 func isAllInOneVideo(model string) bool {
 	m := strings.ToLower(strings.TrimSpace(model))
-	return strings.HasPrefix(m, "wan3") || strings.Contains(m, "-r2v")
+	return strings.HasPrefix(m, "wan3") || strings.Contains(m, "-r2v") || strings.Contains(m, "happywan")
+}
+
+// videoMaxDuration 各模型支持的视频时长上限（秒），HappyWan 最长 45 秒，万相 3.0 为 30 秒。
+func videoMaxDuration(model string) int {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if strings.Contains(m, "happywan") {
+		return 45
+	}
+	if strings.HasPrefix(m, "wan3") {
+		return 30
+	}
+	return 15
 }
 
 // GenerateVideo 提交视频任务并轮询，成功后下载视频字节。
@@ -178,11 +191,15 @@ func (d *dashscopeVideo) generateAllInOne(ctx context.Context, model string, req
 	if duration < 2 {
 		duration = 2
 	}
-	if duration > 30 {
-		duration = 30
+	if max := videoMaxDuration(model); duration > max {
+		duration = max
 	}
 	resolution, ratio := videoResolutionAndRatio(req.Size)
-	params := map[string]any{"resolution": resolution, "ratio": ratio, "duration": duration, "audio": true}
+	params := map[string]any{"resolution": resolution, "ratio": ratio, "duration": duration}
+	// 音频开关仅万相 3.0 支持，HappyWan 未声明该参数。
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "wan3") {
+		params["audio"] = true
+	}
 	for k, v := range d.params {
 		if k == "size" {
 			continue

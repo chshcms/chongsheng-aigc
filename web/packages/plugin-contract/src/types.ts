@@ -21,6 +21,8 @@ export interface PluginMenuItem {
   path: string
   icon?: string
   permission?: string
+  /** 标记为租户后台独立管理页：由应用卡片「管理」入口打开，不作为站点菜单。 */
+  admin?: boolean
 }
 
 export interface PluginMaterialMeta {
@@ -98,6 +100,10 @@ export interface PluginContext {
   }
   /** 宿主注入的登录令牌：H5 等宿主与站点存储格式不同时直接下发，插件优先使用。 */
   token?: string
+  /** 当前挂载终端：站点前台 / 租户后台 / 平台后台，插件据此选择令牌与接口通道，不要靠 localStorage 猜测。 */
+  portal?: 'site' | 'tenant' | 'platform'
+  /** 租户后台挂载时传入当前管理菜单 key，插件据此渲染对应的管理页面。 */
+  view?: string
   /** 接口鉴权失败（401）时回调宿主：web-view 内由小程序 / APP 跳自己的登录页。 */
   onAuthRequired?: () => void
   /** 打开宿主资产详情页：查看大图、任务详情必须走该入口，不要直接打开原文件。 */

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -188,9 +189,11 @@ func (s *Service) InstallFromMarket(
 	// 1. 市场侧安装并签发授权码（免费应用也需先下单，由前端保证）。
 	// 带上本实例设备标识，市场侧安装即完成授权激活，开发者中心不再显示未激活。
 	deviceID, deviceName := s.deviceIdentity()
+	osName, arch := deviceSystemInfo()
 	installBody, _ := json.Marshal(map[string]any{
 		"app_id": appID, "order_id": strings.TrimSpace(orderID),
 		"device_id": deviceID, "device_name": deviceName,
+		"device_os": osName, "device_arch": arch,
 	})
 	res, err := s.marketCall(ctx, http.MethodPost, "/api/open/market/install", siteDomain, userToken, installBody)
 	if err != nil {
@@ -242,7 +245,8 @@ func (s *Service) InstallFromMarket(
 	return &MarketLocalInstallResult{License: license, App: view, Action: action}, nil
 }
 
-// deviceIdentity 返回本实例的稳定设备标识：首次调用生成并落盘，供市场授权绑定设备。
+// deviceIdentity 返回本实例的稳定设备标识：首次调用生成并同时落盘与落库。
+// 文件被误删时优先从数据库恢复原标识，避免设备身份漂移导致市场授权失效。
 func (s *Service) deviceIdentity() (string, string) {
 	s.deviceMu.Lock()
 	defer s.deviceMu.Unlock()
@@ -252,15 +256,30 @@ func (s *Service) deviceIdentity() (string, string) {
 	}
 	dir := s.storageDir()
 	idFile := filepath.Join(dir, "instance_id")
+	var fileID string
 	if data, readErr := os.ReadFile(idFile); readErr == nil {
-		if id := strings.TrimSpace(string(data)); id != "" {
-			return id, host
-		}
+		fileID = strings.TrimSpace(string(data))
 	}
-	id := "device-" + core.NewID()
-	_ = os.MkdirAll(dir, 0o755)
-	_ = os.WriteFile(idFile, []byte(id), 0o644)
-	return id, host
+	storedID := s.loadPlatformSetting(settingInstanceID)
+	switch {
+	case fileID != "":
+		// 以文件为准（可能从备份或原机器迁移而来），并补齐数据库记录。
+		if fileID != storedID {
+			s.savePlatformSetting(settingInstanceID, fileID)
+		}
+		return fileID, host
+	case storedID != "":
+		slog.Warn("instance_id missing, restored from database", "instance_id", storedID)
+		_ = os.MkdirAll(dir, 0o755)
+		_ = os.WriteFile(idFile, []byte(storedID), 0o644)
+		return storedID, host
+	default:
+		id := "device-" + core.NewID()
+		_ = os.MkdirAll(dir, 0o755)
+		_ = os.WriteFile(idFile, []byte(id), 0o644)
+		s.savePlatformSetting(settingInstanceID, id)
+		return id, host
+	}
 }
 
 // saveMarketLicense 将市场签发的授权写入平台授权表，来源标记为官方市场。

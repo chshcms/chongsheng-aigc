@@ -228,6 +228,23 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 	core.OK(c, view)
 }
 
+// UpdateCover 更新应用在站点应用列表中的封面图（租户自定义）。
+func (h *Handler) UpdateCover(c *gin.Context) {
+	var req struct {
+		Cover string `json:"cover"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		core.Fail(c, core.BadRequest("封面地址不合法"))
+		return
+	}
+	view, err := h.svc.UpdateCover(c.Request.Context(), c.Param("id"), req.Cover)
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
 func (h *Handler) SetStatus(c *gin.Context) {
 	var req struct {
 		Status string `json:"status" binding:"required"`

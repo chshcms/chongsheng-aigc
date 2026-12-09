@@ -7,6 +7,7 @@
 - [ ] `code`、`name`、`version` 与实际应用一致
 - [ ] `runtime=process` 时 `command` 指向部署目录内的可执行文件
 - [ ] `menus[].path` 以 `/` 开头，与前端路由一致
+- [ ] 后台管理菜单已标 `admin: true`（站点侧边栏不出现这些菜单）
 - [ ] `terminalHandlers` 覆盖 h5 / wap / mp-weixin / app
 - [ ] 没有 `workDir`、`routePrefix`、`entryPath`
 
@@ -16,6 +17,7 @@
 - [ ] 所有 model 的 `TableName()` 以 `ext_<code 下划线化>_` 开头
 - [ ] C 端接口使用 `sdk.RequirePrincipal`，公共接口使用 `sdk.RequireTenant`
 - [ ] 查询使用 `sdk.Scope` / `sdk.OwnerScope`
+- [ ] 后台管理写接口叠加租户管理员判定（`UserType` 为 `member` / `platform_user`）
 - [ ] 没有 import 框架业务 module
 - [ ] `AutoMigrate` 在 `sdk.Run` 回调内调用
 - [ ] `go build ./cmd/<code>` 零错误
@@ -23,6 +25,8 @@
 ## 前端
 
 - [ ] `mount` 时调用 `setContext(ctx)`
+- [ ] 有后台管理页时按 `ctx.view` 分支渲染，站点页与管理页共用同一 `module.mjs`
+- [ ] 管理页样式变量带兜底值，不依赖宿主 UI 组件库
 - [ ] `mount` 中先等待 `module.css` 注入完成，再创建并挂载 Vue 应用（允许返回 `Promise<cleanup>`）
 - [ ] 样式按 `ctx.app.code` 幂等注入（`style[data-app-css-<code>]`），宿主已预加载 `link[data-cs-app]` 时复用
 - [ ] 请求走 `/api/v1/client/plugins/<code>/proxy`

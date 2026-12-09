@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -270,15 +271,37 @@ func (s *Service) fetchMarketLicenseNonce(ctx context.Context, licenseKey, devic
 
 // marketDeviceKey 读取本实例设备私钥；不存在时生成并落盘，供市场挑战应答校验。
 // 私钥使用与本机绑定的密钥加密，复制 data/storage 到其他机器无法解密使用。
+// 同时把密文落库：文件被误删时可恢复同一把私钥，避免市场判定设备公钥不匹配。
 func (s *Service) marketDeviceKey() (ed25519.PrivateKey, error) {
 	s.deviceMu.Lock()
 	defer s.deviceMu.Unlock()
 	path := filepath.Join(s.storageDir(), marketDeviceKeyFile)
+	decode := func(raw []byte) ed25519.PrivateKey {
+		if len(raw) == 0 {
+			return nil
+		}
+		plain := openDeviceSecret(raw)
+		if plain == nil {
+			return nil
+		}
+		decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(string(plain)))
+		if err != nil || len(decoded) != ed25519.PrivateKeySize {
+			return nil
+		}
+		return ed25519.PrivateKey(decoded)
+	}
 	if data, err := os.ReadFile(path); err == nil {
-		if plain := openDeviceSecret(data); plain != nil {
-			if raw, decodeErr := base64.RawURLEncoding.DecodeString(strings.TrimSpace(string(plain))); decodeErr == nil && len(raw) == ed25519.PrivateKeySize {
-				return ed25519.PrivateKey(raw), nil
+		if priv := decode(data); priv != nil {
+			return priv, nil
+		}
+	}
+	if stored := s.loadPlatformSetting(settingMarketDeviceKey); stored != "" {
+		if priv := decode([]byte(stored)); priv != nil {
+			if err := os.MkdirAll(s.storageDir(), 0o755); err == nil {
+				_ = os.WriteFile(path, []byte(stored), 0o600)
 			}
+			slog.Warn("market_device_key missing, restored from database")
+			return priv, nil
 		}
 	}
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -295,6 +318,7 @@ func (s *Service) marketDeviceKey() (ed25519.PrivateKey, error) {
 	if err := os.WriteFile(path, sealed, 0o600); err != nil {
 		return nil, err
 	}
+	s.savePlatformSetting(settingMarketDeviceKey, string(sealed))
 	return priv, nil
 }
 
@@ -384,6 +408,65 @@ func openDeviceSecret(raw []byte) []byte {
 	return plain
 }
 
+// deviceSystemInfo 返回设备系统展示名与架构，仅用于市场后台展示与按设备查看，不参与授权校验。
+func deviceSystemInfo() (string, string) {
+	return deviceOSName(), runtime.GOARCH
+}
+
+// deviceOSName 采集可读的系统名称：Windows 取注册表产品名与版本，Linux 取 os-release。
+func deviceOSName() string {
+	switch runtime.GOOS {
+	case "windows":
+		name := windowsRegValue(`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "ProductName")
+		version := windowsRegValue(`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "DisplayVersion")
+		if name != "" {
+			if version != "" {
+				return name + " " + version
+			}
+			return name
+		}
+		return "Windows"
+	case "linux":
+		if data, err := os.ReadFile("/etc/os-release"); err == nil {
+			for _, line := range strings.Split(string(data), "\n") {
+				if !strings.HasPrefix(line, "PRETTY_NAME=") {
+					continue
+				}
+				value := strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "PRETTY_NAME=")), `"`)
+				if value != "" {
+					return value
+				}
+			}
+		}
+		return "Linux"
+	case "darwin":
+		return "macOS"
+	}
+	return runtime.GOOS
+}
+
+// windowsRegValue 读取注册表字符串值；reg query 输出形如 "    ProductName    REG_SZ    Windows 10 Pro"。
+func windowsRegValue(path, name string) string {
+	out, err := exec.Command("reg", "query", path, "/v", name).Output()
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if !strings.Contains(line, name) {
+			continue
+		}
+		idx := strings.Index(line, "REG_")
+		if idx < 0 {
+			continue
+		}
+		rest := line[idx:]
+		if space := strings.IndexAny(rest, " \t"); space >= 0 {
+			return strings.TrimSpace(rest[space:])
+		}
+	}
+	return ""
+}
+
 // refreshMarketLicenseByApp 安装完成后立即校验单个应用授权，拿到签名令牌。
 func (s *Service) refreshMarketLicenseByApp(ctx context.Context, appID string) {
 	ctx = core.WithPlatform(ctx)
@@ -412,9 +495,12 @@ func (s *Service) refreshMarketLicense(ctx context.Context, row *PlatformLicense
 	}
 	signature := base64.RawURLEncoding.EncodeToString(
 		ed25519.Sign(privateKey, []byte("license|"+row.LicenseKey+"|"+deviceID+"|"+nonce)))
+	osName, arch := deviceSystemInfo()
 	body, _ := json.Marshal(map[string]any{
 		"license_key":       row.LicenseKey,
 		"device_id":         deviceID,
+		"device_os":         osName,
+		"device_arch":       arch,
 		"nonce":             nonce,
 		"signature":         signature,
 		"device_public_key": base64.RawURLEncoding.EncodeToString(privateKey.Public().(ed25519.PublicKey)),

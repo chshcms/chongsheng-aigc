@@ -140,7 +140,9 @@ type AppInstall struct {
 	Version      string         `gorm:"column:version;size:32" json:"version"`
 	Status       string         `gorm:"column:status;size:16;not null;default:enabled" json:"status"`
 	SettingsJSON string         `gorm:"column:settings_json;type:text;not null;default:'{}'" json:"-"`
-	InstalledAt  time.Time      `gorm:"column:installed_at;not null" json:"installedAt"`
+	// Cover 租户自定义的应用封面（站点应用列表展示），为空时回退平台目录封面。
+	Cover       string         `gorm:"column:cover;size:512" json:"cover"`
+	InstalledAt time.Time      `gorm:"column:installed_at;not null" json:"installedAt"`
 	UpdatedAt    time.Time      `gorm:"column:updated_at;not null" json:"updatedAt"`
 	DeletedAt    gorm.DeletedAt `gorm:"column:deleted_at;index" json:"-"`
 }

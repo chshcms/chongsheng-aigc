@@ -5,6 +5,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
 import { appApi, billingApi, decorationApi, type AppOrder, type AppView } from '@cs/api-sdk'
 import { defaultAppPageBlocks } from '@cs/page-schema'
+import { appAdminMenus } from '@/plugins'
+import MediaPicker from '@/components/MediaPicker.vue'
 
 const router = useRouter()
 const loading = ref(false)
@@ -39,6 +41,39 @@ const submitting = ref(false)
 const current = ref<AppView | null>(null)
 const settings = reactive<Record<string, string>>({})
 
+// 应用封面：租户自定义站点应用列表中的展示图，留空回退平台封面。
+const coverVisible = ref(false)
+const coverApp = ref<AppView | null>(null)
+const coverValue = ref('')
+const coverSaving = ref(false)
+// 弹窗展示的是平台默认封面（租户尚未自定义）时给出说明。
+const coverInherited = ref(false)
+
+function openCover(row: AppView) {
+  if (!row.install?.id) return
+  coverApp.value = row
+  const own = row.install.cover || ''
+  // 未自定义时先带出当前生效的平台封面，便于预览与放大查看。
+  coverValue.value = own || row.cover || ''
+  coverInherited.value = !own && !!row.cover
+  coverVisible.value = true
+}
+
+async function saveCover() {
+  if (!coverApp.value?.install?.id) return
+  coverSaving.value = true
+  try {
+    await appApi.updateCover(coverApp.value.install.id, coverValue.value.trim())
+    ElMessage.success('封面已更新')
+    coverVisible.value = false
+    await load()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+  } finally {
+    coverSaving.value = false
+  }
+}
+
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   if (!kw) return market.value
@@ -49,6 +84,15 @@ const filtered = computed(() => {
       item.category.toLowerCase().includes(kw),
   )
 })
+
+/** 应用清单是否声明了租户后台管理页（menus 中 admin: true）。 */
+function hasAdminPage(item: AppView): boolean {
+  return appAdminMenus(item).length > 0
+}
+
+function openManage(item: AppView) {
+  router.push({ name: 'TenantAppManage', params: { code: item.code } })
+}
 
 async function load() {
   loading.value = true
@@ -197,7 +241,7 @@ onMounted(load)
     <div class="toolbar">
       <div>
         <h2>应用市场</h2>
-        <p class="sub">安装官方应用并配置参数，启用后即可在站点前台使用。</p>
+        <p class="sub">安装官方应用并配置参数；已安装应用点击图标即可设置封面，启用后可在站点前台使用。</p>
       </div>
       <el-input v-if="activeTab === 'market'" v-model="keyword" placeholder="搜索应用" clearable class="search" />
     </div>
@@ -210,8 +254,17 @@ onMounted(load)
           <div class="grid">
             <article v-for="item in filtered" :key="item.id" class="card">
               <div class="card-head">
-                <div class="icon">
-                  <el-icon><component :is="item.icon || 'Grid'" /></el-icon>
+                <div
+                  class="icon"
+                  :class="{ 'icon--editable': item.installed }"
+                  :title="item.installed ? '点击设置封面图' : ''"
+                  @click="item.installed && openCover(item)"
+                >
+                  <img v-if="item.cover" :src="item.cover" :alt="item.name" />
+                  <el-icon v-else><component :is="item.icon || 'Grid'" /></el-icon>
+                  <span v-if="item.installed" class="icon-edit">
+                    <el-icon><camera /></el-icon>
+                  </span>
                 </div>
                 <div class="title">
                   <strong>{{ item.name }}</strong>
@@ -247,6 +300,7 @@ onMounted(load)
                 </template>
                 <template v-else>
                   <el-button type="primary" size="small" plain @click="openConfig(item)">配置</el-button>
+                  <el-button style="margin-left: 0px;" v-if="hasAdminPage(item)" type="primary" size="small" @click="openManage(item)">管理</el-button>
                   <el-dropdown trigger="click" @command="(cmd: string) => decorateApp(item, cmd as 'pc' | 'wap')">
                     <el-button size="small">
                       装修
@@ -266,8 +320,8 @@ onMounted(load)
                   >
                     停用
                   </el-button>
-                  <el-button v-else size="small" @click="toggle(item, true)">启用</el-button>
-                  <el-button link type="danger" @click="uninstall(item)">卸载</el-button>
+                  <el-button style="margin-left: 0px;" v-else size="small" @click="toggle(item, true)">启用</el-button>
+                  <el-button style="margin-left: 0px;" link type="danger" @click="uninstall(item)">卸载</el-button>
                 </template>
               </div>
             </article>
@@ -348,6 +402,16 @@ onMounted(load)
         </el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="coverVisible" :title="`应用封面：${coverApp?.name || ''}`" width="560px">
+      <p class="dialog-desc">支持 JPG、PNG、WebP、GIF，点击图片可放大查看；留空保存则恢复平台默认封面。</p>
+      <p v-if="coverInherited && coverValue === (coverApp?.cover || '')" class="dialog-desc">当前展示的是平台默认封面，替换后将以本租户封面优先展示。</p>
+      <MediaPicker v-model="coverValue" kind="image" :show-fit="false" preview-width="100%" preview-aspect="1 / 1" />
+      <template #footer>
+        <el-button @click="coverVisible = false">取消</el-button>
+        <el-button type="primary" :loading="coverSaving" @click="saveCover">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -390,6 +454,7 @@ onMounted(load)
   gap: 10px;
 }
 .icon {
+  position: relative;
   width: 40px;
   height: 40px;
   border-radius: 10px;
@@ -397,6 +462,31 @@ onMounted(load)
   place-items: center;
   background: var(--el-fill-color-light);
   font-size: 20px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.icon--editable {
+  cursor: pointer;
+}
+.icon-edit {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: rgb(0 0 0 / 45%);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.icon--editable:hover .icon-edit {
+  opacity: 1;
 }
 .title {
   flex: 1;
@@ -424,6 +514,7 @@ onMounted(load)
 }
 .card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }

@@ -16,7 +16,7 @@ manifest 位于 `server/data/storage/apps/<code>/manifest.json`，导入时写�
 | `entry` | string | 可选 | 前端入口；省略时导入阶段自动补 `/storage/apps/<code>/module.mjs` |
 | `healthPath` | string | 可选 | 健康检查路径，默认 `/healthz` |
 | `timeoutSeconds` | number | 可选 | 单次代理超时，默认 5 |
-| `menus` | object[] | 推荐 | `{ key, title, path, icon?, permission? }`，`path` 以 `/` 开头 |
+| `menus` | object[] | 推荐 | `{ key, title, path, icon?, permission?, admin? }`，`path` 以 `/` 开头 |
 | `terminalHandlers` | object | 推荐 | 各终端渲染方式，见下 |
 | `permissions` | string[] | 可选 | 权限码，导入时注册到 IAM |
 | `dailyQuota` | number | 可选 | 每日调用上限 |
@@ -36,6 +36,28 @@ manifest 位于 `server/data/storage/apps/<code>/manifest.json`，导入时写�
 - `workDir` — 启动目录由宿主按 `<storageRoot>/apps/<code>` 推导
 - `routePrefix` — 业务路由由子进程自行分组，宿主统一走 `/plugins/<code>/proxy`
 - `entryPath` — 前端入口以 `entry` 为准，数据库 `entry_path` 由导入流程生成
+
+## 菜单与后台管理页
+
+`menus` 同时承载站点菜单与租户后台管理页：
+
+- 不写 `admin`（或 `admin: false`）：站点菜单，注册到站点侧边栏与路由。
+- `admin: true`：租户后台管理页，不进入站点菜单；租户后台「应用列表」会在应用卡片上显示「管理」入口，进入 `/apps/manage/<code>` 后按菜单渲染。
+- 同一应用可以同时声明站点菜单和多个管理菜单；管理菜单多于 1 个时，租户后台自动在页面顶部生成 TAB 切换。
+- 管理菜单的 `key` 会作为 `PluginContext.view` 下发给插件前端，插件据此渲染对应管理页面；`key` 变更即前端分支键变更。
+- `path` 仅作标识与后台展示，管理页实际路由由宿主统一接管。
+
+```json
+{
+  "menus": [
+    { "key": "todo", "title": "团队待办", "path": "/todo", "icon": "List" },
+    { "key": "records", "title": "创作记录", "path": "/todo/records", "admin": true },
+    { "key": "templates", "title": "模板管理", "path": "/todo/templates", "admin": true }
+  ]
+}
+```
+
+注意：管理菜单不能替代站点菜单；只有后台管理需求、没有站点页面的应用，`menus` 全部标记 `admin: true` 即可，站点侧不会出现入口。
 
 ## terminalHandlers
 

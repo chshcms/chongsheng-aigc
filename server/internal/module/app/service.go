@@ -96,6 +96,41 @@ func (s *Service) storageDir() string {
 	return filepath.Join("data", "storage")
 }
 
+// 平台级键值键名：设备标识与设备密钥同时落库，data/storage 被误删后可原样恢复，
+// 避免设备身份漂移导致市场授权返回「设备与授权不匹配」。
+const (
+	settingInstanceID      = "app_instance_id"
+	settingMarketDeviceKey = "app_market_device_key"
+)
+
+// platformSetting 复用平台级键值表 platform_setting，仅保存授权相关的内部配置。
+type platformSetting struct {
+	Key       string    `gorm:"column:key;size:64;primaryKey"`
+	Value     string    `gorm:"column:value;type:text;not null"`
+	UpdatedAt time.Time `gorm:"column:updated_at;not null"`
+}
+
+func (platformSetting) TableName() string { return "platform_setting" }
+
+// loadPlatformSetting 读取平台级键值；不存在或查询失败时返回空字符串。
+func (s *Service) loadPlatformSetting(key string) string {
+	var row platformSetting
+	err := s.db.WithContext(core.WithPlatform(context.Background())).
+		Where(map[string]interface{}{"key": key}).First(&row).Error
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(row.Value)
+}
+
+// savePlatformSetting 写入平台级键值；best-effort，失败只记日志，不影响主流程。
+func (s *Service) savePlatformSetting(key, value string) {
+	row := platformSetting{Key: key, Value: value, UpdatedAt: nowUTC()}
+	if err := s.db.WithContext(core.WithPlatform(context.Background())).Save(&row).Error; err != nil {
+		slog.Warn("persist platform setting failed", "key", key, "error", err)
+	}
+}
+
 // syncPermissions best-effort 触发权限同步，失败只记日志，不影响主流程。
 func (s *Service) syncPermissions(ctx context.Context) {
 	if s.permSyncer == nil {
@@ -1131,6 +1166,10 @@ func (s *Service) Market(ctx context.Context) ([]View, error) {
 			item := toInstallView(inst)
 			view.Installed = true
 			view.Install = &item
+			// 租户自定义封面优先于平台目录封面。
+			if strings.TrimSpace(inst.Cover) != "" {
+				view.Cover = inst.Cover
+			}
 		}
 		out = append(out, view)
 	}
@@ -1180,6 +1219,10 @@ func (s *Service) Installed(ctx context.Context) ([]View, error) {
 		item := toInstallView(inst)
 		view.Installed = true
 		view.Install = &item
+		// 租户自定义封面优先于平台目录封面。
+		if strings.TrimSpace(inst.Cover) != "" {
+			view.Cover = inst.Cover
+		}
 		out = append(out, view)
 	}
 	return out, nil
@@ -1269,6 +1312,25 @@ func (s *Service) UpdateSettings(ctx context.Context, installID string, settings
 		return nil, core.BadRequest("配置内容不合法")
 	}
 	row.SettingsJSON = string(raw)
+	row.UpdatedAt = nowUTC()
+	if err := s.conn(ctx).Save(row).Error; err != nil {
+		return nil, core.Internal(err)
+	}
+	view := toInstallView(*row)
+	return &view, nil
+}
+
+// UpdateCover 更新租户自定义应用封面；传空值表示回退平台目录封面。
+func (s *Service) UpdateCover(ctx context.Context, installID, cover string) (*InstallView, error) {
+	row, err := s.findInstall(ctx, installID)
+	if err != nil {
+		return nil, err
+	}
+	cover = strings.TrimSpace(cover)
+	if len(cover) > 512 {
+		return nil, core.BadRequest("封面地址过长")
+	}
+	row.Cover = cover
 	row.UpdatedAt = nowUTC()
 	if err := s.conn(ctx).Save(row).Error; err != nil {
 		return nil, core.Internal(err)
@@ -1380,6 +1442,10 @@ func (s *Service) EnabledApps(ctx context.Context) ([]View, error) {
 		item := toInstallView(inst)
 		view.Installed = true
 		view.Install = &item
+		// 租户自定义封面优先于平台目录封面。
+		if strings.TrimSpace(inst.Cover) != "" {
+			view.Cover = inst.Cover
+		}
 		if base != "" {
 			path := strings.TrimSpace(view.EntryPath)
 			if path == "" {

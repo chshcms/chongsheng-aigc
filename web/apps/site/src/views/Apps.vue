@@ -23,6 +23,11 @@ function isImageIcon(icon: string): boolean {
   return /^(https?:)?\/\//.test(icon) || icon.startsWith('/')
 }
 
+/** 应用封面优先级：租户自定义封面 → 平台总后台封面 → 空（回退默认图标）。 */
+function coverOf(app: AppView): string {
+  return app.install?.cover || app.cover || ''
+}
+
 // 统一应用入口：所有应用都进入 /app/<code>，由应用页按专属装修或内置界面承载。
 function openApp(app: AppView) {
   const target = `/app/${app.code}`
@@ -65,12 +70,15 @@ async function onDecoLoaded(hasDecoration: boolean) {
 
       <section v-loading="loading" class="grid">
         <article v-for="app in apps" :key="app.id" class="card app-card">
-          <div class="app-icon">
-            <img v-if="isImageIcon(app.icon)" :src="app.icon" :alt="app.name" />
-            <el-icon v-else-if="iconOf(app.icon)" class="app-icon__glyph">
-              <component :is="iconOf(app.icon)" />
-            </el-icon>
-            <span v-else>{{ app.name.slice(0, 1) }}</span>
+          <div class="app-media">
+            <img v-if="coverOf(app)" :src="coverOf(app)" :alt="app.name" />
+            <template v-else>
+              <img v-if="isImageIcon(app.icon)" class="app-media__icon" :src="app.icon" :alt="app.name" />
+              <el-icon v-else-if="iconOf(app.icon)" class="app-icon__glyph">
+                <component :is="iconOf(app.icon)" />
+              </el-icon>
+              <span v-else class="app-icon__letter">{{ app.name.slice(0, 1) }}</span>
+            </template>
           </div>
           <div class="app-body">
             <h3>{{ app.name }}</h3>
@@ -104,38 +112,49 @@ async function onDecoLoaded(hasDecoration: boolean) {
 
 .app-card {
   display: flex;
-  gap: 14px;
-  padding: 18px;
-}
-
-.app-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 46px;
-  height: 46px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #eef3ff, #e3ecff);
-  color: var(--site-brand);
-  font-size: 18px;
-  font-weight: 700;
-  flex-shrink: 0;
+  flex-direction: column;
+  padding: 0;
   overflow: hidden;
 }
 
-.app-icon img {
+/* 封面区：有封面图时铺满 16:9，无封面时居中展示默认图标。 */
+.app-media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  background: linear-gradient(135deg, #eef3ff, #e3ecff);
+  color: var(--site-brand);
+  overflow: hidden;
+}
+
+.app-media > img:not(.app-media__icon) {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 
+.app-media__icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  object-fit: cover;
+}
+
 .app-icon__glyph {
+  font-size: 26px;
+}
+
+.app-icon__letter {
   font-size: 22px;
+  font-weight: 700;
 }
 
 .app-body {
   flex: 1;
   min-width: 0;
+  padding: 14px 16px 16px;
 }
 
 .app-body h3 {

@@ -402,6 +402,41 @@ export const aiApi = {
 }
 ```
 
+### 6.4 租户后台管理页（admin 菜单）
+
+应用需要后台管理入口（模板维护、创作记录、配置管理等）时，不在插件内部自建入口导航，而是通过 manifest 声明「后台管理菜单」：
+
+```json
+{
+  "menus": [
+    { "key": "my-app", "title": "我的应用", "path": "/my-app", "icon": "List" },
+    { "key": "records", "title": "创作记录", "path": "/my-app/records", "admin": true },
+    { "key": "templates", "title": "模板管理", "path": "/my-app/templates", "admin": true }
+  ]
+}
+```
+
+- `admin: true` 的菜单不进入站点侧边栏与站点路由，只在租户后台生效。
+- 租户后台「应用列表」中，该应用卡片会出现「管理」按钮，进入 `/apps/manage/<code>`。
+- 管理菜单多于 1 个时，后台页面顶部自动生成 TAB；只有一个时不显示 TAB。
+- 宿主按菜单 key 通过 `PluginContext.view` 下发给插件，插件在同一个 `module.mjs` 里分支渲染：
+
+```ts
+const props = defineProps<{ context: PluginContext }>()
+const adminView = computed(() => String(props.context?.view || ''))
+
+// <RecordsManager v-if="adminView === 'records'" />
+// <TemplateManager v-else-if="adminView === 'templates'" />
+// <div v-else>站点页面</div>
+```
+
+管理接口要求：
+
+- 写接口在 `sdk.RequirePrincipal` 之后叠加管理员判定（`UserType` 为 `member` / `platform_user`），普通成员返回 403。
+- 列表接口普通成员只读启用数据，管理员可 `?all=1` 查看全部。
+- 增删改必须带 `tenant_id`，避免跨租户操作。
+- 管理页样式自包含：租户后台可能没有注入 `--site-*` 变量，所有变量都要带兜底值，不依赖宿主 UI 组件库。
+
 ---
 
 ## 7. manifest.json 完整参考
@@ -412,6 +447,10 @@ export const aiApi = {
   "runtime":    "process",
   "command":    "./my-feature",
   "healthPath": "/healthz",
+  "menus": [
+    { "key": "my-feature", "title": "我的应用", "path": "/my-feature", "icon": "List" },
+    { "key": "templates", "title": "模板管理", "path": "/my-feature/templates", "admin": true }
+  ],
   "terminalHandlers": {
     "h5":        { "renderer": "native" },
     "wap":       { "renderer": "native" },
@@ -430,6 +469,7 @@ export const aiApi = {
 | `command` | 子进程可执行文件，相对部署目录 `<storageRoot>/apps/<code>` | process 必须 |
 | `healthPath` | 健康检查路径，Host 轮询直到 200；省略默认 `/healthz` | 可选 |
 | `entry` | 前端模块入口；省略时自动填 `/storage/apps/<code>/module.mjs` | 可选 |
+| `menus` | 菜单数组；`admin: true` 表示租户后台管理页（不进入站点菜单），`key` 会作为 `PluginContext.view` 下发 | 推荐 |
 | `terminalHandlers` | 各终端渲染方式（native / webview） | 推荐 |
 | `permissions` | 声明权限，总后台自动注册到 IAM | 可选 |
 | `dailyQuota` | 每日 API 调用上限（Host 自动扣减） | 可选 |
@@ -701,3 +741,4 @@ sdk 暴露 `LoadRedis()` 方法即可（改动在 Host 层，一次加所有子�
 - [ ] **源码包不含前端源码**：没有 `web/apps/<code>/`；`backend/` 在独立目录 `go mod tidy` 后 `go build ./cmd/<code>` 通过
 - [ ] **本地能直跑**：不经过主框架也能 `go run` + `curl /healthz`
 - [ ] **有前端时**：`setContext(ctx)` 在 mount 时调用，api.ts 从 ctx.app.code 推导代理路径
+- [ ] **有后台管理页时**：manifest 管理菜单已标 `admin: true`；前端按 `context.view` 分支渲染；写接口叠加租户管理员校验；站点侧边栏不出现管理菜单；租户后台应用卡片「管理」入口可正常进入

@@ -43,6 +43,9 @@ description: Generate a shippable ChongshengAIGC app plugin from a feature descr
 13. 任务结果、作品列表中的「查看大图 / 查看详情」必须跳转宿主资产详情页：调用 `ctx.openAssetDetail({ id, kind, title, url, cover, prompt, mime, taskId, createdAt, mine })`，禁止用 `window.open` 或 `<a target="_blank">` 直接打开原文件；仅当宿主未提供该能力时才允许回退到原文件。能取到资产 ID 时应先补齐 `id`，保证详情页的下载、删除可用。
 14. 首屏样式必须先于挂载：有样式的插件必须在 `mount` 中先等待 `module.css` 注入完成，再 `createApp().mount()`；允许 `mount` 返回 `Promise<cleanup>`（宿主会 await 并保持加载态）。禁止先挂载再异步补样式，导致首屏无样式闪动。样式按 `ctx.app.code` 幂等注入（`style[data-app-css-<code>]`）；宿主已用 `<link data-cs-app="<code>">` 预加载时直接复用，不要重复 fetch。
 15. 自定义下拉 / 浮层必须做方向自适应：展开前测量触发元素上下方的视口剩余空间，下方不足以容纳面板且上方更宽裕时向上展开，并设置 `max-height` + 内部滚动；禁止固定向下展开导致面板被视口裁切、必须滚动页面才能看到选项。
+16. 应用需要租户后台管理能力（如模板、记录、配置的增删改查）时，必须通过 manifest `menus` 中 `admin: true` 的菜单声明后台管理页，不能混进站点菜单；前端按 `ctx.view`（菜单 key）渲染对应管理页，包含多个管理菜单时租户后台会自动在页面顶部生成 TAB；后台写接口必须叠加租户管理员校验（`p.UserType` 为 `member` / `platform_user`），不能只做登录校验。详见 `references/frontend-contract.md` 的「租户后台管理页」与 `references/sdk-api.md` 的「租户管理员判定」。
+
+17. 「我的任务 / 作品」列表不得直接内嵌可播放的 `<video controls>` 或 `<audio controls>`：视频用首帧作为封面（`<video :src="\`${url}#t=0.1\`" preload="metadata" muted playsinline>` 或宿主缩略图），音频使用音频封面图 + 播放角标；点击统一走 `ctx.openAssetDetail` 打开详情页播放。列表卡片必须保持统一比例与紧凑尺寸，禁止单条占满整行或高度过大。详见 `references/frontend-contract.md` 的「任务 / 作品列表媒体展示」。
 
 ## 工作流
 
@@ -136,6 +139,7 @@ pnpm install
 - 登录态：401 与登录按钮统一处理；Web 端跳 `/login?redirect=<当前路径>`，手机端（uni）跳 `/pages/login/index?redirect=<uni 路由>`；需要登录的页面未登录时展示登录按钮入口。参考 `references/frontend-contract.md` 的「登录态与 401 处理」。
 - 首屏样式：`src/index.ts` 必须在 `mount` 里 `await ensureCss(ctx.app.code)` 后再创建 Vue 应用（模板已实现），样式按应用 code 幂等注入；不要先挂载再异步补样式。
 - 下拉 / 浮层：自定义下拉按视口空间自动向上或向下展开（下方不足时向上），面板设置 `max-height` + 内部滚动，避免移动端被底部裁切或必须滚动整页。
+- 后台管理页：有管理需求时，在同一个 `App.vue` 里按 `props.context.view`（管理菜单 key）分支渲染管理界面；站点页面与管理页共用同一份 `module.mjs`。管理页自包含（不依赖宿主 UI 组件库），样式变量在租户后台可能未注入，必须带兜底值。
 
 具体契约见 `references/frontend-contract.md`。
 
@@ -145,6 +149,7 @@ pnpm install
 
 - 必须：`code`、`name`、`version`、`runtime`；`runtime=process` 时必须有 `command`
 - 推荐：`menus`、`terminalHandlers`、`summary`、`icon`、`category`
+- 有租户后台管理页时：在 `menus` 中追加 `admin: true` 的菜单（如 `{ "key": "templates", "title": "模板管理", "path": "/<code>/templates", "admin": true }`），站点侧边栏会自动跳过这些菜单，租户后台应用卡片会出现「管理」入口
 - 可省略：`entry`（导入时自动补 `/storage/apps/<code>/module.mjs`）、`healthPath`（默认 `/healthz`）、`timeoutSeconds`（默认 5）
 - 没有前端时删除 `entry`；有前端时确保 `module.mjs` 会打进部署目录
 
@@ -228,6 +233,7 @@ powershell -ExecutionPolicy Bypass -File "<skill-dir>\scripts\stop.ps1" -Root "<
 3. 打开租户后台 http://localhost:5173，登录 `13800000000 / Admin@123456`
 4. 左侧「应用市场」→ 找到该应用 → 点击「安装」→ 填写配置 → 保存
 5. 打开站点 http://localhost:5175，刷新后即可在菜单中看到该应用
+6. 若应用声明了 `admin: true` 的管理菜单：回到租户后台「应用列表」，应用卡片上会出现「管理」按钮，进入即可使用后台管理页（多个管理菜单自动显示顶部 TAB）
 
 同时汇报：
 

@@ -24,8 +24,41 @@ interface PluginContext {
   tenant: { id: string; code: string; name: string }
   token?: string
   onAuthRequired?: () => void
+  // 租户后台挂载时传入当前管理菜单 key，插件据此渲染对应管理页面。
+  view?: string
 }
 ```
+
+## 租户后台管理页（admin 菜单）
+
+应用需要后台管理功能（模板、记录、配置的增删改查等）时，按以下约定实现，不要另建工程或让用户去插件内部找入口：
+
+1. **声明菜单**：manifest `menus` 中追加 `admin: true` 的菜单项，例如：
+
+   ```json
+   { "key": "templates", "title": "模板管理", "path": "/my-app/templates", "admin": true }
+   ```
+
+   站点侧边栏与站点路由会自动跳过 `admin` 菜单；租户后台「应用列表」的应用卡片会出现「管理」按钮。多个管理菜单时后台页面顶部自动生成 TAB。
+
+2. **前端分支**：管理页与站点页共用同一个 `module.mjs`，在根组件按 `context.view` 渲染：
+
+   ```ts
+   const props = defineProps<{ context: PluginContext }>()
+   const adminView = computed(() => String(props.context?.view || ''))
+
+   // <RecordsManager v-if="adminView === 'records'" />
+   // <TemplateManager v-else-if="adminView === 'templates'" />
+   // <div v-else> ...站点页面... </div>
+   ```
+
+   宿主卸载/切换 TAB 时会重新 `mount`，不要缓存上一次的 `view`。
+
+3. **接口权限**：后台管理接口在 `sdk.RequirePrincipal` 之后必须叠加租户管理员校验（见 `sdk-api.md`「租户管理员判定」）；普通成员只能读启用数据，写操作返回 403。
+
+4. **样式与组件**：管理页在租户后台的普通容器中渲染，`--site-*` 变量可能未注入，所有样式变量必须带兜底值；不要依赖宿主 UI 组件库或全局 Element Plus 样式，管理页自包含。
+5. **登录态**：租户后台令牌走同一个 `authInfo()`（`cs:token:tenant` + `X-Tenant-Code`），不要单独实现一套鉴权。
+6. **返回入口**：管理页由宿主提供返回应用列表的导航，插件不要自行跳转 `/apps`；页面内如需二级切换（如列表 → 编辑弹窗），自行处理即可。
 
 ## 调用后端
 
@@ -175,6 +208,18 @@ if (opened === false) window.open(resultUrl, '_blank', 'noopener')
 - 能拿到资产 ID 时，先通过任务详情接口补齐 `id` / `mime` 再打开，保证详情页的下载、删除等操作可用。
 - 宿主会自行适配终端路由（PC 站点 `/asset-detail`、WAP `/pages/asset-detail/index`），插件不需要判断终端或拼接路由。
 - 不要把「查看大图」做成原文件直链、`target="_blank"` 或插件内自建预览弹窗。
+
+## 任务 / 作品列表媒体展示（必须）
+
+「我的任务」「作品」等列表只做预览，不内嵌播放器：
+
+- 视频：展示首帧封面，不渲染 `controls`。优先用宿主返回的缩略图；没有缩略图时用 `#t=0.1` 让浏览器渲染第一帧：
+  ```html
+  <video :src="`${resultUrl}#t=0.1`" preload="metadata" muted playsinline />
+  ```
+- 音频：使用音频封面图（如内置音乐封面）叠加播放角标，不要直接放 `<audio controls>`。
+- 点击卡片统一调用 `ctx.openAssetDetail(...)` 进入宿主详情页播放/下载，回退规则见上一节。
+- 列表卡片保持统一比例（建议 4:5 或 16:9 固定比例 + `object-fit: cover`）与紧凑尺寸；宽屏下按 2～3 列排布，禁止单条占满整行。
 
 ## 模型选择（必须）
 

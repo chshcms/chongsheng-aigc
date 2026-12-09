@@ -9,6 +9,8 @@ export interface PluginRoute {
   path: string
   icon?: string
   permission?: string
+  /** 租户后台独立管理页菜单：站点不注册，由应用卡片「管理」入口打开。 */
+  admin?: boolean
 }
 
 export type PluginMenu = PluginRoute

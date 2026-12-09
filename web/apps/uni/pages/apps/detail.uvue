@@ -210,6 +210,14 @@ export default {
     }
     // #ifdef H5
     this.detectWidth()
+    // 普通浏览器直接访问应用页：未登录先跳登录页，登录成功后回到当前应用。
+    // web-view 宿主（from=webview）由宿主负责跳登录，装修内嵌预览（embed=1）不校验登录。
+    const fromWebview = options != null && options.from != null && '' + options.from == 'webview'
+    if (!this.embed && !fromWebview && getToken() == '') {
+      const target = '/pages/apps/detail?code=' + this.code + (this.prompt != '' ? '&prompt=' + encodeURIComponent(this.prompt) : '')
+      this.redirectToLoginPage(target)
+      return
+    }
     // #endif
     // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
     applyNavigationBarColor()
@@ -740,6 +748,26 @@ export default {
       // #endif
       return url
     },
+    // 未登录 / 登录失效跳登录页：延后一拍并重试，避免 hash 路由刚切换时 navigate 失败，
+    // 页面停在加载态却不跳转。
+    redirectToLoginPage(target: string) {
+      const url = '/pages/login/index?redirect=' + encodeURIComponent(target)
+      let attempts = 0
+      const open = () => {
+        attempts = attempts + 1
+        uni.redirectTo({
+          url: url,
+          fail: () => {
+            if (attempts < 3) {
+              setTimeout(open, 150)
+              return
+            }
+            uni.reLaunch({ url: url })
+          },
+        })
+      }
+      setTimeout(open, 80)
+    },
     // web-view 应用未登录时先回宿主登录页，登录成功后跳回本页再用 token 打开 H5。
     redirectLogin() {
       const target = '/pages/apps/detail?code=' + this.code
@@ -901,6 +929,17 @@ export default {
       return withThemeVars(out)
     },
     async load() {
+      // 本地残留的旧令牌先校验一次：令牌过期时由统一请求层清理并跳登录页，
+      // 避免页面停留在应用页却一直提示「登录状态无效」。
+      // #ifdef H5
+      if (!this.embed && getToken() != '') {
+        try {
+          await fetchProfile()
+        } catch (e) {
+          if (getToken() == '') return
+        }
+      }
+      // #endif
       // 底部导航切换会重建页面：先用缓存立即渲染上次内容，再后台刷新。
       const cacheKey = 'app-' + this.code + (this.appOnly ? '-only' : '')
       const cached: any = readPageCache(cacheKey)

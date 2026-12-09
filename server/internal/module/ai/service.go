@@ -1717,8 +1717,9 @@ func (s *Service) CreateVideoTask(ctx context.Context, in CreateVideoInput) (*Ta
 	if in.Duration <= 0 {
 		in.Duration = 5
 	}
-	if in.Duration > 10 {
-		in.Duration = 10
+	// 目录中最长时长的模型为 HappyWan（45 秒），按此上限保留，具体模型上限由适配器再收敛。
+	if in.Duration > 45 {
+		in.Duration = 45
 	}
 	if err := s.moderate(ctx, "video", prompt); err != nil {
 		return nil, false, err

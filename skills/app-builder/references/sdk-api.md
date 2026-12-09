@@ -35,6 +35,42 @@ sdk.OwnerScope(db, p) // tenant_id + owner_id = p.UserID
 
 `Principal` 字段：`TenantID`、`TenantCode`、`UserID`、`UserType`、`UserName`、`AppCode`。
 
+## 租户管理员判定
+
+应用的「租户后台管理页」对应的写接口（新增 / 修改 / 删除、查看全部成员数据）必须叠加管理员校验，不能只判断已登录：
+
+```go
+// 租户后台成员与平台用户视为管理员。
+func isAdmin(p sdk.Principal) bool {
+    switch strings.ToLower(strings.TrimSpace(p.UserType)) {
+    case "member", "platform_user":
+        return true
+    default:
+        return false
+    }
+}
+
+func requireTemplateAdmin(c *gin.Context) (sdk.Principal, bool) {
+    p, err := sdk.RequirePrincipal(c)
+    if err != nil {
+        sdk.Fail(c, err)
+        return p, false
+    }
+    if !isAdmin(p) {
+        sdk.Fail(c, errors.New("仅租户管理员可管理"))
+        return p, false
+    }
+    return p, true
+}
+```
+
+约定：
+
+- 列表接口允许普通成员读，但只返回启用数据；管理员可通过 `?all=1` 查看全部。
+- 写接口统一走 `requireXxxAdmin`，失败返回 403 语义错误。
+- 查询/更新/删除必须同时带 `tenant_id`（`sdk.Scope` 或手动 `WHERE tenant_id = ?`），防止跨租户操作。
+- 默认种子数据要做「一次性初始化」标记（单独表记录 `tenant_id`），删除后不再自动恢复，避免管理员删不掉。
+
 ## 响应与工具
 
 ```go

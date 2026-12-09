@@ -25,6 +25,12 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/decoration/editor.vue'),
         meta: { title: '页面装修' },
       },
+      {
+        path: '/apps/manage/:code',
+        name: 'TenantAppManage',
+        component: () => import('@/views/app/manage.vue'),
+        meta: { title: '应用管理' },
+      },
     ],
   },
   {

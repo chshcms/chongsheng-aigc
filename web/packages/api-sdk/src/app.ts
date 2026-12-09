@@ -15,6 +15,8 @@ export interface AppInstallInfo {
   appCode: string
   version: string
   status: string
+  /** 租户自定义应用封面，为空时使用平台目录封面。 */
+  cover: string
   settings: Record<string, unknown>
   installedAt: string
   updatedAt: string
@@ -355,6 +357,13 @@ export const appApi = {
       url: `/admin/app-installs/${installId}/settings`,
       method: 'PUT',
       data: { settings },
+    })
+  },
+  updateCover(installId: string, cover: string) {
+    return request<AppInstallInfo>({
+      url: `/admin/app-installs/${installId}/cover`,
+      method: 'PUT',
+      data: { cover },
     })
   },
   setStatus(installId: string, status: 'enabled' | 'disabled') {

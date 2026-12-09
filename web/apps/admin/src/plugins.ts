@@ -34,6 +34,7 @@ function contextOf(app: AppView): PluginContext {
       settings: (app.install?.settings || {}) as Record<string, unknown>,
       baseUrl: (app.manifest?.baseUrl as string | undefined) || undefined,
     },
+    portal: 'tenant',
     tenant: {
       id: tenant?.id || '',
       code: tenant?.code || getTenantCode(),
@@ -94,9 +95,17 @@ export async function loadAdminPlugins(): Promise<void> {
   return manifestsReady
 }
 
-/** 插件提供的后台菜单，按注册顺序排列。 */
+/** 插件提供的后台菜单，按注册顺序排列；管理页菜单走应用卡片入口，不在侧边栏展开。 */
 export function adminPluginMenus(): PluginMenu[] {
-  return pluginHost.menus()
+  return pluginHost.menus().filter((menu) => !menu.admin)
+}
+
+/** 应用清单里声明的租户后台管理菜单（应用卡片「管理」入口使用）。 */
+export function appAdminMenus(app: AppView): PluginMenu[] {
+  const { manifest } = parsePluginManifest(app.manifest || {})
+  return (manifest.menus || [])
+    .filter((menu) => menu.admin)
+    .map((menu) => ({ code: app.code, ...menu }))
 }
 
 /** 判断插件是否已加载可挂载的前端模块。 */
@@ -106,11 +115,17 @@ export function hasAdminPluginModule(code: string): boolean {
 }
 
 /** 将插件前端模块挂载到容器，返回清理函数；未提供模块时返回 undefined。 */
-export async function mountAdminPlugin(code: string, el: HTMLElement): Promise<(() => void) | undefined> {
+export async function mountAdminPlugin(
+  code: string,
+  el: HTMLElement,
+  view?: string,
+): Promise<(() => void) | undefined> {
   await ensureAdminPluginModule(code)
   const record = loaded.get(code)
   if (!record?.module.mount) return undefined
-  const result = await record.module.mount(el, record.context)
+  // 按菜单 key 注入 view，插件据此渲染对应的后台管理页面。
+  const ctx = view ? { ...record.context, view } : record.context
+  const result = await record.module.mount(el, ctx)
   return typeof result === 'function' ? result : undefined
 }
 

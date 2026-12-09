@@ -5,10 +5,22 @@ import { Loading } from '@element-plus/icons-vue'
 import { decorationApi } from '@cs/api-sdk'
 
 const props = withDefaults(
-  defineProps<{ modelValue: string; kind?: 'image' | 'video'; fit?: string }>(),
+  defineProps<{
+    modelValue: string
+    kind?: 'image' | 'video'
+    fit?: string
+    showFit?: boolean
+    /** 预览区最大宽度，默认 220px；弹窗场景可传 100% 展示大图。 */
+    previewWidth?: string
+    /** 图片预览宽高比，默认 16/9，方形封面可传 1/1。 */
+    previewAspect?: string
+  }>(),
   {
     kind: 'image',
     fit: '',
+    showFit: true,
+    previewWidth: '220px',
+    previewAspect: '16 / 9',
   },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string]; 'update:fit': [value: string] }>()
@@ -35,15 +47,30 @@ async function onChange(event: Event) {
 
 <template>
   <div class="media-picker">
-    <div v-if="modelValue" class="media-picker__preview" :class="`is-${kind}`">
+    <div
+      v-if="modelValue"
+      class="media-picker__preview"
+      :class="`is-${kind}`"
+      :style="{ maxWidth: previewWidth, aspectRatio: kind === 'image' ? previewAspect : undefined }"
+    >
       <video v-if="kind === 'video'" :src="modelValue" muted playsinline />
-      <img v-else :src="modelValue" alt="" />
+      <!-- 图片支持点击放大浏览，弹窗内也能查看完整大图。 -->
+      <el-image
+        v-else
+        class="media-picker__image"
+        :src="modelValue"
+        fit="cover"
+        :preview-src-list="[modelValue]"
+        :initial-index="0"
+        preview-teleported
+        hide-on-click-modal
+      />
       <div v-if="uploading" class="media-picker__mask">
         <el-icon class="is-loading"><Loading /></el-icon>
         <span>上传中…</span>
       </div>
     </div>
-    <div v-if="kind === 'image' && modelValue" class="media-picker__fit">
+    <div v-if="showFit && kind === 'image' && modelValue" class="media-picker__fit">
       <span class="media-picker__fit-label">显示方式</span>
       <el-select
         :model-value="fit || 'cover'"
@@ -127,6 +154,13 @@ async function onChange(event: Event) {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.media-picker__image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: zoom-in;
 }
 
 .media-picker__actions {

@@ -1,6 +1,7 @@
 import type { Router } from 'vue-router'
 import { ref } from 'vue'
 import { appApi, type AppView } from '@cs/api-sdk'
+import { getToken } from '@cs/shared'
 import { setAssetDetail } from '@cs/ui'
 import { registerMaterials, type MaterialDefinition } from '@cs/page-schema'
 import {
@@ -51,6 +52,9 @@ export function contextOf(
 ): PluginContext {
   return {
     app: { code, version, settings, baseUrl },
+    portal: 'site',
+    // 站点令牌直接下发，避免插件在同源存在其他后台令牌时误判终端。
+    token: getToken(),
     tenant: {
       id: siteState.profile?.id || '',
       code: siteState.profile?.code || 'demo',
@@ -216,6 +220,8 @@ export async function renderPluginMaterial(
 export function registerPluginRoutes(router: Router): void {
   const seen = new Set<string>()
   for (const menu of pluginHost.menus()) {
+    // 标记为租户后台管理页的菜单不注册站点路由。
+    if (menu.admin) continue
     const path = menu.path.startsWith('/') ? menu.path : `/${menu.path}`
     const name = `plugin-${menu.code}-${menu.key}`
     if (seen.has(path) || router.hasRoute(name)) continue

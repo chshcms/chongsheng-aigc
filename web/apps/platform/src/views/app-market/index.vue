@@ -1335,7 +1335,7 @@ onBeforeUnmount(() => {
         </div>
 
         <p v-if="licenseDialog.message" class="license-note">{{ licenseDialog.message }}</p>
-        <p class="license-tip">授权码用于安装包激活与联网校验，请妥善保存；更换设备需在开发者后台解绑。</p>
+        <p class="license-tip">授权码请妥善保存；更换设备需在联系开发者解绑。</p>
       </div>
       <template #footer>
         <el-button type="primary" @click="licenseDialog.visible = false">知道了</el-button>

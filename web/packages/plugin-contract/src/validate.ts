@@ -36,6 +36,7 @@ function parseMenus(value: unknown, issues: string[]): PluginMenuItem[] | undefi
     if (icon) menu.icon = icon
     const permission = nonEmpty(item.permission)
     if (permission) menu.permission = permission
+    if (item.admin === true) menu.admin = true
     menus.push(menu)
   })
   return menus

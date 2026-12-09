@@ -232,6 +232,15 @@ func (m *Module) Migrations() []core.Migration {
 				return db.AutoMigrate(&App{}, &AppVersion{})
 			},
 		},
+		{
+			Module:  "app",
+			Version: 16,
+			Name:    "app_install_cover",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 租户可自定义已安装应用在站点应用列表中的封面图。
+				return db.AutoMigrate(&AppInstall{})
+			},
+		},
 	}
 }
 
@@ -335,6 +344,7 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudienceAdmin, http.MethodGet, "/apps/installed", h.Installed, core.Perm("admin:app:view"))
 	r.Add(core.AudienceAdmin, http.MethodPost, "/apps/:id/install", h.Install, core.Perm("admin:app:manage"))
 	r.Add(core.AudienceAdmin, http.MethodPut, "/app-installs/:id/settings", h.UpdateSettings, core.Perm("admin:app:manage"))
+	r.Add(core.AudienceAdmin, http.MethodPut, "/app-installs/:id/cover", h.UpdateCover, core.Perm("admin:app:manage"))
 	r.Add(core.AudienceAdmin, http.MethodPost, "/app-installs/:id/status", h.SetStatus, core.Perm("admin:app:manage"))
 	r.Add(core.AudienceAdmin, http.MethodDelete, "/app-installs/:id", h.Uninstall, core.Perm("admin:app:manage"))
 

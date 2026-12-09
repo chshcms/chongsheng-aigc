@@ -164,6 +164,7 @@ go run ./cmd/csctl plugin new my-app
 仓库内置 `app-builder` 技能：支持 `SKILL.md` 的 AI 编码助手可以根据一句话需求，直接生成可上架的应用插件（Go 子进程后端 + Vue 前端 + manifest + zip 包）。
 
 - 技能说明与硬性规则：[skills/app-builder/SKILL.md](skills/app-builder/SKILL.md)
+- 应用后台管理：manifest `menus` 中 `admin: true` 的菜单即租户后台管理页，租户后台应用卡片会出现「管理」入口（多菜单自动 TAB），插件前端按 `PluginContext.view` 渲染对应页面，详见 [子进程插件开发](docs/12-plugin-process-dev.md) 第 6.4 节
 - 环境预检：`scripts/prepare.ps1`，未安装框架时自动拉取官方仓库
 - 构建 / 自检 / 打包：`scripts/build.ps1`、`scripts/verify.ps1`、`scripts/pack.ps1`
 - 本地启动 / 停止：`scripts/run.ps1`、`scripts/stop.ps1`
