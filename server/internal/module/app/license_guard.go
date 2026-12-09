@@ -2,13 +2,18 @@ package app
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -21,10 +26,11 @@ import (
 //   - 离线宽限期 72 小时，超过后必须联网校验，否则授权失效；
 //   - 允许 5 分钟时钟误差，超出即判定为时间回拨，授权失效。
 const (
-	marketLicenseRefreshInterval = 6 * time.Hour
-	marketLicenseOfflineGrace    = 72 * time.Hour
+	marketLicenseRefreshInterval = 30 * time.Minute
+	marketLicenseOfflineGrace    = 12 * time.Hour
 	marketLicenseClockSkew       = 5 * time.Minute
 	marketLicensePubKeyFile      = "market_license_pubkey"
+	marketDeviceKeyFile          = "market_device_key"
 )
 
 // activationTokenClaims 市场签发的授权令牌载荷（Ed25519 签名，v2）。
@@ -109,6 +115,9 @@ func (s *Service) verifyActivationToken(row PlatformLicense, now time.Time) bool
 		return false
 	}
 	// 令牌超过离线宽限期未续签，同样视为失效。
+	if claims.ExpiresAt > 0 && !time.Unix(claims.ExpiresAt, 0).UTC().After(now) {
+		return false
+	}
 	return now.Sub(issued) <= marketLicenseOfflineGrace
 }
 
@@ -240,6 +249,141 @@ func (s *Service) RefreshMarketLicenses(ctx context.Context) {
 	}
 }
 
+// fetchMarketLicenseNonce 取市场一次性随机数，用于设备私钥签名校验。
+func (s *Service) fetchMarketLicenseNonce(ctx context.Context, licenseKey, deviceID string) (string, error) {
+	body, _ := json.Marshal(map[string]string{"license_key": licenseKey, "device_id": deviceID})
+	res, err := s.marketCall(ctx, http.MethodPost, "/api/market/licenses/nonce", "", "", body)
+	if err != nil {
+		return "", err
+	}
+	if res.StatusCode != http.StatusOK {
+		return "", core.BadRequest(marketErrorMessage(res.Body))
+	}
+	var payload struct {
+		Nonce string `json:"nonce"`
+	}
+	if err := json.Unmarshal(res.Body, &payload); err != nil || strings.TrimSpace(payload.Nonce) == "" {
+		return "", core.BadRequest("应用市场随机数响应格式错误")
+	}
+	return strings.TrimSpace(payload.Nonce), nil
+}
+
+// marketDeviceKey 读取本实例设备私钥；不存在时生成并落盘，供市场挑战应答校验。
+// 私钥使用与本机绑定的密钥加密，复制 data/storage 到其他机器无法解密使用。
+func (s *Service) marketDeviceKey() (ed25519.PrivateKey, error) {
+	s.deviceMu.Lock()
+	defer s.deviceMu.Unlock()
+	path := filepath.Join(s.storageDir(), marketDeviceKeyFile)
+	if data, err := os.ReadFile(path); err == nil {
+		if plain := openDeviceSecret(data); plain != nil {
+			if raw, decodeErr := base64.RawURLEncoding.DecodeString(strings.TrimSpace(string(plain))); decodeErr == nil && len(raw) == ed25519.PrivateKeySize {
+				return ed25519.PrivateKey(raw), nil
+			}
+		}
+	}
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(s.storageDir(), 0o755); err != nil {
+		return nil, err
+	}
+	sealed := sealDeviceSecret([]byte(base64.RawURLEncoding.EncodeToString(priv)))
+	if sealed == nil {
+		return nil, fmt.Errorf("设备密钥加密失败")
+	}
+	if err := os.WriteFile(path, sealed, 0o600); err != nil {
+		return nil, err
+	}
+	return priv, nil
+}
+
+// 设备密钥加密：与本机 machine-id/MachineGuid 绑定，复制存储目录到其他机器无法解密。
+const deviceSecretPrefix = "cslic3:"
+
+func deviceMachineKey() []byte {
+	var id string
+	for _, path := range []string{"/etc/machine-id", "/var/lib/dbus/machine-id"} {
+		if data, err := os.ReadFile(path); err == nil {
+			if v := strings.TrimSpace(string(data)); v != "" {
+				id = v
+				break
+			}
+		}
+	}
+	if id == "" {
+		if out, err := exec.Command("reg", "query", `HKLM\SOFTWARE\Microsoft\Cryptography`, "/v", "MachineGuid").Output(); err == nil {
+			fields := strings.Fields(string(out))
+			if len(fields) >= 3 {
+				id = fields[len(fields)-1]
+			}
+		}
+	}
+	if id == "" {
+		// 容器内可能没有 machine-id，退回实例标识（随存储卷持久化，与插件侧保持一致）。
+		var candidates []string
+		if root := strings.TrimSpace(os.Getenv("CS_STORAGE_ROOT")); root != "" {
+			candidates = append(candidates, filepath.Join(root, "instance_id"))
+		}
+		candidates = append(candidates, filepath.Join("data", "storage", "instance_id"))
+		for _, path := range candidates {
+			if data, err := os.ReadFile(path); err == nil {
+				if v := strings.TrimSpace(string(data)); v != "" {
+					id = v
+					break
+				}
+			}
+		}
+	}
+	if id == "" {
+		if host, err := os.Hostname(); err == nil {
+			id = strings.TrimSpace(host)
+		}
+	}
+	sum := sha256.Sum256([]byte("cs-license-v3|" + id + "|market-device"))
+	return sum[:]
+}
+
+func sealDeviceSecret(plain []byte) []byte {
+	block, err := aes.NewCipher(deviceMachineKey())
+	if err != nil {
+		return nil
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil
+	}
+	return []byte(deviceSecretPrefix + base64.RawURLEncoding.EncodeToString(gcm.Seal(nonce, nonce, plain, nil)))
+}
+
+func openDeviceSecret(raw []byte) []byte {
+	text := strings.TrimSpace(string(raw))
+	if !strings.HasPrefix(text, deviceSecretPrefix) {
+		return raw
+	}
+	data, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(text, deviceSecretPrefix))
+	if err != nil {
+		return nil
+	}
+	block, err := aes.NewCipher(deviceMachineKey())
+	if err != nil {
+		return nil
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil || len(data) < gcm.NonceSize() {
+		return nil
+	}
+	plain, err := gcm.Open(nil, data[:gcm.NonceSize()], data[gcm.NonceSize():], nil)
+	if err != nil {
+		return nil
+	}
+	return plain
+}
+
 // refreshMarketLicenseByApp 安装完成后立即校验单个应用授权，拿到签名令牌。
 func (s *Service) refreshMarketLicenseByApp(ctx context.Context, appID string) {
 	ctx = core.WithPlatform(ctx)
@@ -256,7 +400,25 @@ func (s *Service) refreshMarketLicense(ctx context.Context, row *PlatformLicense
 		return
 	}
 	deviceID, _ := s.deviceIdentity()
-	body, _ := json.Marshal(map[string]any{"license_key": row.LicenseKey, "device_id": deviceID})
+	nonce, err := s.fetchMarketLicenseNonce(ctx, row.LicenseKey, deviceID)
+	if err != nil {
+		slog.Warn("market license nonce failed", "app", row.AppCode, "error", err)
+		return
+	}
+	privateKey, err := s.marketDeviceKey()
+	if err != nil {
+		slog.Warn("load market device key failed", "error", err)
+		return
+	}
+	signature := base64.RawURLEncoding.EncodeToString(
+		ed25519.Sign(privateKey, []byte("license|"+row.LicenseKey+"|"+deviceID+"|"+nonce)))
+	body, _ := json.Marshal(map[string]any{
+		"license_key":       row.LicenseKey,
+		"device_id":         deviceID,
+		"nonce":             nonce,
+		"signature":         signature,
+		"device_public_key": base64.RawURLEncoding.EncodeToString(privateKey.Public().(ed25519.PublicKey)),
+	})
 	res, err := s.marketCall(ctx, http.MethodPost, "/api/market/licenses/check", "", "", body)
 	if err != nil {
 		slog.Warn("market license check failed", "app", row.AppCode, "error", err)

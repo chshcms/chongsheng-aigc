@@ -28,8 +28,11 @@ let appsCache: Promise<AppView[]> | null = null
 // pluginEpoch 在插件前端模块加载完成后自增，驱动插槽等依赖方重新渲染。
 const pluginEpoch = ref(0)
 
-/** 已启用应用列表：进程内缓存，站点插件装载与插件页面共用同一份数据。 */
-export function sitePluginApps(): Promise<AppView[]> {
+/** 已启用应用列表：进程内缓存，站点插件装载与插件页面共用同一份数据。
+ * 传入 force 时丢弃缓存重新请求，供应用列表页在每次进入时获取最新应用。
+ */
+export function sitePluginApps(force = false): Promise<AppView[]> {
+  if (force) appsCache = null
   if (!appsCache) {
     appsCache = appApi.publicEnabled().catch((err) => {
       appsCache = null

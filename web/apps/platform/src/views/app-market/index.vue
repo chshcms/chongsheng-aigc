@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import QRCode from 'qrcode'
+import { marked } from 'marked'
+import DOMPurify from 'dompurify'
 import {
   appApi,
   marketClient,
   type MarketApp,
   type MarketCategory,
   type MarketEdition,
+  type MarketLegalDoc,
+  type MarketLegalDocKey,
   type MarketOrder,
   type MarketPay,
   type MarketVersion,
@@ -83,21 +88,82 @@ function switchAuth(mode: 'login' | 'register') {
   if (mode === 'login') authDialog.agree = false
 }
 
-// 协议弹窗：注册前可点击浏览服务条款与隐私政策。
+// 协议弹窗：正文来自官方应用市场 /api/legal/docs，首次打开按需加载并缓存。
 const termsDialog = reactive({
   visible: false,
-  kind: 'terms' as 'terms' | 'privacy',
+  kind: 'terms' as 'terms' | 'privacy' | 'purchase',
   title: '用户服务协议',
+  loading: false,
+  error: '',
+  doc: null as MarketLegalDoc | null,
 })
 
-function openTerms(kind: 'terms' | 'privacy') {
+const termsTitles: Record<'terms' | 'privacy' | 'purchase', string> = {
+  terms: '用户服务协议',
+  privacy: '隐私政策',
+  purchase: '应用购买协议',
+}
+
+const termsDocKeys: Record<'terms' | 'privacy' | 'purchase', MarketLegalDocKey> = {
+  terms: 'user-agreement',
+  privacy: 'privacy-policy',
+  purchase: 'purchase-agreement',
+}
+
+// 官方协议内容按文档键缓存，避免重复请求。
+const legalDocsCache = new Map<MarketLegalDocKey, MarketLegalDoc>()
+// 一次请求返回全部协议，并发打开不同协议时复用同一个请求。
+let legalDocsRequest: Promise<void> | null = null
+
+async function loadLegalDoc(key: MarketLegalDocKey): Promise<MarketLegalDoc | null> {
+  const cached = legalDocsCache.get(key)
+  if (cached) return cached
+  if (!legalDocsRequest) {
+    legalDocsRequest = marketClient
+      .legalDocs()
+      .then((res) => {
+        for (const [docKey, value] of Object.entries(res.docs || {})) {
+          const doc = value?.zh || value?.en
+          if (doc) legalDocsCache.set(docKey as MarketLegalDocKey, doc)
+        }
+      })
+      .finally(() => {
+        legalDocsRequest = null
+      })
+  }
+  await legalDocsRequest
+  return legalDocsCache.get(key) || null
+}
+
+async function openTerms(kind: 'terms' | 'privacy' | 'purchase') {
+  const key = termsDocKeys[kind]
   termsDialog.kind = kind
-  termsDialog.title = kind === 'terms' ? '用户服务协议' : '隐私政策'
+  termsDialog.title = termsTitles[kind]
+  termsDialog.doc = legalDocsCache.get(key) || null
+  termsDialog.error = ''
   termsDialog.visible = true
+  if (termsDialog.doc) return
+  termsDialog.loading = true
+  try {
+    const doc = await loadLegalDoc(key)
+    if (termsDialog.kind !== kind) return
+    if (doc) termsDialog.doc = doc
+    else termsDialog.error = '官方应用市场暂未提供该协议内容'
+  } catch (err) {
+    if (termsDialog.kind !== kind) return
+    termsDialog.error = (err as Error)?.message || '协议加载失败，请稍后重试'
+  } finally {
+    if (termsDialog.kind === kind) termsDialog.loading = false
+  }
 }
 
 function acceptTerms() {
-  authDialog.agree = true
+  // 购买协议确认后直接勾选同意，减少用户重复操作。
+  if (termsDialog.kind === 'purchase') {
+    orderDialog.agree = true
+  } else {
+    authDialog.agree = true
+  }
   termsDialog.visible = false
 }
 
@@ -297,6 +363,17 @@ const detailDialog = reactive({
   loading: false,
 })
 
+// 安装需要下载并解压版本包，耗时较长，按钮需展示 loading 并防止重复点击。
+const installing = ref(false)
+
+// 应用介绍为 Markdown：解析后统一消毒，避免开发者提交的文案注入脚本。
+const detailIntroHtml = computed(() => {
+  const raw = (detailDialog.app?.long_desc || detailDialog.app?.description || '').trim()
+  if (!raw) return '<p>开发者暂未填写详细介绍。</p>'
+  const html = marked.parse(raw, { async: false, gfm: true, breaks: true }) as string
+  return DOMPurify.sanitize(html)
+})
+
 async function loadCategories() {
   try {
     const res = await marketClient.categories()
@@ -393,6 +470,7 @@ const orderDialog = reactive({
   mock: false,
   order: null as MarketOrder | null,
   pay: null as MarketPay | null,
+  payQr: '',
   polling: false,
 })
 let pollTimer: ReturnType<typeof setInterval> | undefined
@@ -426,6 +504,7 @@ async function openOrder(app: MarketApp | null, edition: MarketEdition = 'licens
   orderDialog.agree = false
   orderDialog.order = null
   orderDialog.pay = null
+  orderDialog.payQr = ''
   orderDialog.channel = ''
   orderDialog.visible = true
   try {
@@ -446,6 +525,23 @@ function stopPolling() {
     pollTimer = undefined
   }
   orderDialog.polling = false
+}
+
+// 市场返回的 qr_code 是支付串（如 weixin://...），支付宝则只返回收银台链接。
+// 优先用支付串生成二维码，没有时用短链/收银台链接生成，用户可直接扫码打开支付页。
+async function renderPayQr(pay: MarketPay | null) {
+  const content = String(pay?.qr_code || pay?.short_url || pay?.pay_url || '').trim()
+  orderDialog.payQr = ''
+  if (!content) return
+  if (/^data:image\//i.test(content)) {
+    orderDialog.payQr = content
+    return
+  }
+  try {
+    orderDialog.payQr = await QRCode.toDataURL(content, { width: 240, margin: 1, errorCorrectionLevel: 'M' })
+  } catch {
+    orderDialog.payQr = ''
+  }
 }
 
 async function submitOrder() {
@@ -480,6 +576,7 @@ async function submitOrder() {
     }
     if (res.pay) {
       orderDialog.pay = res.pay
+      void renderPayQr(res.pay)
       startPolling(res.order_id, edition)
       ElMessage.info(res.pay.message || '请完成支付')
       return
@@ -537,13 +634,14 @@ const licenseDialog = reactive({
 })
 
 async function installNow(app: MarketApp | null, orderId?: string) {
-  if (!app) return
+  if (!app || installing.value) return
   if (!ensureLogin()) return
   const userToken = marketClient.getUserToken()
   if (!userToken) {
     ElMessage.warning('请先登录应用市场')
     return
   }
+  installing.value = true
   try {
     // 市场签发授权码后，由本框架后端下载版本包并解压安装到应用列表。
     const res = await appApi.installFromMarket({ appId: app.id, orderId: orderId || undefined }, userToken)
@@ -565,6 +663,8 @@ async function installNow(app: MarketApp | null, orderId?: string) {
     if (String(message).includes('请先购买')) {
       void openOrder(app, 'license')
     }
+  } finally {
+    installing.value = false
   }
 }
 
@@ -650,6 +750,8 @@ async function downloadSource(app: MarketApp | null) {
 }
 
 onMounted(async () => {
+  // 预取官方协议，避免首次点击协议链接时等待加载。
+  void loadLegalDoc('user-agreement').catch(() => {})
   if (marketUser.value) {
     try {
       marketUser.value = await marketClient.me()
@@ -952,74 +1054,18 @@ onBeforeUnmount(() => {
       align-center
       append-to-body
     >
-      <div class="terms-body">
-        <p class="terms-updated">更新日期：2026 年 12 月 1 日</p>
-
-        <template v-if="termsDialog.kind === 'terms'">
-          <section>
-            <h4>一、服务说明</h4>
-            <p>崇胜应用市场为开发者与使用者提供应用展示、试用、购买、下载与授权服务。你在注册或使用市场账号前，应完整阅读本协议。</p>
-          </section>
-          <section>
-            <h4>二、账号注册</h4>
-            <p>你应使用真实、有效的邮箱注册，并妥善保管账号与验证码。因账号出借、泄露或设备不安全造成的损失，由账号持有人承担。</p>
-          </section>
-          <section>
-            <h4>三、授权与支付</h4>
-            <p>应用授权按订单生成并按设备绑定，授权范围以购买页面展示为准。已交付的授权码与数字内容，除法律另有规定外不支持退款。</p>
-          </section>
-          <section>
-            <h4>四、使用规范</h4>
-            <p>不得利用市场应用从事违法活动、绕过授权校验、反向破解、批量倒卖授权或干扰市场正常运行。违反者我们有权暂停或终止服务。</p>
-          </section>
-          <section>
-            <h4>五、知识产权</h4>
-            <p>应用及其源码、文档、商标等权利归开发者或权利人所有。未购买源码版或未获得书面许可，不得复制、分发或用于二次开发。</p>
-          </section>
-          <section>
-            <h4>六、免责声明</h4>
-            <p>市场将尽力保障服务稳定，但不对因网络、设备、第三方支付或不可抗力导致的中断承担责任。应用功能以实际交付版本为准。</p>
-          </section>
-          <section>
-            <h4>七、协议变更与联系</h4>
-            <p>协议变更将在市场页面公示，继续使用即视为接受。如有疑问，可通过市场页面的客服渠道与我们联系。</p>
+      <div v-loading="termsDialog.loading" class="terms-body" :class="{ 'is-loading': termsDialog.loading }">
+        <template v-if="termsDialog.doc">
+          <p v-if="termsDialog.doc.updated" class="terms-updated">{{ termsDialog.doc.updated }}</p>
+          <p v-if="termsDialog.doc.intro" class="terms-intro">{{ termsDialog.doc.intro }}</p>
+          <section v-for="(item, idx) in termsDialog.doc.sections" :key="idx">
+            <h4>{{ item.h }}</h4>
+            <p v-for="(text, pIdx) in item.ps" :key="pIdx">{{ text }}</p>
           </section>
         </template>
-
-        <template v-else>
-          <section>
-            <h4>一、我们收集的信息</h4>
-            <p>为完成注册与授权，我们会收集邮箱、登录时间、设备标识与订单信息；支付信息由支付渠道处理，我们不保存完整银行卡信息。</p>
-          </section>
-          <section>
-            <h4>二、信息使用目的</h4>
-            <p>用于账号验证、订单履约、授权校验、售后支持与安全风控，不会将信息用于与市场服务无关的用途。</p>
-          </section>
-          <section>
-            <h4>三、信息共享</h4>
-            <p>仅在完成支付、短信或邮件送达等必要环节与受托服务商共享最少信息，并要求其履行保密义务；除法律要求外不向其他第三方提供。</p>
-          </section>
-          <section>
-            <h4>四、存储与安全</h4>
-            <p>信息存储于境内服务器，采用加密传输与访问控制。我们按最小必要期限保留信息，超期后删除或匿名化处理。</p>
-          </section>
-          <section>
-            <h4>五、你的权利</h4>
-            <p>你可以查询、更正或删除账号信息，也可以申请注销账号。注销后已购授权与订单记录将按法律要求保留必要期限。</p>
-          </section>
-          <section>
-            <h4>六、Cookie 与本地存储</h4>
-            <p>我们使用本地存储保存登录态与授权缓存，用于免重复登录和授权校验，你可以通过浏览器设置清除。</p>
-          </section>
-          <section>
-            <h4>七、未成年人保护</h4>
-            <p>未满十四周岁的用户应在监护人同意与指导下使用本服务，监护人可联系我们更正或删除相关信息。</p>
-          </section>
-          <section>
-            <h4>八、政策更新与联系</h4>
-            <p>政策更新将在本页面公示。如对本政策有疑问，可通过市场页面的客服渠道联系我们。</p>
-          </section>
-        </template>
+        <p v-else-if="!termsDialog.loading" class="terms-error">
+          {{ termsDialog.error || '协议加载失败，请稍后重试' }}
+        </p>
       </div>
       <template #footer>
         <el-button @click="termsDialog.visible = false">关闭</el-button>
@@ -1101,9 +1147,7 @@ onBeforeUnmount(() => {
         </div>
 
         <h4 class="detail-title">应用介绍</h4>
-        <p class="detail-desc">
-          {{ detailDialog.app.long_desc || detailDialog.app.description || '开发者暂未填写详细介绍。' }}
-        </p>
+        <div class="detail-desc md-body" v-html="detailIntroHtml"></div>
 
         <h4 class="detail-title">版本记录</h4>
         <div v-loading="detailDialog.loading" class="ver-list">
@@ -1123,12 +1167,14 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="detail-actions">
-          <el-button v-if="detailDialog.app.trial_enabled" @click="startTrial(detailDialog.app)">
+          <el-button v-if="detailDialog.app.trial_enabled" :disabled="installing" @click="startTrial(detailDialog.app)">
             领取试用
           </el-button>
-          <el-button @click="viewLicense(detailDialog.app)">查看授权码</el-button>
-          <el-button @click="installNow(detailDialog.app)">安装并获取授权码</el-button>
-          <el-button v-if="detailDialog.app.source_enabled" @click="downloadSource(detailDialog.app)">
+          <el-button :disabled="installing" @click="viewLicense(detailDialog.app)">查看授权码</el-button>
+          <el-button :loading="installing" :disabled="installing" @click="installNow(detailDialog.app)">
+            {{ installing ? '安装中…' : '安装并获取授权码' }}
+          </el-button>
+          <el-button v-if="detailDialog.app.source_enabled" :disabled="installing" @click="downloadSource(detailDialog.app)">
             下载源码包
           </el-button>
         </div>
@@ -1208,27 +1254,32 @@ onBeforeUnmount(() => {
         <template v-if="editionPrice(orderDialog.app, orderDialog.edition) > 0 && !orderDialog.pay">
           <div class="order-field">
             <span>支付方式</span>
-            <el-select v-model="orderDialog.channel" class="full-select">
-              <el-option v-for="m in orderDialog.methods" :key="m" :label="channelLabels[m] || m" :value="m" />
-            </el-select>
+            <el-radio-group v-model="orderDialog.channel" class="pay-method-group">
+              <el-radio-button v-for="m in orderDialog.methods" :key="m" :value="m">
+                {{ channelLabels[m] || m }}
+              </el-radio-button>
+            </el-radio-group>
           </div>
-          <el-checkbox v-model="orderDialog.agree">我已阅读并同意《应用购买协议》</el-checkbox>
+          <div class="agree-line">
+            <el-checkbox v-model="orderDialog.agree">我已阅读并同意</el-checkbox>
+            <el-link type="primary" :underline="false" @click="openTerms('purchase')">《应用购买协议》</el-link>
+          </div>
         </template>
 
         <div v-if="orderDialog.pay" class="pay-box">
           <p class="pay-tip">{{ orderDialog.pay.message || '请使用手机扫码或打开支付链接完成支付' }}</p>
-          <p v-if="orderDialog.pay.amount" class="pay-amount">
-            应付金额 ¥{{ Number(orderDialog.pay.amount).toFixed(2) }}
-          </p>
           <div v-if="orderDialog.pay.short_url" class="pay-link">
             <el-link type="primary" :href="orderDialog.pay.short_url" target="_blank">打开支付链接</el-link>
           </div>
-          <div v-if="orderDialog.pay.pay_url" class="pay-link">
-            <el-link type="primary" :href="orderDialog.pay.pay_url" target="_blank">前往收银台</el-link>
-          </div>
-          <div v-if="orderDialog.pay.qr_code" class="qr-box">
-            <span class="qr-label">扫码支付内容</span>
-            <code>{{ orderDialog.pay.qr_code }}</code>
+          <div v-if="orderDialog.payQr || orderDialog.pay.qr_code" class="qr-box">
+            <img v-if="orderDialog.payQr" :src="orderDialog.payQr" class="qr-image" alt="支付二维码" />
+            <template v-else>
+              <span class="qr-label">扫码支付内容</span>
+              <code>{{ orderDialog.pay.qr_code }}</code>
+            </template>
+            <p class="qr-tip">
+              请使用{{ channelLabels[orderDialog.pay.provider] || '手机' }}扫码完成支付
+            </p>
           </div>
           <div class="polling-tip">
             <el-icon v-if="orderDialog.polling" class="is-loading"><Loading /></el-icon>
@@ -1649,9 +1700,26 @@ onBeforeUnmount(() => {
   padding-right: 6px;
 }
 
+/* 首次加载时内容为空，撑开高度让 loading 指示器可见。 */
+.terms-body.is-loading {
+  min-height: 160px;
+}
+
 .terms-updated {
   margin: 0 0 8px;
   font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.terms-intro {
+  margin: 0 0 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.terms-error {
+  margin: 24px 0;
+  text-align: center;
   color: var(--el-text-color-secondary);
 }
 
@@ -1795,10 +1863,95 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 6px;
-  white-space: pre-wrap;
   font-size: 13px;
   line-height: 1.85;
   color: var(--el-text-color-regular);
+}
+
+/* Markdown 正文样式（v-html 内容需深度选择器） */
+.detail-desc :deep(p) {
+  margin: 0 0 8px;
+}
+
+.detail-desc :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.detail-desc :deep(h1),
+.detail-desc :deep(h2),
+.detail-desc :deep(h3),
+.detail-desc :deep(h4) {
+  margin: 12px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.detail-desc :deep(h1:first-child),
+.detail-desc :deep(h2:first-child),
+.detail-desc :deep(h3:first-child),
+.detail-desc :deep(h4:first-child) {
+  margin-top: 0;
+}
+
+.detail-desc :deep(ul),
+.detail-desc :deep(ol) {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+
+.detail-desc :deep(li) {
+  margin: 2px 0;
+}
+
+.detail-desc :deep(a) {
+  color: var(--el-color-primary);
+  text-decoration: none;
+}
+
+.detail-desc :deep(img) {
+  max-width: 100%;
+  border-radius: 6px;
+}
+
+.detail-desc :deep(code) {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  font-size: 12px;
+}
+
+.detail-desc :deep(pre) {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+  overflow-x: auto;
+}
+
+.detail-desc :deep(pre code) {
+  padding: 0;
+  background: none;
+}
+
+.detail-desc :deep(blockquote) {
+  margin: 0 0 8px;
+  padding: 4px 12px;
+  border-left: 3px solid var(--el-border-color);
+  color: var(--el-text-color-secondary);
+}
+
+.detail-desc :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 8px;
+}
+
+.detail-desc :deep(th),
+.detail-desc :deep(td) {
+  padding: 4px 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  text-align: left;
 }
 
 .ver-list {
@@ -1975,8 +2128,9 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-regular);
 }
 
-.full-select {
+.pay-method-group {
   flex: 1;
+  flex-wrap: wrap;
 }
 
 .pay-box {
@@ -2001,8 +2155,33 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-regular);
 }
 
+.pay-tip, .pay-link {
+  text-align: center;
+}
+
 .pay-link a {
   font-size: 12.5px;
+}
+
+.qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.qr-image {
+  width: 208px;
+  height: 208px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.qr-tip {
+  margin: 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .qr-label {
@@ -2025,6 +2204,7 @@ onBeforeUnmount(() => {
 .polling-tip {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   font-size: 12px;
   color: var(--el-text-color-secondary);

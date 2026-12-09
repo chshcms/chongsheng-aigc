@@ -222,6 +222,26 @@ export interface MarketError extends Error {
   body: Record<string, unknown>
 }
 
+/** 市场协议文档（由官方市场统一维护，按语言返回）。 */
+export interface MarketLegalDoc {
+  eyebrow?: string
+  intro?: string
+  title: string
+  updated?: string
+  sections: Array<{ h: string; ps: string[] }>
+}
+
+export type MarketLegalDocKey =
+  | 'user-agreement'
+  | 'privacy-policy'
+  | 'purchase-agreement'
+  | 'developer-agreement'
+  | 'platform-rules'
+
+export interface MarketLegalDocsResult {
+  docs: Record<string, { zh?: MarketLegalDoc; en?: MarketLegalDoc }>
+}
+
 /* ─── 配置 ────────────────────────────────────────────────────── */
 
 const env = import.meta.env as Record<string, string>
@@ -411,6 +431,11 @@ export const marketClient = {
     })
   },
   getUserToken,
+
+  /* 协议（官方市场统一维护，无需登录） */
+  legalDocs() {
+    return marketRequest<MarketLegalDocsResult>('GET', '/api/legal/docs')
+  },
 
   /* 浏览 */
   categories() {

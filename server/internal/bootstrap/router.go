@@ -5,6 +5,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 	"time"
 
@@ -105,7 +106,53 @@ type onlyFilesFS struct {
 	fs http.FileSystem
 }
 
+// storageHiddenRootFiles 存储根目录下禁止匿名访问的敏感文件。
+// instance_id 与授权绑定，market_device_key 用于加密本机设备私钥，均不可外泄。
+var storageHiddenRootFiles = map[string]struct{}{
+	"instance_id":           {},
+	"market_device_key":     {},
+	"market_license_pubkey": {},
+}
+
+// storageAppAssetExts 应用目录下允许匿名访问的前端资源扩展名。
+// 后端可执行文件、授权缓存（.cs_license_*）等一律不可下载。
+var storageAppAssetExts = map[string]struct{}{
+	".mjs": {}, ".js": {}, ".css": {}, ".map": {}, ".wasm": {},
+	".png": {}, ".jpg": {}, ".jpeg": {}, ".gif": {}, ".webp": {}, ".svg": {}, ".ico": {}, ".avif": {},
+	".woff": {}, ".woff2": {}, ".ttf": {}, ".otf": {}, ".eot": {},
+	".mp3": {}, ".wav": {}, ".mp4": {}, ".webm": {},
+	".json": {},
+}
+
+// storagePathAllowed 判断 /storage 下的路径是否允许匿名访问。
+func storagePathAllowed(name string) bool {
+	rel := strings.TrimPrefix(strings.ReplaceAll(name, "\\", "/"), "/")
+	if rel == "" {
+		return false
+	}
+	parts := strings.Split(rel, "/")
+	for _, part := range parts {
+		// 禁止点文件、点目录与空路径段，挡掉 .cs_license_* 等隐藏文件。
+		if part == "" || strings.HasPrefix(part, ".") {
+			return false
+		}
+	}
+	if len(parts) == 1 {
+		_, hidden := storageHiddenRootFiles[parts[0]]
+		return !hidden
+	}
+	// 应用目录只放行前端资源，后端二进制与授权文件不经静态服务暴露。
+	if parts[0] == "apps" {
+		_, ok := storageAppAssetExts[strings.ToLower(path.Ext(parts[len(parts)-1]))]
+		return ok
+	}
+	return true
+}
+
 func (f onlyFilesFS) Open(name string) (http.File, error) {
+	if !storagePathAllowed(name) {
+		return nil, os.ErrNotExist
+	}
 	file, err := f.fs.Open(name)
 	if err != nil {
 		return nil, err

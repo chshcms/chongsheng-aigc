@@ -11,8 +11,10 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -299,7 +301,7 @@ func (s *Service) ImportZip(ctx context.Context, data []byte, source ...string) 
 	if s.pluginStopper != nil {
 		s.pluginStopper(code)
 	}
-	if err := os.RemoveAll(absDir); err != nil {
+	if err := removeAppDir(absDir, zm.Command); err != nil {
 		return fail(core.Internal(err))
 	}
 	if err := os.Rename(absTmp, absDir); err != nil {
@@ -386,6 +388,83 @@ func (s *Service) ImportZip(ctx context.Context, data []byte, source ...string) 
 	}
 	s.syncPermissions(ctx)
 	return &row, action, nil
+}
+
+// removeAppDir 删除应用安装目录。
+// Windows 下插件进程把安装目录作为工作目录，RemoveAll 会因共享冲突失败；
+// 失败时按目录内可执行文件名及清单 command 兜底结束残留进程，并短暂重试。
+func removeAppDir(dir string, commands ...string) error {
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	err := os.RemoveAll(dir)
+	if err == nil {
+		return nil
+	}
+	if runtime.GOOS != "windows" {
+		return err
+	}
+	names := make(map[string]struct{})
+	for _, name := range appExeNames(dir) {
+		names[name] = struct{}{}
+	}
+	for _, command := range commands {
+		if name := exeNameOf(command); name != "" {
+			names[name] = struct{}{}
+		}
+	}
+	for name := range names {
+		_ = exec.Command("taskkill", "/F", "/T", "/IM", name).Run()
+	}
+	// 结束进程是异步的，重试等待文件句柄与工作目录释放。
+	for i := 0; i < 5; i++ {
+		time.Sleep(200 * time.Millisecond)
+		if err = os.RemoveAll(dir); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// appExeNames 返回安装目录下的可执行文件名。
+func appExeNames(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.EqualFold(filepath.Ext(entry.Name()), ".exe") {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
+// exeNameOf 从清单 command 中取可执行文件名（Windows 进程名）。
+func exeNameOf(command string) string {
+	base := strings.TrimSpace(strings.ReplaceAll(command, "\\", "/"))
+	if i := strings.LastIndex(base, "/"); i >= 0 {
+		base = base[i+1:]
+	}
+	if base == "" {
+		return ""
+	}
+	if !strings.EqualFold(filepath.Ext(base), ".exe") {
+		base += ".exe"
+	}
+	return base
+}
+
+// manifestCommand 读取应用清单中的启动命令。
+func manifestCommand(raw string) string {
+	var m struct {
+		Command string `json:"command"`
+	}
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return ""
+	}
+	return m.Command
 }
 
 // findZipManifest 定位 manifest.json：优先根目录，其次单一子目录。

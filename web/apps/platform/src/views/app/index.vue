@@ -511,32 +511,38 @@ async function upgradeApp(row: AppView) {
   }
 }
 
-async function remove(row: AppView) {
-  try {
-    await ElMessageBox.confirm(`确认删除应用「${row.name}」？租户已安装的记录将保留。`, '删除应用', {
-      type: 'warning',
-    })
-    await appApi.remove(row.id)
-    ElMessage.success('已删除')
-    await load()
-  } catch (err) {
-    if (err instanceof Error) ElMessage.error(err.message)
-  }
+// 删除 / 彻底卸载合并入口：点击后由弹窗选择处理方式。
+const deleteDialog = reactive({
+  visible: false,
+  app: null as AppView | null,
+  mode: 'remove' as 'remove' | 'purge',
+  loading: false,
+})
+
+function openDelete(row: AppView) {
+  deleteDialog.app = row
+  deleteDialog.mode = 'remove'
+  deleteDialog.visible = true
 }
 
-// 彻底卸载：停止插件进程，删除安装文件、平台授权与所有站点的安装/授权记录，不可恢复。
-async function purge(row: AppView) {
+async function confirmDelete() {
+  const row = deleteDialog.app
+  if (!row) return
+  deleteDialog.loading = true
   try {
-    await ElMessageBox.confirm(
-      `彻底卸载「${row.name}」将停止插件进程，并删除安装文件、平台授权和所有站点的安装/授权记录，且不可恢复。确认继续？`,
-      '彻底卸载应用',
-      { type: 'warning', confirmButtonText: '彻底卸载' },
-    )
-    await appApi.purge(row.id)
-    ElMessage.success('已彻底卸载')
+    if (deleteDialog.mode === 'purge') {
+      await appApi.purge(row.id)
+      ElMessage.success('已彻底卸载')
+    } else {
+      await appApi.remove(row.id)
+      ElMessage.success('已删除')
+    }
+    deleteDialog.visible = false
     await load()
   } catch (err) {
     if (err instanceof Error) ElMessage.error(err.message)
+  } finally {
+    deleteDialog.loading = false
   }
 }
 
@@ -636,13 +642,13 @@ onMounted(() => {
         </template>
       </el-table-column>
       <el-table-column prop="category" label="分类" width="100" />
-      <el-table-column label="来源" width="100">
+      <el-table-column label="来源" width="100" align="center">
         <template #default="{ row }">
           <el-tag size="small" effect="plain" :type="sourceType(row.source)">{{ sourceLabel(row.source) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="version" label="版本" width="90" />
-      <el-table-column label="最新版本" width="110">
+      <el-table-column prop="version" label="版本" width="90" align="center" />
+      <el-table-column label="最新版本" width="110" align="center">
         <template #default="{ row }">
           <span v-if="row.latestVersion" :class="row.upgradable ? 'upgrade' : 'muted'">
             {{ row.latestVersion }}
@@ -650,31 +656,31 @@ onMounted(() => {
           <span v-else class="muted">-</span>
         </template>
       </el-table-column>
-      <el-table-column label="平台授权" width="110">
+      <el-table-column label="平台授权" width="110" align="center">
         <template #default="{ row }">
           <el-tag :type="row.licensed ? 'success' : 'info'" size="small" effect="plain">
             {{ row.licensed ? '已获得' : '未购买' }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="采购价" width="100">
+      <el-table-column label="采购价" width="100" align="center">
         <template #default="{ row }">
           <span class="muted">{{ row.wholesalePrice > 0 ? `¥${row.wholesalePrice}` : '免费' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="零售价" width="110">
+      <el-table-column label="零售价" width="110" align="center">
         <template #default="{ row }">
           <span>{{ row.price > 0 ? `¥${row.price}` : '免费' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="100">
+      <el-table-column label="状态" width="100" align="center">
         <template #default="{ row }">
           <el-tag :type="row.status === 'published' ? 'success' : 'info'" size="small">
             {{ row.status === 'published' ? '已上架' : '已下架' }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="安装" width="130">
+      <el-table-column label="安装" width="130" align="center">
         <template #default="{ row }">
           <span class="muted">
             {{ stats[row.id]?.installs || 0 }} 次 / 启用 {{ stats[row.id]?.enabled || 0 }}
@@ -682,7 +688,7 @@ onMounted(() => {
         </template>
       </el-table-column>
       <el-table-column prop="summary" label="简介" min-width="200" show-overflow-tooltip />
-      <el-table-column label="操作" :width="isMobile ? 84 : 340" fixed="right">
+      <el-table-column label="操作" :width="isMobile ? 84 : 300" fixed="right">
         <template #default="{ row }">
           <TableActions
             :actions="[
@@ -692,30 +698,40 @@ onMounted(() => {
               { key: 'price', label: '设置零售价', onClick: () => openPrice(row) },
               { key: 'status', label: row.status === 'published' ? '下架' : '上架', onClick: () => toggleStatus(row) },
               {
-                key: 'remove',
+                key: 'delete',
                 label: '删除',
                 type: 'danger',
                 hidden:
                   row.status !== 'offline' ||
                   row.builtin ||
                   row.source === 'official',
-                onClick: () => remove(row),
-              },
-              {
-                key: 'purge',
-                label: '彻底卸载',
-                type: 'danger',
-                hidden:
-                  row.status !== 'offline' ||
-                  row.builtin ||
-                  row.source === 'official',
-                onClick: () => purge(row),
+                onClick: () => openDelete(row),
               },
             ]"
           />
         </template>
       </el-table-column>
     </el-table>
+
+    <el-dialog v-model="deleteDialog.visible" title="删除应用" width="460px">
+      <p class="delete-target">应用「{{ deleteDialog.app?.name }}」请选择处理方式：</p>
+      <el-radio-group v-model="deleteDialog.mode" class="delete-options">
+        <div class="delete-option">
+          <el-radio value="remove">仅删除</el-radio>
+          <p>从当前平台移除应用展示记录，租户已安装的记录保留。</p>
+        </div>
+        <div class="delete-option">
+          <el-radio value="purge">彻底卸载</el-radio>
+          <p>停止插件进程，删除安装文件、平台授权与所有站点的安装/授权记录，不可恢复。</p>
+        </div>
+      </el-radio-group>
+      <template #footer>
+        <el-button @click="deleteDialog.visible = false">取消</el-button>
+        <el-button type="danger" :loading="deleteDialog.loading" @click="confirmDelete">
+          {{ deleteDialog.mode === 'purge' ? '彻底卸载' : '删除' }}
+        </el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="priceDialog" title="设置零售价" width="420px">
       <el-form label-width="110px">
@@ -1071,6 +1087,22 @@ onMounted(() => {
 .price-hint {
   margin: 0;
   font-size: 12.5px;
+  color: var(--el-text-color-secondary);
+}
+.delete-target {
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.delete-options {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.delete-option p {
+  margin: 2px 0 0 24px;
+  font-size: 12.5px;
+  line-height: 1.6;
   color: var(--el-text-color-secondary);
 }
 .app-cell {

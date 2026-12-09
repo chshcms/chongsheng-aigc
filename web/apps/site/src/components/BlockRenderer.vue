@@ -801,7 +801,7 @@ function selectKind(tag: string) {
   worksKind.value = tag
 }
 
-// 应用列表只请求一次：挂载与装修数据变化可能先后触发，统一做去重。
+// 应用列表每次渲染重新请求：安装或启用新应用后进入页面即可看到最新列表。
 const appsLoaded = ref(false)
 const appsLoading = ref(false)
 
@@ -809,8 +809,7 @@ async function loadApps() {
   if (appsLoaded.value || appsLoading.value) return
   appsLoading.value = true
   try {
-    // 复用站点插件装载的同一份应用清单请求，避免重复调用 /client/site/apps。
-    apps.value = await sitePluginApps()
+    apps.value = await sitePluginApps(true)
   } catch {
     apps.value = []
   } finally {

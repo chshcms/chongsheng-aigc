@@ -606,11 +606,6 @@ func (s *Service) EnabledInstallByCode(ctx context.Context, code string) (*View,
 	if row.Status != StatusPublished {
 		return nil, core.BadRequest("应用已下架")
 	}
-	if licensed, err := s.isLicensed(ctx, row.ID); err != nil {
-		return nil, err
-	} else if !licensed {
-		return nil, core.NotFound("应用不存在")
-	}
 	if ok, err := s.isEntitled(ctx, &row); err != nil {
 		return nil, err
 	} else if !ok {
@@ -819,7 +814,7 @@ func (s *Service) Purge(ctx context.Context, id string) error {
 	}
 
 	// 3. 删除安装文件：市场/zip 安装目录与旧版本地插件目录。
-	if err := os.RemoveAll(filepath.Join(s.storageDir(), "apps", code)); err != nil {
+	if err := removeAppDir(filepath.Join(s.storageDir(), "apps", code), manifestCommand(row.ManifestJSON)); err != nil {
 		slog.Warn("remove app install dir failed", "app", code, "error", err)
 		return core.Internal(err)
 	}
@@ -977,15 +972,6 @@ func (s *Service) SetTenantApps(ctx context.Context, tenantID string, appIDs []s
 		if len(apps) != len(ids) {
 			return core.BadRequest("部分应用不存在")
 		}
-		licenses, err := s.licenseMap(ctx)
-		if err != nil {
-			return err
-		}
-		for _, appRow := range apps {
-			if !s.licenseUsable(licenses[appRow.ID]) {
-				return core.BadRequest("部分应用尚未获得平台授权")
-			}
-		}
 	}
 	now := nowUTC()
 	// revokedCodes 记录因授权被收回而卸载的应用，事务提交后停止对应插件进程。
@@ -1131,12 +1117,9 @@ func (s *Service) Market(ctx context.Context) ([]View, error) {
 	}
 	out := make([]View, 0, len(rows))
 	for _, row := range rows {
-		// 平台未获得授权的应用对租户完全不可见。
-		if lic, ok := licenses[row.ID]; !ok || !s.licenseUsable(lic) {
-			continue
-		}
 		view := toView(row)
-		view.Licensed = true
+		// 授权状态只用于展示；运行时拦截由市场注入到插件内的授权守卫负责。
+		view.Licensed = s.licenseUsable(licenses[row.ID])
 		if scoped {
 			if ent, ok := ents[row.ID]; ok {
 				view.EntitleSource = ent.Source
@@ -1210,11 +1193,6 @@ func (s *Service) Install(ctx context.Context, appID string, settings map[string
 	}
 	if appRow.Status != StatusPublished {
 		return nil, core.BadRequest("应用已下架，暂不可安装")
-	}
-	if licensed, err := s.isLicensed(ctx, appRow.ID); err != nil {
-		return nil, err
-	} else if !licensed {
-		return nil, core.NotFound("应用不存在")
 	}
 	if ok, err := s.isEntitled(ctx, appRow); err != nil {
 		return nil, err
@@ -1393,14 +1371,12 @@ func (s *Service) EnabledApps(ctx context.Context) ([]View, error) {
 		if !ok || !appRow.Entitled {
 			continue
 		}
-		if lic, ok := licenses[appRow.ID]; !ok || !s.licenseUsable(lic) {
-			continue
-		}
 		if _, ok := ents[appRow.ID]; scoped && !ok {
 			continue
 		}
 		view := toView(appRow)
-		view.Licensed = true
+		// 授权状态只用于展示；运行时拦截由插件内置校验负责。
+		view.Licensed = s.licenseUsable(licenses[appRow.ID])
 		item := toInstallView(inst)
 		view.Installed = true
 		view.Install = &item
@@ -1487,11 +1463,6 @@ func (s *Service) Purchase(ctx context.Context, appID, channel string) (*Purchas
 	}
 	if appRow.Status != StatusPublished {
 		return nil, core.BadRequest("应用已下架，暂不可购买")
-	}
-	if licensed, err := s.isLicensed(ctx, appRow.ID); err != nil {
-		return nil, err
-	} else if !licensed {
-		return nil, core.NotFound("应用不存在")
 	}
 	if !appRow.Entitled {
 		reason := strings.TrimSpace(appRow.EntitleReason)

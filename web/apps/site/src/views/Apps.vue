@@ -36,8 +36,8 @@ function openApp(app: AppView) {
 async function loadApps() {
   loading.value = true
   try {
-    // 复用站点插件装载的同一份应用清单请求，避免重复调用 /client/site/apps。
-    apps.value = await sitePluginApps()
+    // 每次进入应用列表都重新拉取，避免安装新应用后仍展示缓存里的旧列表。
+    apps.value = await sitePluginApps(true)
   } catch {
     apps.value = []
   } finally {

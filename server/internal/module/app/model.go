@@ -97,7 +97,7 @@ type AppVersion struct {
 func (AppVersion) TableName() string { return "app_version" }
 
 // PlatformLicense 平台应用授权：框架平台从官方市场购买应用后生成，一次性买断。
-// 平台未获得授权的应用不会下发给任何站点（租户不可见、不可购买/安装）。
+// 授权状态用于展示与插件授权数据；运行时的拦截由市场注入到插件内的授权守卫负责。
 type PlatformLicense struct {
 	ID      string `gorm:"column:id;size:26;primaryKey" json:"id"`
 	AppID   string `gorm:"column:app_id;size:26;not null;uniqueIndex:uk_platform_app" json:"appId"`

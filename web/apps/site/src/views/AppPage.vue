@@ -59,8 +59,8 @@ async function load() {
   siteState.currentAppCode = key
   siteState.currentAppBuiltin = Boolean(builtinViewByKey(key))
   try {
-    // 复用站点插件装载的应用清单缓存，避免重复调用 /client/site/apps。
-    const list = await sitePluginApps()
+    // 每次进入应用页重新拉取清单，保证刚安装/启用的应用可以立即打开。
+    const list = await sitePluginApps(true)
     app.value = list.find((item) => item.code === key) || null
   } catch {
     app.value = null
