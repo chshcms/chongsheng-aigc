@@ -15,17 +15,22 @@ const result = ref<UpdateCheckView | null>(null)
 
 const updateVisible = ref(false)
 
-// 更新日志按版本号去重，保留最近一次检查的说明。
+// 更新日志按版本号去重（忽略 v 前缀），保留最近一次检查的说明。
 const logs = computed(() => {
   const seen = new Set<string>()
   const out: UpdateRecord[] = []
   for (const item of records.value) {
-    if (!item.latestVersion || seen.has(item.latestVersion)) continue
-    seen.add(item.latestVersion)
-    out.push(item)
+    const version = normalizeVersion(item.latestVersion)
+    if (!version || seen.has(version)) continue
+    seen.add(version)
+    out.push({ ...item, latestVersion: version })
   }
   return out
 })
+
+function normalizeVersion(value: string) {
+  return (value || '').trim().replace(/^v/i, '')
+}
 
 const statusText = computed(() => {
   if (result.value?.hasUpdate) return `发现新版本 v${result.value.latestVersion}`

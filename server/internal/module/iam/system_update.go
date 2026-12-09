@@ -208,6 +208,8 @@ func (s *Service) fetchGiteeRelease(ctx context.Context) (remoteRelease, error) 
 		return remoteRelease{}, err
 	}
 	version := strings.TrimSpace(release.TagName)
+	// 统一去掉版本号前缀 v，避免 v1.0.0 与 1.0.0 被当成两个版本重复记录。
+	version = strings.TrimPrefix(strings.TrimPrefix(version, "v"), "V")
 	if version == "" {
 		return remoteRelease{}, errors.New("Gitee 未返回版本号（tag_name），请先在仓库创建 Release")
 	}
