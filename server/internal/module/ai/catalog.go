@@ -393,6 +393,28 @@ func builtinCatalog() []catalogSeed {
 			},
 		},
 		{
+			Key: "jimeng", Name: "字节火山即梦", Adapter: "volc-visual", BaseURL: volcVisualHost,
+			Capabilities: []string{CapDigitalHuman, CapVideo},
+			BYOK:         true,
+			Notes:        "即梦视觉：OmniHuman 2.0 数字人与动作模仿 2.0，使用即梦 API 访问密钥（Authorization: Bearer），与方舟密钥相互独立。",
+			Models: []ModelSpec{
+				{
+					Key: volcOmniHumanReqKey, Name: "OmniHuman 2.0", Capability: CapDigitalHuman, Unit: "秒", Spec: "音频驱动数字人，720P，单次最长 300 秒", Default: true, Badge: "即梦",
+					Endpoint: volcVisualHost, Weight: 100, InputTypes: []string{"image", "audio", "text"}, OutputTypes: []string{"video"},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "秒", CostPrice: 0.06, InboundPrice: 0.08, SuggestPrice: 0.15},
+					},
+				},
+				{
+					Key: volcActionImitateReqKey, Name: "动作模仿 2.0", Capability: CapVideo, Unit: "秒", Spec: "图片 + 模版视频驱动，支持真人/动漫/宠物，720P", Default: false, Badge: "即梦",
+					Endpoint: volcVisualHost, Weight: 90, InputTypes: []string{"image", "video"}, OutputTypes: []string{"video"},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "秒", CostPrice: 0.05, InboundPrice: 0.07, SuggestPrice: 0.12},
+					},
+				},
+			},
+		},
+		{
 			Key: "kling", Name: "可灵 Kling", Adapter: "kling", BaseURL: "https://api-beijing.klingai.com",
 			Capabilities: []string{CapImage, CapVideo},
 			BYOK:         true,

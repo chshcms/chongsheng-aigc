@@ -678,9 +678,10 @@ function clock() {
     </div>
 
     <div v-else-if="block.type === 'apps'" class="pv-section">
-      <h3 :style="es('title')">{{ s('title') }}</h3>
-      <p v-if="s('subtitle')" class="pv-muted" :style="es('subtitle')">{{ s('subtitle') }}</p>
-
+      <div class="pv-apps-head" :class="{ 'is-sticky': propBoolean(block, 'stickyTitle') }">
+        <h3 :style="es('title')">{{ s('title') }}</h3>
+        <p v-if="s('subtitle')" class="pv-muted" :style="es('subtitle')">{{ s('subtitle') }}</p>
+      </div>
       <!-- 按分组展示：先按分组拆分，组内沿用当前展示样式。 -->
       <div v-if="appArrange() === 'group'" class="pv-apps-groups">
         <section v-for="group in appGroups()" :key="group.name" class="pv-apps-group">
@@ -2370,6 +2371,20 @@ function clock() {
 }
 
 /* 应用中心：图标 / 标题 / 上图下标题 / 左图右标题 */
+/* 应用列表标题吸顶：与站点保持一致，开启后滚动时标题固定在预览区顶部。
+   背景跟随物料 / 页面 / 站点背景，未配置时不能写死白色，否则彩色页面上会出现白色色块。 */
+.pv-apps-head.is-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 10px 0 8px;
+  background: var(--pv-bg, var(--pv-page-bg, var(--site-bg, #ffffff)));
+}
+
+.pv-apps-head.is-sticky h3 {
+  margin-bottom: 8px;
+}
+
 .pv-apps-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));

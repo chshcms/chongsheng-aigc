@@ -298,6 +298,8 @@ export interface AIAsset {
   public: boolean
   meta: Record<string, unknown>
   createdAt: string
+  // 详情接口返回：是否当前登录用户本人的资产（列表接口不返回）。
+  mine?: boolean
 }
 
 export interface AITask {
@@ -600,6 +602,10 @@ export const clientAiApi = {
   },
   deleteAsset(id: string) {
     return request<null>({ url: `/client/ai/assets/${id}`, method: 'DELETE' })
+  },
+  // 资产详情：本人资产或公开作品，详情页只带 id 跳转，其余信息由接口返回。
+  assetDetail(id: string) {
+    return request<AIAsset>({ url: `/client/ai/assets/${id}` })
   },
   // 站点公开作品：审核通过的作品，无需登录；page 从 1 开始，配合 limit 分页。
   publicWorks(params: { kind?: string; limit?: number; page?: number } = {}) {

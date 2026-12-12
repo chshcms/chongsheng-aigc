@@ -40,7 +40,7 @@ func NewService(db *gorm.DB, jwt *JWTManager, c cache.Cache) *Service {
 		db:       db,
 		jwt:      jwt,
 		cache:    c,
-		sessions: NewSessionStore(c, jwt.AccessTTL(), jwt.RefreshTTL()),
+		sessions: NewSessionStore(c, db, jwt.AccessTTL(), jwt.RefreshTTL()),
 	}
 }
 

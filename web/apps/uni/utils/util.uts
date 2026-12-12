@@ -2,13 +2,13 @@ import { getToken } from './storage.uts'
 import { API_ORIGIN } from './config.uts'
 import { isEmbedPreview } from './preview.uts'
 
-// 接口返回的文件地址是 /storage/... 相对路径，H5/App 展示前需要补齐服务端域名。
+// 接口返回的文件地址是 /storage/... 或 /api/media/... 相对路径，H5/App 展示前需要补齐服务端域名。
 export function fileUrl(value: any): string {
   if (value == null) return ''
   const text = '' + value
   if (text == '') return ''
   if (text.startsWith('http://') || text.startsWith('https://') || text.startsWith('data:') || text.startsWith('blob:') || text.startsWith('//')) return text
-  if (text.startsWith('/storage/')) return API_ORIGIN + text
+  if (text.startsWith('/storage/') || text.startsWith('/api/media/')) return API_ORIGIN + text
   return text
 }
 

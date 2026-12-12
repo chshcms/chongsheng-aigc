@@ -9,6 +9,8 @@ import {
   type MiniAppGlobalSettings,
   type PaymentConfig,
   type PaymentConfigView,
+  type SiteStorageConfig,
+  type SiteStorageDriver,
   type TenantResolveMode,
 } from '@cs/api-sdk'
 
@@ -36,6 +38,35 @@ const miniapp = reactive<MiniAppGlobalSettings>({
   latestBuildAt: null,
 })
 const paymentMeta = ref<PaymentConfigView | null>(null)
+const storageLoading = ref(false)
+const storageSaving = ref(false)
+const storageSecret = ref('')
+const storageFtpPass = ref('')
+const storageForm = reactive<SiteStorageConfig>({
+  driver: 'local',
+  endpoint: '',
+  region: '',
+  bucket: '',
+  accessKey: '',
+  hasSecret: false,
+  useSSL: true,
+  publicBaseURL: '',
+  ftpHost: '',
+  ftpPort: 21,
+  ftpUser: '',
+  hasFtpPass: false,
+  ftpPrefix: '',
+})
+const storageDriverOptions: { value: SiteStorageDriver; label: string }[] = [
+  { value: 'local', label: '本机存储' },
+  { value: 'oss', label: '阿里云 OSS' },
+  { value: 'cos', label: '腾讯云 COS' },
+  { value: 'qiniu', label: '七牛云' },
+  { value: 'ftp', label: 'FTP 存储' },
+]
+const storageIsOSS = computed(() => storageForm.driver === 'oss')
+const storageIsCloud = computed(() => ['cos', 'qiniu'].includes(storageForm.driver))
+const storageIsFtp = computed(() => storageForm.driver === 'ftp')
 const payment = reactive<PaymentConfig>({
   alipay: {
     enabled: false, method: 'auto', appId: '', mchId: '', privateKey: '', publicKey: '',
@@ -205,10 +236,55 @@ async function save() {
   }
 }
 
+async function loadStorage() {
+  storageLoading.value = true
+  try {
+    const cfg = await tenantApi.storageConfig()
+    Object.assign(storageForm, cfg)
+    storageSecret.value = ''
+    storageFtpPass.value = ''
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '存储配置加载失败')
+  } finally {
+    storageLoading.value = false
+  }
+}
+
+async function saveStorage() {
+  storageSaving.value = true
+  try {
+    const cfg = await tenantApi.saveStorageConfig({
+      driver: storageForm.driver,
+      endpoint: storageForm.endpoint,
+      region: storageForm.region,
+      bucket: storageForm.bucket,
+      accessKey: storageForm.accessKey,
+      secretKey: storageSecret.value || undefined,
+      // OSS 仅按访问域名接入，未带协议时默认走 HTTPS。
+      useSSL: storageForm.driver === 'oss' ? true : storageForm.useSSL,
+      publicBaseURL: storageForm.publicBaseURL,
+      ftpHost: storageForm.ftpHost,
+      ftpPort: storageForm.ftpPort,
+      ftpUser: storageForm.ftpUser,
+      ftpPass: storageFtpPass.value || undefined,
+      ftpPrefix: storageForm.ftpPrefix,
+    })
+    Object.assign(storageForm, cfg)
+    storageSecret.value = ''
+    storageFtpPass.value = ''
+    ElMessage.success('平台存储配置已保存，新上传立即生效')
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '保存失败')
+  } finally {
+    storageSaving.value = false
+  }
+}
+
 onMounted(() => {
   void load()
   void loadPayment()
   void loadMiniApp()
+  void loadStorage()
 })
 </script>
 
@@ -378,6 +454,114 @@ onMounted(() => {
             <el-button v-perm="'platform:billing:payment:manage'" type="primary" :loading="paySaving" @click="savePayment">
               保存收款配置
             </el-button>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane label="附件存储" name="storage">
+          <div v-loading="storageLoading">
+            <div class="section-head">
+              <h3>平台附件存储</h3>
+              <p>
+                总后台上传的模板素材、平台客服二维码与平台生成的资产使用此存储；未配置时使用服务器本机存储。
+                租户站点存储请在租户后台「附件存储」中单独配置。
+              </p>
+            </div>
+            <el-form label-position="top" class="settings-form">
+              <el-form-item label="存储方式">
+                <el-radio-group v-model="storageForm.driver">
+                  <el-radio v-for="opt in storageDriverOptions" :key="opt.value" :value="opt.value">
+                    {{ opt.label }}
+                  </el-radio>
+                </el-radio-group>
+              </el-form-item>
+
+              <template v-if="storageIsOSS">
+                <el-form-item label="OSS访问域名">
+                  <el-input v-model="storageForm.endpoint" placeholder="如 https://oss-cn-hangzhou.aliyuncs.com" />
+                  <div class="hint">阿里云 OSS 控制台 Bucket 概览中的「访问域名」，可带 https:// 前缀。</div>
+                </el-form-item>
+                <el-form-item label="Bucket">
+                  <el-input v-model="storageForm.bucket" placeholder="存储桶名称" />
+                </el-form-item>
+                <el-form-item label="AccessKeyId">
+                  <el-input v-model="storageForm.accessKey" placeholder="AccessKey ID" />
+                </el-form-item>
+                <el-form-item label="AccessKeySecret">
+                  <el-input
+                    v-model="storageSecret"
+                    type="password"
+                    show-password
+                    :placeholder="storageForm.hasSecret ? '已配置，留空则不修改' : '请输入 AccessKeySecret'"
+                  />
+                </el-form-item>
+              </template>
+
+              <template v-else-if="storageIsCloud">
+                <el-form-item label="Region">
+                  <el-input v-model="storageForm.region" placeholder="如 cn-hangzhou / ap-guangzhou / cn-east-1" />
+                </el-form-item>
+                <el-form-item label="Bucket">
+                  <el-input v-model="storageForm.bucket" placeholder="存储桶名称" />
+                </el-form-item>
+                <el-form-item label="AccessKey">
+                  <el-input v-model="storageForm.accessKey" placeholder="AccessKey ID" />
+                </el-form-item>
+                <el-form-item label="SecretKey">
+                  <el-input
+                    v-model="storageSecret"
+                    type="password"
+                    show-password
+                    :placeholder="storageForm.hasSecret ? '已配置，留空则不修改' : '请输入 SecretKey'"
+                  />
+                </el-form-item>
+                <el-form-item label="Endpoint">
+                  <el-input v-model="storageForm.endpoint" placeholder="可选，留空按 Region 自动推导访问地址" />
+                </el-form-item>
+                <el-form-item label="公网访问地址">
+                  <el-input v-model="storageForm.publicBaseURL" placeholder="可选，如 https://cdn.example.com；留空则访问时实时生成临时链接" />
+                </el-form-item>
+                <el-form-item label="启用 HTTPS">
+                  <el-switch v-model="storageForm.useSSL" />
+                </el-form-item>
+              </template>
+
+              <template v-else-if="storageIsFtp">
+                <el-form-item label="主机地址">
+                  <el-input v-model="storageForm.ftpHost" placeholder="如 ftp.example.com" />
+                </el-form-item>
+                <el-form-item label="端口">
+                  <el-input-number v-model="storageForm.ftpPort" :min="0" :max="65535" />
+                </el-form-item>
+                <el-form-item label="账号">
+                  <el-input v-model="storageForm.ftpUser" placeholder="FTP 用户名" />
+                </el-form-item>
+                <el-form-item label="密码">
+                  <el-input
+                    v-model="storageFtpPass"
+                    type="password"
+                    show-password
+                    :placeholder="storageForm.hasFtpPass ? '已配置，留空则不修改' : '请输入 FTP 密码'"
+                  />
+                </el-form-item>
+                <el-form-item label="目录前缀">
+                  <el-input v-model="storageForm.ftpPrefix" placeholder="可选，如 assets；文件将上传到该目录下" />
+                </el-form-item>
+                <el-form-item label="公网访问地址">
+                  <el-input v-model="storageForm.publicBaseURL" placeholder="必填，指向该 FTP 目录的 Web 访问地址，如 https://files.example.com" />
+                </el-form-item>
+              </template>
+
+              <template v-else>
+                <el-form-item label="公网访问地址">
+                  <el-input v-model="storageForm.publicBaseURL" placeholder="可选，如 https://cdn.example.com；留空使用 /storage/ 路径" />
+                  <div class="hint">配置 CDN 或反向代理域名后，本机文件的访问链接会使用该地址拼接。</div>
+                </el-form-item>
+              </template>
+
+              <el-button v-perm="'platform:setting:update'" type="primary" :loading="storageSaving" @click="saveStorage">
+                保存存储配置
+              </el-button>
+            </el-form>
           </div>
         </el-tab-pane>
 

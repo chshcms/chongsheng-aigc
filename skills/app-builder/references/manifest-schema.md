@@ -9,7 +9,7 @@ manifest 位于 `server/data/storage/apps/<code>/manifest.json`，导入时写�
 | --- | --- | --- | --- |
 | `code` | string | ✅ | 应用唯一标识，小写字母开头，允许数字和连字符 |
 | `name` | string | ✅ | 显示名 |
-| `version` | string | ✅ | 语义化版本，如 `1.0.0` |
+| `version` | string | ✅ | 语义化版本；新建应用初版固定 `1.0.0` |
 | `runtime` | string | ✅ | `process` 子进程；`none` 纯前端；`http` 远程；`internal` 内网 |
 | `command` | string | process 必填 | 可执行文件，相对部署目录，如 `./my-app` |
 | `args` | string[] | 可选 | 子进程启动参数 |

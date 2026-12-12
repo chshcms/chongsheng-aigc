@@ -331,7 +331,7 @@ func TestTenantModuleRegistration(t *testing.T) {
 	}
 	registrar := core.NewRouteRegistrar()
 	mod.RegisterRoutes(registrar)
-	if len(registrar.All()) != 38 {
+	if len(registrar.All()) != 40 {
 		t.Fatalf("unexpected route count: %d", len(registrar.All()))
 	}
 }

@@ -386,6 +386,45 @@ func (m *Module) Migrations() []core.Migration {
 				).Error
 			},
 		},
+		{
+			Module:  "ai",
+			Version: 28,
+			Name:    "volc_visual_models",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 火山引擎新增 OmniHuman 2.0 数字人与动作模仿 2.0，刷新目录与厂商实例模型。
+				return forceSeedCatalog(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 29,
+			Name:    "volc_visual_api_key_endpoint",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 即梦 API Key 模式改走 openapi.cv.volces.com，刷新模型默认地址。
+				return forceSeedCatalog(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 30,
+			Name:    "jimeng_provider",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 即梦视觉拆分为独立厂商，使用独立的 API 访问密钥。
+				return forceSeedCatalog(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 31,
+			Name:    "provider_logo_text",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// LOGO 可能是带签名参数的长地址，放宽字段长度。
+				if db.Dialector.Name() == "sqlite" {
+					return nil
+				}
+				return db.Migrator().AlterColumn(&ProviderCatalog{}, "Logo")
+			},
+		},
 	}
 }
 
@@ -478,14 +517,14 @@ func seedCatalog(db *gorm.DB) error {
 	return nil
 }
 
-// forceSeedCatalog 按代码内置目录强制更新厂商目录与实例的模型、能力，
-// 用于内置目录调整后同步存量数据（会覆盖平台对内置厂商的修改）。
+// forceSeedCatalog 按内置目录同步厂商目录与实例：只补充缺失的能力与模型，
+// 保留平台/租户已配置的模型参数、价格、密钥与定制标记，绝不覆盖已有配置。
 func forceSeedCatalog(ctx context.Context, db *gorm.DB) error {
 	now := nowUTC()
 	pdb := db.WithContext(core.WithPlatform(ctx))
 	for _, seed := range builtinCatalog() {
 		capsJSON, specsJSON := encodeCatalog(seed)
-		modelsJSON, err := json.Marshal(seed.Models)
+		seedModels, err := seedModelMaps(seed.Models)
 		if err != nil {
 			return err
 		}
@@ -511,29 +550,136 @@ func forceSeedCatalog(ctx context.Context, db *gorm.DB) error {
 			}
 		} else if err != nil {
 			return err
-		} else if err := pdb.Model(&ProviderCatalog{}).Where("id = ?", row.ID).Updates(map[string]any{
-			"name":              seed.Name,
-			"adapter":           seed.Adapter,
-			"default_base_url":  seed.BaseURL,
-			"capabilities_json": capsJSON,
-			"specs_json":        specsJSON,
-			"byok_supported":    seed.BYOK,
-			"catalog_version":   catalogVersion,
-			"overridden":        false,
-			"updated_at":        now,
-		}).Error; err != nil {
-			return err
+		} else {
+			updates := map[string]any{
+				"capabilities_json": mergeCapsJSON(row.CapabilitiesJSON, seed.Capabilities),
+				"specs_json":        mergeSpecsJSON(row.SpecsJSON, seedModels),
+				"byok_supported":    seed.BYOK,
+				"catalog_version":   catalogVersion,
+				"updated_at":        now,
+			}
+			// 平台改过的厂商只补模型，不改名称、适配器与默认地址。
+			if !row.Overridden {
+				updates["name"] = seed.Name
+				updates["adapter"] = seed.Adapter
+				updates["default_base_url"] = seed.BaseURL
+			}
+			if err := pdb.Model(&ProviderCatalog{}).Where("id = ?", row.ID).Updates(updates).Error; err != nil {
+				return err
+			}
 		}
-		// 已保存的厂商实例是能力/模型的副本，一并同步。
-		if err := pdb.Model(&ProviderInstance{}).Where("provider_key = ?", seed.Key).Updates(map[string]any{
-			"capabilities_json": capsJSON,
-			"models_json":       string(modelsJSON),
-			"updated_at":        now,
-		}).Error; err != nil {
-			return err
+		// 已保存的厂商实例是能力/模型的副本，仅补充缺失部分。
+		var inst ProviderInstance
+		ierr := pdb.Where("provider_key = ?", seed.Key).First(&inst).Error
+		if ierr == nil {
+			if err := pdb.Model(&ProviderInstance{}).Where("id = ?", inst.ID).Updates(map[string]any{
+				"capabilities_json": mergeCapsJSON(inst.CapabilitiesJSON, seed.Capabilities),
+				"models_json":       mergeModelsJSON(inst.ModelsJSON, seedModels),
+				"updated_at":        now,
+			}).Error; err != nil {
+				return err
+			}
+		} else if ierr != gorm.ErrRecordNotFound {
+			return ierr
 		}
 	}
 	return nil
+}
+
+// seedModelMaps 将内置模型转换为通用 map，便于与存量 JSON 合并。
+func seedModelMaps(models []ModelSpec) ([]map[string]any, error) {
+	raw, err := json.Marshal(models)
+	if err != nil {
+		return nil, err
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// mergeModelsJSON 按模型 key 合并：保留存量配置，追加缺失的内置模型。
+func mergeModelsJSON(existing string, seed []map[string]any) string {
+	var cur []map[string]any
+	if strings.TrimSpace(existing) != "" {
+		_ = json.Unmarshal([]byte(existing), &cur)
+	}
+	seen := make(map[string]bool, len(cur))
+	for _, m := range cur {
+		if k, ok := m["key"].(string); ok {
+			seen[k] = true
+		}
+	}
+	for _, m := range seed {
+		k, _ := m["key"].(string)
+		if k == "" || seen[k] {
+			continue
+		}
+		cur = append(cur, m)
+		seen[k] = true
+	}
+	raw, err := json.Marshal(cur)
+	if err != nil {
+		return existing
+	}
+	return string(raw)
+}
+
+// mergeSpecsJSON 合并目录规格中的模型列表，保留其余字段与已改配置。
+func mergeSpecsJSON(existing string, seed []map[string]any) string {
+	spec := map[string]any{}
+	if strings.TrimSpace(existing) != "" {
+		_ = json.Unmarshal([]byte(existing), &spec)
+	}
+	var cur []map[string]any
+	if list, ok := spec["models"].([]any); ok {
+		for _, item := range list {
+			if m, ok := item.(map[string]any); ok {
+				cur = append(cur, m)
+			}
+		}
+	}
+	merged := mergeModelsJSON(mustJSON(cur), seed)
+	var out []any
+	_ = json.Unmarshal([]byte(merged), &out)
+	spec["models"] = out
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return existing
+	}
+	return string(raw)
+}
+
+// mergeCapsJSON 合并能力列表，保持存量顺序并追加新能力。
+func mergeCapsJSON(existing string, seed []string) string {
+	var cur []string
+	if strings.TrimSpace(existing) != "" {
+		_ = json.Unmarshal([]byte(existing), &cur)
+	}
+	seen := make(map[string]bool, len(cur))
+	for _, c := range cur {
+		seen[c] = true
+	}
+	for _, c := range seed {
+		if !seen[c] {
+			cur = append(cur, c)
+			seen[c] = true
+		}
+	}
+	raw, err := json.Marshal(cur)
+	if err != nil {
+		return existing
+	}
+	return string(raw)
+}
+
+func mustJSON(v any) string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "[]"
+	}
+	return string(raw)
 }
 
 func (m *Module) Permissions() []core.Permission {
@@ -699,6 +845,8 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudienceClient, http.MethodGet, "/site/works", h.PublicWorks, core.Public())
 	r.Add(core.AudienceClient, http.MethodPost, "/site/translate", h.TranslateSiteTexts, core.Public())
 	r.Add(core.AudienceClient, http.MethodGet, "/ai/assets", h.ListAssets)
+	// 资产详情：详情页只带 id 跳转，本人资产或公开作品都能查看，未登录只看公开作品。
+	r.Add(core.AudienceClient, http.MethodGet, "/ai/assets/:id", h.ClientAsset, core.Public(), core.Optional())
 	r.Add(core.AudienceClient, http.MethodDelete, "/ai/assets/:id", h.DeleteClientAsset)
 	r.Add(core.AudienceClient, http.MethodGet, "/ai/conversations", h.ListConversations)
 	r.Add(core.AudienceClient, http.MethodGet, "/ai/conversations/:id/messages", h.ListMessages)

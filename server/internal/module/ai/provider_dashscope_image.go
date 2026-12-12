@@ -53,23 +53,29 @@ func (d *dashscopeImage) nativeURL(defPath string) string {
 }
 
 func (d *dashscopeImage) doJSON(ctx context.Context, method, url string, body any, out any) error {
-	var reader io.Reader
+	var raw []byte
 	if body != nil {
-		raw, err := json.Marshal(body)
+		var err error
+		raw, err = json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, reader)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if d.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+d.apiKey)
-	}
-	resp, err := httpClient.Do(req)
+	resp, err := doUpstream(ctx, func() (*http.Request, error) {
+		var reader io.Reader
+		if raw != nil {
+			reader = bytes.NewReader(raw)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, url, reader)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if d.apiKey != "" {
+			req.Header.Set("Authorization", "Bearer "+d.apiKey)
+		}
+		return req, nil
+	})
 	if err != nil {
 		return err
 	}
@@ -267,16 +273,18 @@ func (d *dashscopeImage) submitTask(ctx context.Context, submitURL string, submi
 		Message string `json:"message"`
 	}
 	rawSubmit, _ := json.Marshal(submitBody)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, submitURL, bytes.NewReader(rawSubmit))
-	if err != nil {
-		return "", err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("X-DashScope-Async", "enable")
-	if d.apiKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+d.apiKey)
-	}
-	resp, err := httpClient.Do(httpReq)
+	resp, err := doUpstream(ctx, func() (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, submitURL, bytes.NewReader(rawSubmit))
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("X-DashScope-Async", "enable")
+		if d.apiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+d.apiKey)
+		}
+		return httpReq, nil
+	})
 	if err != nil {
 		return "", err
 	}

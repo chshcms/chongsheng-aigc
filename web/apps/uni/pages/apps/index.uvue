@@ -9,6 +9,7 @@
     <!-- 装修页：后台配置了 apps 页面物料时，仅渲染装修页 -->
     <view v-else-if="blocks.length > 0" class="deco">
       <!-- 底部导航页面不显示顶部标题栏，避免与底部导航重复。 -->
+      <cs-navbar :title="tr('应用列表')" :blocks="blocks" />
       <cs-page-renderer :blocks="blocks" :page-style="pageStyle" @scheme-change="onSchemeChange" />
     </view>
 

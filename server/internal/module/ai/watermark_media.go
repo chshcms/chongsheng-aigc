@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -146,7 +147,14 @@ func (s *Service) transcodeVideo(ctx context.Context, decision watermarkDecision
 	}
 	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-i", in}
 	if decision.showExplicit {
-		args = append(args, "-vf", drawTextFilter(decision.text))
+		// 圆角底衬无法用 drawtext 的 box 画出，先生成水印 PNG 再叠加；
+		// 缺少 ffprobe 或读取不到宽高时退回 drawtext（直角底衬）。
+		if labelPath, ok := writeVideoWatermarkLabel(dir, in, decision.text); ok {
+			args = append(args, "-i", labelPath,
+				"-filter_complex", "[0:v][1:v]overlay=W-w-28:H-h-28[v]", "-map", "[v]", "-map", "0:a?")
+		} else {
+			args = append(args, "-vf", drawTextFilter(decision.text))
+		}
 	}
 	if ext == "webm" {
 		args = append(args, "-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "32", "-c:a", "libopus")
@@ -258,6 +266,7 @@ func (s *Service) transcodeAudio(ctx context.Context, decision watermarkDecision
 }
 
 // drawTextFilter 构造 ffmpeg drawtext：右下角、字号不小于画面短边 5%、全程显示。
+// 仅在无法生成圆角水印图时兜底，底衬为直角。
 func drawTextFilter(text string) string {
 	escaped := strings.ReplaceAll(text, `\`, `\\`)
 	escaped = strings.ReplaceAll(escaped, `'`, `\'`)
@@ -268,7 +277,7 @@ func drawTextFilter(text string) string {
 		"x=w-tw-28",
 		"y=h-th-28",
 		"fontsize=min(w\\,h)*0.05",
-		"fontcolor=white@0.92",
+		"fontcolor=white",
 		"box=1",
 		"boxcolor=black@0.35",
 		"boxborderw=10",
@@ -277,6 +286,60 @@ func drawTextFilter(text string) string {
 		parts = append(parts, "fontfile='"+strings.ReplaceAll(filepath.ToSlash(font), ":", `\:`)+"'")
 	}
 	return "drawtext=" + strings.Join(parts, ":")
+}
+
+// writeVideoWatermarkLabel 生成与视频画面尺寸匹配的圆角水印 PNG，供 ffmpeg 叠加。
+func writeVideoWatermarkLabel(dir, videoPath, text string) (string, bool) {
+	probe := resolveFFprobe()
+	if probe == "" {
+		return "", false
+	}
+	width, height, err := probeVideoSize(probe, videoPath)
+	if err != nil {
+		return "", false
+	}
+	// 与 drawtext 兜底保持一致：字号取画面短边 5%，并限制上下限。
+	short := float64(width)
+	if float64(height) < short {
+		short = float64(height)
+	}
+	size := short * 0.05
+	if size < 13 {
+		size = 13
+	}
+	if size > 48 {
+		size = 48
+	}
+	data, err := watermarkLabelPNG(text, size)
+	if err != nil {
+		return "", false
+	}
+	path := filepath.Join(dir, "label.png")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return "", false
+	}
+	return path, true
+}
+
+// probeVideoSize 读取视频首路视频流的宽高。
+func probeVideoSize(ffprobe, path string) (int, int, error) {
+	runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, ffprobe, "-v", "error", "-select_streams", "v:0",
+		"-show_entries", "stream=width,height", "-of", "csv=p=0", path).Output()
+	if err != nil {
+		return 0, 0, err
+	}
+	parts := strings.Split(strings.TrimSpace(string(out)), ",")
+	if len(parts) < 2 {
+		return 0, 0, fmt.Errorf("invalid video size")
+	}
+	width, errW := strconv.Atoi(strings.TrimSpace(parts[0]))
+	height, errH := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if errW != nil || errH != nil || width <= 0 || height <= 0 {
+		return 0, 0, fmt.Errorf("invalid video size")
+	}
+	return width, height, nil
 }
 
 // embedImageMetadata 把隐式标识写入图片文件元数据（JPEG XMP / PNG iTXt）。

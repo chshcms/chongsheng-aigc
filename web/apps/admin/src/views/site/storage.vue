@@ -146,7 +146,7 @@ onMounted(load)
             <el-input v-model="form.endpoint" placeholder="可选，留空按 Region 自动推导访问地址" />
           </el-form-item>
           <el-form-item label="公网访问地址">
-            <el-input v-model="form.publicBaseURL" placeholder="可选，如 https://cdn.example.com；留空则生成预签名链接" />
+            <el-input v-model="form.publicBaseURL" placeholder="可选，如 https://cdn.example.com；留空则访问时实时生成临时链接" />
           </el-form-item>
           <el-form-item label="启用 HTTPS">
             <el-switch v-model="form.useSSL" />

@@ -68,7 +68,7 @@ export function hasStickyNavbar(blocks: any[]): boolean {
   return false
 }
 
-// 页面首个物料是否为开启吸顶的作品列表 / 我的资产：
+// 页面首个物料是否为开启吸顶的作品列表 / 我的资产 / 应用列表：
 // 该物料吸顶时会自行把状态栏安全距离算进标题高度，页面不再额外让出顶部间距。
 export function hasStickyTitleAtTop(blocks: any[]): boolean {
   for (var i = 0; i < blocks.length; i++) {
@@ -77,7 +77,7 @@ export function hasStickyTitleAtTop(blocks: any[]): boolean {
     const type = block['type']
     // 底部导航在物料尾部，忽略即可；遇到其他物料说明吸顶标题不在首屏顶部。
     if (type == 'tabbar') continue
-    if (type != 'masonry' && type != 'assets') return false
+    if (type != 'masonry' && type != 'assets' && type != 'apps') return false
     const props: any = block['props']
     return props != null && props['stickyTitle'] === true
   }

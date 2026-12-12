@@ -50,13 +50,15 @@ type Service struct {
 	// defaultKB 返回租户默认知识库 ID，C 端对话未显式指定时自动使用。
 	defaultKB func(ctx context.Context) []string
 	tenants   TenantLoader
+	// imageSlots 限制同一厂商模型的并发生图请求，避免批量任务瞬间打满上游触发 429。
+	imageSlots *imageSlots
 }
 
 // SetTenantLoader 注入平台侧站点上下文加载器。
 func (s *Service) SetTenantLoader(l TenantLoader) { s.tenants = l }
 
 func NewService(db *gorm.DB, cipher *core.Cipher, q *queue.Manager, st storage.Storage, c cache.Cache) *Service {
-	return &Service{db: db, cipher: cipher, q: q, st: st, cache: c}
+	return &Service{db: db, cipher: cipher, q: q, st: st, cache: c, imageSlots: newImageSlots()}
 }
 
 func (s *Service) conn(ctx context.Context) *gorm.DB {
@@ -481,7 +483,7 @@ func normalizeCatalogInput(in *CatalogInput) error {
 	}
 	in.Capabilities = caps
 	in.Logo = strings.TrimSpace(in.Logo)
-	if utf8.RuneCountInString(in.Logo) > 255 {
+	if utf8.RuneCountInString(in.Logo) > 2048 {
 		return core.BadRequest("LOGO 地址过长")
 	}
 	in.Notes = strings.TrimSpace(in.Notes)
@@ -1686,6 +1688,8 @@ type AssetView struct {
 	Asset
 	Meta     map[string]any `json:"meta"`
 	UserName string         `json:"userName"`
+	// Mine 是否当前登录用户本人的资产：详情页据此展示下载 / 删除等操作。
+	Mine bool `json:"mine"`
 }
 
 // CreateVideoInput 创建视频生成任务入参。
@@ -2018,6 +2022,7 @@ func (s *Service) executeVideo(ctx context.Context, taskID string) {
 	videoReq := VideoRequest{
 		Model: rp.Model, Prompt: params.Prompt, Size: params.Size, Duration: params.Duration,
 		RefImages: refImages, RefVideos: refVideos, RefAudios: refAudios,
+		Upload: s.mediaUploader("ai/video/refs"),
 	}
 	if resume {
 		jp, ok := provider.(videoJobProvider)
@@ -2077,11 +2082,8 @@ func (s *Service) executeVideo(ctx context.Context, taskID string) {
 		s.failTask(ctx, taskID, core.CodeInternal, "保存视频失败: "+err.Error())
 		return
 	}
-	url, err := s.st.URL(ctx, path, 24*time.Hour)
-	if err != nil {
-		s.failTask(ctx, taskID, core.CodeInternal, err.Error())
-		return
-	}
+	// 数据库只保存对象路径的中转地址，避免云存储预签名链接过期。
+	url := storage.MediaURL(path)
 	duration := result.Duration
 	if duration <= 0 {
 		duration = params.Duration
@@ -2394,6 +2396,7 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 		ImageURL: imageURL, ImageData: imageData, ImageMime: imageMime,
 		AudioURL: audioURL, AudioData: audioData, AudioMime: audioMime,
 		Mode: params.Mode, Duration: int(math.Round(audioSeconds)),
+		Upload: s.mediaUploader("ai/digital-human/refs"),
 	}
 	if resume {
 		jp, ok := provider.(digitalHumanJobProvider)
@@ -2457,11 +2460,7 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 		s.failTask(ctx, taskID, core.CodeInternal, "保存数字人视频失败: "+err.Error())
 		return
 	}
-	url, err := s.st.URL(ctx, path, 24*time.Hour)
-	if err != nil {
-		s.failTask(ctx, taskID, core.CodeInternal, err.Error())
-		return
-	}
+	url := storage.MediaURL(path)
 	duration := result.Duration
 	if duration <= 0 {
 		duration = audioSeconds
@@ -2602,6 +2601,19 @@ func (s *Service) storeMedia(ctx context.Context, folder, kind, mime string, dat
 		return "", fmt.Errorf("保存素材失败: %w", err)
 	}
 	return s.st.URL(ctx, path, 24*time.Hour)
+}
+
+// mediaUploader 返回把内联素材转存到对象存储并换取公网地址的回调，供只接受公网地址的厂商使用。
+func (s *Service) mediaUploader(folder string) MediaUploadFunc {
+	return func(ctx context.Context, kind string, data []byte, mime string) (string, error) {
+		if len(data) == 0 {
+			return "", fmt.Errorf("素材内容为空")
+		}
+		if strings.TrimSpace(mime) == "" {
+			mime = "application/octet-stream"
+		}
+		return s.storeMedia(ctx, folder, kind, mime, data)
+	}
 }
 
 // synthesizeDigitalHumanAudio 文本驱动：调用已配置的语音合成能力生成驱动音频。
@@ -2801,6 +2813,16 @@ func (s *Service) executeImage(ctx context.Context, taskID string) {
 		return
 	}
 	imageReq := ImageRequest{Model: rp.Model, Prompt: params.Prompt, Size: params.Size, N: params.N, RefImages: refs}
+	// 同一厂商模型限制并发生图数，避免批量任务同时提交触发上游 429；
+	// 恢复轮询走查询接口，不占用提交槽位。
+	slotKey := task.Provider + "|" + rp.Model
+	if !resume {
+		if !s.imageSlots.acquire(ctx, slotKey, imageConcurrency(task.Provider)) {
+			s.failTask(ctx, taskID, core.CodeAIUnavailable, "任务已取消")
+			return
+		}
+		defer s.imageSlots.release(slotKey)
+	}
 	var result *ImageResult
 	if resume {
 		jp, ok := provider.(imageJobProvider)
@@ -2961,11 +2983,7 @@ func (s *Service) saveImageAsset(ctx context.Context, task GenerationTask, out I
 			return nil, fmt.Errorf("保存图像失败: %w", err)
 		}
 		size = int64(len(out.Data))
-		u, err := s.st.URL(ctx, path, 24*time.Hour)
-		if err != nil {
-			return nil, err
-		}
-		url = u
+		url = storage.MediaURL(path)
 	}
 	if url == "" {
 		return nil, fmt.Errorf("厂商未返回图像地址")
@@ -3236,10 +3254,7 @@ func (s *Service) GenerateSpeech(ctx context.Context, in SpeechInput) (*AssetVie
 	if err := s.st.Put(ctx, path, bytes.NewReader(result.Data), int64(len(result.Data)), mime); err != nil {
 		return nil, core.Internal(fmt.Errorf("保存音频失败: %w", err))
 	}
-	url, err := s.st.URL(ctx, path, 24*time.Hour)
-	if err != nil {
-		return nil, core.Internal(err)
-	}
+	url := storage.MediaURL(path)
 	meta := complianceMeta(map[string]any{
 		"provider": rp.ProviderKey, "model": rp.Model, "voice": voice, "characters": runes,
 	}, decision, fileID)
@@ -3336,7 +3351,7 @@ func (s *Service) PreviewSpeech(ctx context.Context, in SpeechInput) (string, er
 	path := prefix + "/ai/tts-preview/" + hex.EncodeToString(sum[:16]) + ".mp3"
 	if rc, err := s.st.Get(ctx, path); err == nil {
 		_ = rc.Close()
-		return s.st.URL(ctx, path, 24*time.Hour)
+		return storage.MediaURL(path), nil
 	}
 	result, err := provider.Speech(ctx, SpeechRequest{Model: rp.Model, Input: text, Voice: voice, Format: format})
 	if err != nil {
@@ -3345,7 +3360,7 @@ func (s *Service) PreviewSpeech(ctx context.Context, in SpeechInput) (string, er
 	if err := s.st.Put(ctx, path, bytes.NewReader(result.Data), int64(len(result.Data)), result.Mime); err != nil {
 		return "", core.Internal(fmt.Errorf("保存试听音频失败: %w", err))
 	}
-	return s.st.URL(ctx, path, 24*time.Hour)
+	return storage.MediaURL(path), nil
 }
 
 // TranscribeInput 语音识别入参。
@@ -3587,10 +3602,7 @@ func (s *Service) GenerateMusic(ctx context.Context, in MusicInput) (*AssetView,
 	if err := s.st.Put(ctx, path, bytes.NewReader(result.Data), int64(len(result.Data)), mime); err != nil {
 		return nil, core.Internal(fmt.Errorf("保存音乐失败: %w", err))
 	}
-	url, err := s.st.URL(ctx, path, 24*time.Hour)
-	if err != nil {
-		return nil, core.Internal(err)
-	}
+	url := storage.MediaURL(path)
 	actual := result.Duration
 	if actual <= 0 {
 		actual = duration
@@ -4163,6 +4175,32 @@ func (s *Service) PublicWorks(ctx context.Context, kind string, limit int, offse
 		return nil, err
 	}
 	return out, nil
+}
+
+// ClientAsset 站点资产详情：本人资产或公开作品，未登录只能查看公开作品。
+// 详情页只带 id 跳转，其余信息统一由这里返回，避免刷新 / 跨端跳转丢参数。
+func (s *Service) ClientAsset(ctx context.Context, auth *core.AuthContext, id string) (AssetView, error) {
+	if strings.TrimSpace(id) == "" {
+		return AssetView{}, core.NotFound("内容不存在")
+	}
+	var row Asset
+	if err := s.conn(ctx).Where("id = ?", id).First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return AssetView{}, core.NotFound("内容不存在")
+		}
+		return AssetView{}, core.Internal(err)
+	}
+	mine := auth != nil && auth.SubjectType == core.SubjectEndUser &&
+		row.UserType == "end_user" && row.UserID == auth.SubjectID
+	if !mine && (!row.Public || row.ModerationStatus == "rejected") {
+		return AssetView{}, core.NotFound("内容不存在")
+	}
+	out := []AssetView{assetView(row)}
+	if err := s.fillAssetOwners(ctx, out); err != nil {
+		return AssetView{}, err
+	}
+	out[0].Mine = mine
+	return out[0], nil
 }
 
 // TranslateSiteTexts 把站点装修文案翻译成目标语言。

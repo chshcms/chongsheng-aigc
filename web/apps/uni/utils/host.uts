@@ -7,6 +7,11 @@ let bridgeLoading = false
 // SDK 尚未就绪时缓存待发送的登录事件，就绪后补发，避免 web-view 内误跳 H5 登录页。
 let pendingLogin = false
 let pendingLoginCode = ''
+// 最近一次事件是否真正发给了宿主：用于通信桥不可用时的兜底判断。
+let lastSendOk = false
+// 微信 JSSDK 是否正在加载 / H5 内导航是否已接管为原生跳转。
+let wxSdkLoading = false
+let routerBridged = false
 
 export function setHostWebview(flag: boolean) {
   inHostWebview = flag
@@ -16,18 +21,89 @@ export function isHostWebview(): boolean {
   return inHostWebview
 }
 
-// 直接发送一条事件；SDK 未就绪时返回 false。
+// 登录事件是否已成功送达宿主（false 表示通信桥没就绪或发送失败）。
+export function isHostLoginDelivered(): boolean {
+  return lastSendOk && !pendingLogin
+}
+
+// 通信桥是否已就绪（微信 JSSDK 或 uni.webview.js 已加载）。
+export function isHostBridgeReady(): boolean {
+  // #ifdef H5
+  if (wxMiniProgram() != null) return true
+  const u: any = typeof uni != 'undefined' ? (uni as any) : null
+  return u != null && u.webView != null && u.webView.postMessage != null
+  // #endif
+  return false
+}
+
+// 是否运行在微信小程序的 web-view 里。
+export function isWechatWebview(): boolean {
+  // #ifdef H5
+  const ua: string = typeof navigator != 'undefined' ? navigator.userAgent : ''
+  return ua.indexOf('miniProgram') >= 0 || (globalThis as any).__wxjs_environment == 'miniprogram'
+  // #endif
+  return false
+}
+
+// 微信小程序 web-view：直接调用 JSSDK 打开小程序的登录页。
+// 微信的 postMessage 要等 web-view 后退 / 销毁时才回传给小程序，无法用于即时跳转，
+// 因此这里用 wx.miniProgram 的跳转（JSSDK 未就绪时短暂重试）。
+// 用 redirectTo 关掉当前的 web-view 页面再跳登录页，避免登录后返回仍停在一个未登录的 web-view。
+function navigateWechatLogin(code: string): void {
+  const target: string = code != '' ? '/pages/apps/detail?code=' + code : '/pages/index/index'
+  const url: string = '/pages/login/index?redirect=' + encodeURIComponent(target)
+  let tries = 0
+  const run = (): void => {
+    const mp: any = wxMiniProgram()
+    if (mp != null && (mp.redirectTo != null || mp.navigateTo != null)) {
+      try {
+        if (mp.redirectTo != null) mp.redirectTo({ url: url })
+        else mp.navigateTo({ url: url })
+        lastSendOk = true
+      } catch (e) {
+        // 跳转失败时保持静默，由调用方按未送达处理。
+      }
+      return
+    }
+    tries = tries + 1
+    if (tries < 15) setTimeout(run, 200)
+  }
+  run()
+}
+
+// 微信小程序 web-view 里的 JSSDK 桥：只依赖 jweixin，不需要引入 uni.webview.js。
+function wxMiniProgram(): any {
+  // #ifdef H5
+  try {
+    const w: any = (globalThis as any).wx
+    if (w != null && w.miniProgram != null) return w.miniProgram
+  } catch (e) {
+    return null
+  }
+  // #endif
+  return null
+}
+
 function sendMessage(data: any): boolean {
   // #ifdef H5
   try {
+    // 微信小程序 web-view：直接用 JSSDK 回传，避免 uni.webview.js 覆盖全局 uni。
+    const mp: any = wxMiniProgram()
+    if (mp != null && mp.postMessage != null) {
+      mp.postMessage({ data: data })
+      lastSendOk = true
+      return true
+    }
     const u: any = uni as any
     if (u != null && u.webView != null && u.webView.postMessage != null) {
       u.webView.postMessage({ data: data })
+      lastSendOk = true
       return true
     }
     // 兼容老版本 uni.webview.js 的全局方法。
     if (u != null && u.postMessage != null) {
       u.postMessage({ data: data })
+      lastSendOk = true
       return true
     }
   } catch (e) {
@@ -45,40 +121,65 @@ function flushPending() {
   }
 }
 
-// 预加载 uni.webview 通信 SDK：uni-app x 的 H5 运行时不内置 uni.postMessage，
-// 需要引入 uni.webview.js 才有 uni.webView.postMessage；微信环境还需先加载 jweixin 才能拿到 wx.miniProgram。
+// 加载微信 JSSDK（提供 wx.miniProgram 的原生跳转与消息回传能力）。
+export function loadWechatSdk() {
+  // #ifdef H5
+  if (wxSdkLoading || wxMiniProgram() != null) return
+  wxSdkLoading = true
+  if (typeof document == 'undefined') return
+  const wxScript: any = document.createElement('script')
+  wxScript.src = 'https://res.wx.qq.com/open/js/jweixin-1.6.0.js'
+  wxScript.onload = function () {
+    wxSdkLoading = false
+    flushPending()
+  }
+  wxScript.onerror = function () {
+    // 加载失败时允许下次重新尝试。
+    wxSdkLoading = false
+  }
+  document.head.appendChild(wxScript)
+  // #endif
+}
+
+// 预加载与宿主通信的 SDK：
+// - 微信小程序 web-view：加载 jweixin，用 wx.miniProgram.postMessage 回传事件；
+// - 其它宿主（App 等）：加载 uni.webview.js，提供 uni.webView.postMessage。
+// uni.webview.js 会把 window.uni 覆盖成只带 webView 的对象，加载后需要把原有 uni 恢复回来，
+// 否则页内 uni.navigateTo 等导航方法会全部失效（表现为「去登录」点了没反应）。
 export function ensureHostBridge() {
   if (!inHostWebview || bridgeLoading) return
   bridgeLoading = true
   // #ifdef H5
   if (typeof document == 'undefined') return
-  const ua: string = typeof navigator != 'undefined' ? navigator.userAgent : ''
-  const isWechat: boolean = ua.indexOf('miniProgram') >= 0
-  const loadUniWebview = function () {
-    const script: any = document.createElement('script')
-    script.src = '/h5/static/uni.webview.1.5.4.js'
-    script.onload = function () {
-      flushPending()
-    }
-    script.onerror = function () {
-      // 加载失败时稍后重试一次，避免通信桥一直不可用。
-      bridgeLoading = false
-    }
-    document.head.appendChild(script)
-  }
-  // uni.webview.js 初始化完成事件（部分小程序端异步就绪）。
+  const isWechat: boolean = isWechatWebview()
+  const originalUni: any = typeof uni != 'undefined' ? (uni as any) : null
+  // uni.webview.js 初始化完成事件（部分宿主异步就绪）。
   document.addEventListener('UniAppJSBridgeReady', function () {
     flushPending()
   })
   if (isWechat) {
-    const wxScript: any = document.createElement('script')
-    wxScript.src = 'https://res.wx.qq.com/open/js/jweixin-1.6.0.js'
-    wxScript.onload = loadUniWebview
-    wxScript.onerror = loadUniWebview
-    document.head.appendChild(wxScript)
-  } else {
-    loadUniWebview()
+    loadWechatSdk()
+    return
   }
+  const script: any = document.createElement('script')
+  script.src = '/h5/static/uni.webview.1.5.4.js'
+  script.onload = function () {
+    // 把 SDK 的 webView 能力挂回原有的 uni 对象，保持其它 API 可用。
+    try {
+      const sdkUni: any = (globalThis as any).uni
+      if (originalUni != null && sdkUni != null && sdkUni !== originalUni) {
+        if (originalUni.webView == null && sdkUni.webView != null) originalUni.webView = sdkUni.webView
+        ;(globalThis as any).uni = originalUni
+      }
+    } catch (e) {
+      // 恢复失败时保持 SDK 行为，不阻断通信。
+    }
+    flushPending()
+  }
+  script.onerror = function () {
+    bridgeLoading = false
+  }
+  document.head.appendChild(script)
   // #endif
 }
 
@@ -87,6 +188,11 @@ export function ensureHostBridge() {
 export function notifyHostLoginRequired(code: string): boolean {
   if (!inHostWebview) return false
   // #ifdef H5
+  // 微信小程序：postMessage 要等 web-view 后退/销毁才回传，这里直接跳小程序登录页。
+  if (isWechatWebview()) {
+    navigateWechatLogin(code)
+    return true
+  }
   const data: any = { type: 'login-required', code: code }
   if (sendMessage(data)) return true
   // SDK 未就绪：缓存事件并加载 SDK，就绪后补发；仍返回 true，避免在 web-view 内跳 H5 登录页。
@@ -96,4 +202,54 @@ export function notifyHostLoginRequired(code: string): boolean {
   return true
   // #endif
   return false
+}
+
+// 微信小程序 web-view 里把 H5 页面跳转接管为小程序原生跳转：
+// 内置页面（作品、资产、对话、登录、充值等）都应打开原生页面，
+// 不能继续在 web-view 里自由跳转 H5 页面。
+export function installHostRouterBridge() {
+  // #ifdef H5
+  if (routerBridged) return
+  if (!isWechatWebview()) return
+  const u: any = typeof uni != 'undefined' ? (uni as any) : null
+  if (u == null) return
+  routerBridged = true
+  loadWechatSdk()
+  const names: string[] = ['navigateTo', 'redirectTo', 'switchTab', 'reLaunch']
+  for (let i = 0; i < names.length; i++) {
+    const name: string = names[i]
+    const original: any = u[name]
+    if (typeof original != 'function') continue
+    u[name] = function (options: any) {
+      const url: string = options != null && options.url != null ? '' + options.url : ''
+      if (url == '') return original.call(u, options)
+      openHostNativePage(name, url, options, original)
+      return undefined
+    }
+  }
+  // #endif
+}
+
+// 用 JSSDK 打开宿主原生页面；JSSDK 未就绪时短暂重试，始终失败才退回 H5 内跳转。
+function openHostNativePage(name: string, url: string, options: any, fallback: any) {
+  let tries = 0
+  const run = (): void => {
+    const mp: any = wxMiniProgram()
+    if (mp != null && mp[name] != null) {
+      try {
+        mp[name]({ url: url })
+        if (options != null && options.success != null) options.success({})
+        return
+      } catch (e) {
+        // 原生跳转失败时退回 H5 内跳转，避免卡死。
+      }
+    }
+    tries = tries + 1
+    if (tries < 15) {
+      setTimeout(run, 200)
+      return
+    }
+    fallback.call(uni, options)
+  }
+  run()
 }

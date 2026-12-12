@@ -43,6 +43,11 @@ const sidebarCollapsed = ref(false)
 const SIDEBAR_AUTO_COLLAPSE_QUERY = '(max-width: 1279px)'
 let sidebarMql: MediaQueryList | null = null
 let sidebarMqlHandler: ((event: MediaQueryListEvent) => void) | null = null
+// 手机等窄屏：侧边栏即使收起到 64px 也会挤占内容宽度，直接隐藏让内容铺满屏宽。
+const NARROW_QUERY = '(max-width: 767px)'
+const narrow = ref(false)
+let narrowMql: MediaQueryList | null = null
+let narrowMqlHandler: ((event: MediaQueryListEvent) => void) | null = null
 
 onMounted(() => {
   if (typeof window === 'undefined' || !window.matchMedia) return
@@ -52,6 +57,13 @@ onMounted(() => {
     sidebarCollapsed.value = event.matches
   }
   sidebarMql.addEventListener('change', sidebarMqlHandler)
+
+  narrowMql = window.matchMedia(NARROW_QUERY)
+  narrow.value = narrowMql.matches
+  narrowMqlHandler = (event) => {
+    narrow.value = event.matches
+  }
+  narrowMql.addEventListener('change', narrowMqlHandler)
 })
 
 onUnmounted(() => {
@@ -60,10 +72,15 @@ onUnmounted(() => {
   }
   sidebarMql = null
   sidebarMqlHandler = null
+  if (narrowMql && narrowMqlHandler) {
+    narrowMql.removeEventListener('change', narrowMqlHandler)
+  }
+  narrowMql = null
+  narrowMqlHandler = null
 })
 const sidebarOffset = computed(() => {
   const block = sidebars.value[0]
-  if (!block) return 0
+  if (!block || narrow.value) return 0
   const width = sidebarCollapsed.value
     ? propNumber(block, 'collapsedWidth', 64)
     : propNumber(block, 'width', 200)
@@ -254,7 +271,7 @@ watch(siteTerminal, () => {
     />
     <div class="g-shell__body">
       <DecoBlockView
-        v-for="block in sidebars"
+        v-for="block in narrow ? [] : sidebars"
         :key="block.type"
         :block="block"
         :current-path="route.path"

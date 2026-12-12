@@ -45,7 +45,7 @@ type ProviderCatalog struct {
 	Name             string `gorm:"column:name;size:64;not null" json:"name"`
 	Adapter          string `gorm:"column:adapter;size:32;not null" json:"adapter"`
 	DefaultBaseURL   string `gorm:"column:default_base_url;size:255" json:"defaultBaseUrl"`
-	Logo             string `gorm:"column:logo;size:255" json:"logo"`
+	Logo             string `gorm:"column:logo;type:text" json:"logo"`
 	CapabilitiesJSON string `gorm:"column:capabilities_json;type:text;not null" json:"-"`
 	SpecsJSON        string `gorm:"column:specs_json;type:text;not null;default:'{}'" json:"-"`
 	BYOKSupported    bool   `gorm:"column:byok_supported;not null;default:true" json:"byokSupported"`

@@ -14,6 +14,7 @@ import (
 
 	"github.com/chongsheng-aigc/server/internal/core"
 	"github.com/chongsheng-aigc/server/internal/infra/database"
+	"github.com/chongsheng-aigc/server/internal/infra/storage"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -188,9 +189,8 @@ func (h *Handler) toFileView(ctx context.Context, row File) fileView {
 	view := fileView{
 		ID: row.ID, Name: row.Name, Path: row.Path,
 		Size: row.Size, MIME: row.MIME, CreatedAt: row.CreatedAt,
-	}
-	if url, err := h.storage.URL(ctx, row.Path, time.Hour); err == nil {
-		view.URL = url
+		// 中转地址按存储配置实时跳转，不随预签名链接过期。
+		URL: storage.MediaURL(row.Path),
 	}
 	return view
 }

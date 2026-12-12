@@ -32,18 +32,20 @@ import (
 
 // Container 依赖注入容器。
 type Container struct {
-	Config   *config.Config
-	DB       *gorm.DB
-	Cache    cache.Cache
-	Queue    *queue.Manager
-	Storage  storage.Storage
-	JWT      *iam.JWTManager
-	Menus    *iam.MenuCatalog
-	Registry *Registry
-	Tenant   *tenant.Module
-	IAM      *iam.Module
-	Router   *database.Router
-	Cipher   *core.Cipher
+	Config  *config.Config
+	DB      *gorm.DB
+	Cache   cache.Cache
+	Queue   *queue.Manager
+	Storage storage.Storage
+	// StorageManager 动态存储管理器：附件中转按路径解析站点/平台存储配置。
+	StorageManager *storage.Manager
+	JWT            *iam.JWTManager
+	Menus          *iam.MenuCatalog
+	Registry       *Registry
+	Tenant         *tenant.Module
+	IAM            *iam.Module
+	Router         *database.Router
+	Cipher         *core.Cipher
 	// SyncPermissions 合并静态模块权限与插件清单权限后同步到 IAM，供启动期与运行期复用。
 	SyncPermissions func(ctx context.Context) error
 }
@@ -187,18 +189,19 @@ func NewContainer(_ context.Context, cfg *config.Config) (*Container, error) {
 	q.SetTenantResolver(tenantMod.Service().ResolveByID)
 
 	return &Container{
-		Config:   cfg,
-		DB:       db,
-		Cache:    c,
-		Queue:    q,
-		Storage:  storageMgr,
-		JWT:      jwtManager,
-		Menus:    menus,
-		Registry: registry,
-		Tenant:   tenantMod,
-		IAM:      iamMod,
-		Router:   router,
-		Cipher:   cipher,
+		Config:         cfg,
+		DB:             db,
+		Cache:          c,
+		Queue:          q,
+		Storage:        storageMgr,
+		StorageManager: storageMgr,
+		JWT:            jwtManager,
+		Menus:          menus,
+		Registry:       registry,
+		Tenant:         tenantMod,
+		IAM:            iamMod,
+		Router:         router,
+		Cipher:         cipher,
 
 		SyncPermissions: syncPermissions,
 	}, nil

@@ -925,6 +925,16 @@ func (h *Handler) DeleteAsset(c *gin.Context) {
 	core.OK(c, nil)
 }
 
+// ClientAsset 资产详情：本人资产或公开作品，未登录只能查看公开作品。
+func (h *Handler) ClientAsset(c *gin.Context) {
+	view, err := h.svc.ClientAsset(c.Request.Context(), core.AuthFrom(c.Request.Context()), c.Param("id"))
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
 // DeleteClientAsset C 端用户删除自己的资产（软删除，文件保留）。
 func (h *Handler) DeleteClientAsset(c *gin.Context) {
 	auth := core.AuthFrom(c.Request.Context())

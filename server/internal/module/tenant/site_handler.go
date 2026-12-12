@@ -270,6 +270,31 @@ func (h *Handler) SaveStorageConfig(c *gin.Context) {
 	core.OK(c, view)
 }
 
+// GetPlatformStorageConfig 读取平台自身附件存储配置（总后台）。
+func (h *Handler) GetPlatformStorageConfig(c *gin.Context) {
+	view, err := h.svc.PlatformStorageConfig(c.Request.Context())
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
+// SavePlatformStorageConfig 保存平台自身附件存储配置（总后台）。
+func (h *Handler) SavePlatformStorageConfig(c *gin.Context) {
+	var req storageSaveRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		core.Fail(c, core.BadRequest("参数错误: "+err.Error()))
+		return
+	}
+	view, err := h.svc.SavePlatformStorageConfig(c.Request.Context(), req.toInput())
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
 // PlatformGetSite 平台查看指定站点资料。
 func (h *Handler) PlatformGetSite(c *gin.Context) {
 	view, err := h.svc.GetSite(c.Request.Context(), c.Param("id"))

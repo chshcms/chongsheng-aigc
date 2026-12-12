@@ -33,11 +33,11 @@ description: Generate a shippable ChongshengAIGC app plugin from a feature descr
 6. 前端产物固定为 `module.mjs` + `module.css`；`vue` 必须打进包，不能设为 external。
 7. 前端必须适配站点主题：颜色、背景、边框只用站点下发的 `--site-*` CSS 变量（可带兜底值），禁止写死十六进制色值，禁止假设浅色背景；交付前必须在亮色与暗夜黑主题下各检查一次文字与背景对比度。
 8. 界面文案必须中英双语并跟随站点语言（`@cs/ui/i18n` 的 `locale` 或 `localStorage['cs-site-locale']`），禁止只写死中文文案。
-9. 涉及模型选择时，只能展示厂商 `overridden === true` 的模型，不得用「零售价 > 0」等其他条件替代；每个选项必须同时显示厂商 LOGO（无 LOGO 用厂商首字占位）、模型名称、输入价格（如有）与输出价格。
+9. 涉及模型选择时，直接使用 `/api/v1/client/ai/catalog?capability=<能力>` 返回的全部可用厂商与模型，只过滤禁用厂商（`enabled === false`）；禁止再按 `overridden === true`、模型是否声明支持图片/视频输入等前端自定义条件二次过滤（`overridden` 仅表示「内置目录被平台改过」，BYOK 厂商恒为 false，按它过滤会误杀可用模型）。每个选项必须同时显示厂商 LOGO（无 LOGO 用厂商首字占位）、模型名称、输入价格（如有）与输出价格。
 10. 交付必须产出并汇报两个包，缺一不可：
     - `dist/<code>-<version>.zip`：运行包，可直接导入总后台完成上架；
     - `dist/<code>-<version>-src.zip`：源码包，根目录为 `<code>-source/`，含 `manifest.json`、`module.mjs`、`module.css`（可选）与 `backend/`（`go.mod`、`go.sum`、`cmd/<code>/main.go`、`internal/` 及其依赖的公共包）；不包含 `web/apps/<code>/` 前端源码，用于提交上架审核 / 源码交付。
-    版本未提交上架前可用同一 `version` 重新打包；已提交上架或分发后再次改动需先提升 manifest `version`。只交源码或只构建不打包视为未完成。
+    版本规则：新建应用的初版 `version` 一律从 `1.0.0` 开始（不要用 `0.1.0`、`1.0`、日期等自定义起始版本）；首个正式发布前可用同一 `version` 重新打包；已提交上架或分发后再次改动需先提升 manifest `version`。只交源码或只构建不打包视为未完成。
 11. 交付前必须通过 `scripts/verify.ps1`；验证失败不得声称完成。
 12. 登录态必须显式处理：接口 401 与登录按钮统一走同一跳转逻辑，优先调用 `ctx.onAuthRequired`。Web 端（站点 / 租户后台 / 总后台）登录页为 `/login?redirect=<当前完整路径>`；手机端（uni H5 / APP / 小程序）登录页为 `/pages/login/index?redirect=<uni 路由>`，禁止跳 `/login`。需要登录才能使用的页面，未登录时必须显示登录按钮入口，不能只留空白或直接报错。
 13. 任务结果、作品列表中的「查看大图 / 查看详情」必须跳转宿主资产详情页：调用 `ctx.openAssetDetail({ id, kind, title, url, cover, prompt, mime, taskId, createdAt, mine })`，禁止用 `window.open` 或 `<a target="_blank">` 直接打开原文件；仅当宿主未提供该能力时才允许回退到原文件。能取到资产 ID 时应先补齐 `id`，保证详情页的下载、删除可用。
@@ -46,6 +46,10 @@ description: Generate a shippable ChongshengAIGC app plugin from a feature descr
 16. 应用需要租户后台管理能力（如模板、记录、配置的增删改查）时，必须通过 manifest `menus` 中 `admin: true` 的菜单声明后台管理页，不能混进站点菜单；前端按 `ctx.view`（菜单 key）渲染对应管理页，包含多个管理菜单时租户后台会自动在页面顶部生成 TAB；后台写接口必须叠加租户管理员校验（`p.UserType` 为 `member` / `platform_user`），不能只做登录校验。详见 `references/frontend-contract.md` 的「租户后台管理页」与 `references/sdk-api.md` 的「租户管理员判定」。
 
 17. 「我的任务 / 作品」列表不得直接内嵌可播放的 `<video controls>` 或 `<audio controls>`：视频用首帧作为封面（`<video :src="\`${url}#t=0.1\`" preload="metadata" muted playsinline>` 或宿主缩略图），音频使用音频封面图 + 播放角标；点击统一走 `ctx.openAssetDetail` 打开详情页播放。列表卡片必须保持统一比例与紧凑尺寸，禁止单条占满整行或高度过大。详见 `references/frontend-contract.md` 的「任务 / 作品列表媒体展示」。
+
+18. 扣点数的操作必须在落库前预检额度：创建任务、批次、订单等会扣点数的提交动作，先查会员额度与钱包余额（`GET /api/v1/client/billing/summary` + `POST /api/v1/client/billing/quote`，前端模板 `src/api.ts` 已提供 `checkPoints()`），额度不足时**不创建任何记录、不发起任务**，只弹窗提示「点数不足」并给出「去充值 / 取消」两个选择（`openRecharge()` 按终端打开 `/recharge`、`/pages/recharge/index` 或小程序原生充值页）。禁止先提交再靠失败记录、失败状态或报错文案体现余额不足。仅站点 C 端适用，租户后台 / 总后台没有点数概念。
+
+19. 跳转内置页面必须交给宿主，插件内禁止自行跳 H5 地址：登录、资产/作品详情、充值、其他应用等一律通过 `ctx.onAuthRequired`、`ctx.openAssetDetail`、`openRecharge()` 等宿主能力完成；禁止 `window.location.href`、`window.open`、`<a href target="_blank">` 直接跳内置 H5 地址。小程序以 web-view 承载插件时，宿主会把 `uni.navigateTo / redirectTo / switchTab / reLaunch` 接管为小程序原生页面，插件不得绕过。详情类数据必须写进 URL 参数（如 `?id=&kind=&url=&title=&createdAt=&mine=`），不能只靠内存或 `sessionStorage` 传递，保证刷新、新标签页打开、小程序原生页打开都能还原。
 
 ## 工作流
 
@@ -135,11 +139,13 @@ pnpm install
 
 - 主题：样式统一使用 `var(--site-bg)`、`var(--site-surface)`、`var(--site-surface-soft)`、`var(--site-ink)`、`var(--site-muted)`、`var(--site-line)`、`var(--site-brand)`，不要写死颜色；暗色主题由站点装修配色下发。
 - 语言：文案走中英双语词条，跟随站点语言（`@cs/ui/i18n` 的 `locale`，存储键 `cs-site-locale`），不要在模板里只写死中文。
-- 模型选择：调用 `/api/v1/client/ai/catalog?capability=<能力>` 后，仅保留 `overridden === true` 的厂商；选项展示厂商 LOGO、模型名、输入价格（如有）和输出价格。
+- 模型选择：调用 `/api/v1/client/ai/catalog?capability=<能力>` 后，直接展示返回的全部厂商与模型，仅过滤禁用厂商（`enabled === false`）；不要再按 `overridden === true` 或模型输入类型做二次过滤。选项展示厂商 LOGO、模型名、输入价格（如有）和输出价格。
 - 登录态：401 与登录按钮统一处理；Web 端跳 `/login?redirect=<当前路径>`，手机端（uni）跳 `/pages/login/index?redirect=<uni 路由>`；需要登录的页面未登录时展示登录按钮入口。参考 `references/frontend-contract.md` 的「登录态与 401 处理」。
 - 首屏样式：`src/index.ts` 必须在 `mount` 里 `await ensureCss(ctx.app.code)` 后再创建 Vue 应用（模板已实现），样式按应用 code 幂等注入；不要先挂载再异步补样式。
 - 下拉 / 浮层：自定义下拉按视口空间自动向上或向下展开（下方不足时向上），面板设置 `max-height` + 内部滚动，避免移动端被底部裁切或必须滚动整页。
 - 后台管理页：有管理需求时，在同一个 `App.vue` 里按 `props.context.view`（管理菜单 key）分支渲染管理界面；站点页面与管理页共用同一份 `module.mjs`。管理页自包含（不依赖宿主 UI 组件库），样式变量在租户后台可能未注入，必须带兜底值。
+- 点数：扣点数的提交动作先用 `checkPoints()` 预检，不足时弹窗「去充值 / 取消」且不落库，详见 `references/frontend-contract.md` 的「点数预检」。
+- 跨端跳转：登录、详情、充值等只用宿主能力，详情数据写进 URL 参数，不自行跳 H5，详见「跨端跳转由宿主接管」。
 
 具体契约见 `references/frontend-contract.md`。
 
@@ -148,6 +154,7 @@ pnpm install
 编辑 `<root>/server/data/storage/apps/<code>/manifest.json`，按白名单填写：
 
 - 必须：`code`、`name`、`version`、`runtime`；`runtime=process` 时必须有 `command`
+- `version` 初版固定写 `1.0.0`（`csctl plugin new` 已默认生成），后续改动先升版本号再打包，不要沿用旧版本号覆盖
 - 推荐：`menus`、`terminalHandlers`、`summary`、`icon`、`category`
 - 有租户后台管理页时：在 `menus` 中追加 `admin: true` 的菜单（如 `{ "key": "templates", "title": "模板管理", "path": "/<code>/templates", "admin": true }`），站点侧边栏会自动跳过这些菜单，租户后台应用卡片会出现「管理」入口
 - 可省略：`entry`（导入时自动补 `/storage/apps/<code>/module.mjs`）、`healthPath`（默认 `/healthz`）、`timeoutSeconds`（默认 5）

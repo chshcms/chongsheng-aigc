@@ -74,6 +74,12 @@ func Migrate(ctx context.Context, db *gorm.DB, modules []core.Module, apply bool
 	if len(pending) == 0 {
 		return 0, nil
 	}
+
+	// 执行迁移前先备份 SQLite 库，避免不可逆的数据覆盖。
+	if err := backupSQLite(db); err != nil {
+		fmt.Printf("[migrate] sqlite backup failed: %v\n", err)
+	}
+
 	if !apply {
 		names := make([]string, 0, len(pending))
 		for _, m := range pending {
@@ -102,6 +108,31 @@ func Migrate(ctx context.Context, db *gorm.DB, modules []core.Module, apply bool
 		count++
 	}
 	return count, nil
+}
+
+// backupSQLite 将 SQLite 主库快照到同目录 chongsheng.db.bak-时间戳，含 WAL 内容。
+func backupSQLite(db *gorm.DB) error {
+	if db.Dialector.Name() != "sqlite" {
+		return nil
+	}
+	var rows []struct {
+		Seq  int
+		Name string
+		File string
+	}
+	if err := db.Raw("PRAGMA database_list").Scan(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.Name != "main" || row.File == "" {
+			continue
+		}
+		dst := fmt.Sprintf("%s.bak-%s", row.File, time.Now().Format("20060102-150405"))
+		if err := db.Exec(fmt.Sprintf("VACUUM INTO '%s'", strings.ReplaceAll(dst, "'", "''"))).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // collectMigrations 校验迁移声明：模块名一致、版本从 1 连续递增、无重复。

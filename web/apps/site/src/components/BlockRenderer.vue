@@ -12,7 +12,7 @@ import { builtinViewByKey, builtinViewOf } from '../utils/appViews'
 import AppMaterialView from './AppMaterialView.vue'
 import AppUIView from './AppUIView.vue'
 import InlineAiCreator from './InlineAiCreator.vue'
-import { MediaPlayer, setAssetDetail } from '@cs/ui'
+import { MediaPlayer, assetDetailQuery, setAssetDetail } from '@cs/ui'
 import {
   evalCondition,
   normalizeBlocks,
@@ -367,7 +367,7 @@ function openWork(index: number) {
   const item = works.value[index]
   if (!item) return
   setAssetDetail(item, false)
-  void router.push('/asset-detail')
+  void router.push({ path: '/asset-detail', query: assetDetailQuery(item, false) })
 }
 
 // 我的资产：进入资产详情页，允许下载原文件。
@@ -375,7 +375,7 @@ function openAsset(index: number) {
   const item = myAssets.value[index]
   if (!item) return
   setAssetDetail(item, true)
-  void router.push('/asset-detail')
+  void router.push({ path: '/asset-detail', query: assetDetailQuery(item, true) })
 }
 
 // 下载当前放大的图片：优先可 blob 按原文件名保存，失败时退化为直接打开。

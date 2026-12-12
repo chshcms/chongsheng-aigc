@@ -114,6 +114,11 @@ export function assets(page: number, pageSize: number, kind: string): Promise<an
   return get(url)
 }
 
+// 资产详情：详情页跳转只带 id，标题 / 尺寸 / 是否本人等都由该接口返回。
+export function assetDetail(id: string): Promise<any> {
+  return get('/client/ai/assets/' + encodeURIComponent(id))
+}
+
 export function deleteAsset(id: string): Promise<any> {
   return del('/client/ai/assets/' + encodeURIComponent(id))
 }

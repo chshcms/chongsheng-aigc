@@ -147,7 +147,7 @@ func TestImageTaskIdempotentAndAsset(t *testing.T) {
 			t.Fatalf("get task: %v", err)
 		}
 		if view.Status == ai.TaskSucceeded {
-			if len(view.Assets) != 1 || !strings.HasPrefix(view.Assets[0].URL, "/storage/") {
+			if len(view.Assets) != 1 || !strings.HasPrefix(view.Assets[0].URL, "/api/media/") {
 				t.Fatalf("unexpected assets: %+v", view.Assets)
 			}
 			return

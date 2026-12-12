@@ -16,25 +16,16 @@ export interface SystemInfoView {
   migrations: MigrationView[]
 }
 
+// 检查更新结果：以仓库最新提交为准，不再使用发行版版本号。
 export interface UpdateCheckView {
-  currentVersion: string
-  latestVersion: string
+  currentCommit: string
+  latestCommit: string
   hasUpdate: boolean
   notes: string
+  author: string
   downloadUrl: string
-  publishedAt?: string | null
+  committedAt?: string | null
   checkedAt: string
-}
-
-export interface UpdateRecord {
-  id: string
-  action: string
-  currentVersion: string
-  latestVersion: string
-  result: string
-  message: string
-  notes: string
-  createdAt: string
 }
 
 export interface CommitRecord {
@@ -51,9 +42,6 @@ export const systemApi = {
   },
   checkUpdate() {
     return request<UpdateCheckView>({ url: '/platform/system/update/check', method: 'POST' })
-  },
-  updateRecords(limit = 30) {
-    return request<UpdateRecord[]>({ url: '/platform/system/update/records', params: { limit } })
   },
   commits(limit = 30) {
     return request<CommitRecord[]>({ url: '/platform/system/commits', params: { limit } })

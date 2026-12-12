@@ -44,7 +44,7 @@
           <music-view v-else-if="viewKey() == 'music'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
           <speech-view v-else-if="viewKey() == 'speech'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
           <digital-view v-else-if="viewKey() == 'digital'" :title="appTitle()" :subtitle="appSubtitle()" />
-          <web-view v-else-if="isWebviewOnly()" :src="webviewUrl()" />
+          <web-view v-else-if="isWebviewOnly()" :src="webviewUrl()" @message="onWebviewMessage" />
           <view v-else>
             <cs-ai-creator :block="fallbackBlock()" :page-style="pageStyle" :scheme="pageScheme" />
           </view>
@@ -81,7 +81,7 @@ import { tr as translate } from '../../utils/i18n.uts'
 import { setEmbedPreview } from '../../utils/preview.uts'
 import { getToken, getSiteCode, saveUser, setToken, setSiteCode } from '../../utils/storage.uts'
 import { WEB_BASE, WAP_BASE } from '../../utils/config.uts'
-import { ensureHostBridge, notifyHostLoginRequired, setHostWebview } from '../../utils/host.uts'
+import { ensureHostBridge, isHostBridgeReady, isHostLoginDelivered, notifyHostLoginRequired, setHostWebview } from '../../utils/host.uts'
 import { getSafeAreaBottom, getStatusBarHeight, hasStickyNavbar } from '../../utils/safe-area.uts'
 import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
 import { setDetailItem } from '../../utils/detail.uts'
@@ -211,12 +211,16 @@ export default {
     // #ifdef H5
     this.detectWidth()
     // 普通浏览器直接访问应用页：未登录先跳登录页，登录成功后回到当前应用。
-    // web-view 宿主（from=webview）由宿主负责跳登录，装修内嵌预览（embed=1）不校验登录。
+    // web-view 宿主（from=webview）由宿主负责跳登录：未带登录态时先通知宿主跳原生登录页，
+    // 与普通浏览器的登录拦截保持一致，避免未登录也能进入应用。
     const fromWebview = options != null && options.from != null && '' + options.from == 'webview'
-    if (!this.embed && !fromWebview && getToken() == '') {
-      const target = '/pages/apps/detail?code=' + this.code + (this.prompt != '' ? '&prompt=' + encodeURIComponent(this.prompt) : '')
-      this.redirectToLoginPage(target)
-      return
+    if (!this.embed && getToken() == '') {
+      if (!fromWebview) {
+        const target = '/pages/apps/detail?code=' + this.code + (this.prompt != '' ? '&prompt=' + encodeURIComponent(this.prompt) : '')
+        this.redirectToLoginPage(target)
+        return
+      }
+      this.handleAuthRequired()
     }
     // #endif
     // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
@@ -352,7 +356,22 @@ export default {
             durationMs: asset.durationMs != null ? Number('' + asset.durationMs) : 0,
             sizeBytes: asset.sizeBytes != null ? Number('' + asset.sizeBytes) : 0,
           }, mine)
-          uni.navigateTo({ url: '/pages/asset-detail/index' })
+          // 地址上只带资产 ID：小程序 web-view 里跳的是原生页，
+          // 取不到 H5 内存里的数据，由详情页按 ID 请求接口还原（刷新同理）；
+          // 没有 ID 时退回完整参数，保证链接仍能打开。
+          const assetID: string = asset.id != null ? '' + asset.id : ''
+          const query = assetID != ''
+            ? 'id=' + encodeURIComponent(assetID)
+            : [
+                'kind=' + encodeURIComponent(asset.kind != null ? '' + asset.kind : 'image'),
+                'url=' + encodeURIComponent('' + asset.url),
+                'cover=' + encodeURIComponent(asset.cover != null ? '' + asset.cover : ''),
+                'mime=' + encodeURIComponent(asset.mime != null ? '' + asset.mime : ''),
+                'title=' + encodeURIComponent(asset.title != null ? '' + asset.title : ''),
+                'createdAt=' + encodeURIComponent(asset.createdAt != null ? '' + asset.createdAt : ''),
+                'mine=' + (mine ? '1' : '0'),
+              ].join('&')
+          uni.navigateTo({ url: '/pages/asset-detail/index?' + query })
         },
       }
 
@@ -751,7 +770,9 @@ export default {
     // 未登录 / 登录失效跳登录页：延后一拍并重试，避免 hash 路由刚切换时 navigate 失败，
     // 页面停在加载态却不跳转。
     redirectToLoginPage(target: string) {
-      const url = '/pages/login/index?redirect=' + encodeURIComponent(target)
+      // uni 的 H5 路由会对 url 再做一次编码，这里不能再 encodeURIComponent，
+      // 否则登录页拿到的是 %2F 开头的二级编码，登录后跳不回原页面。
+      const url = '/pages/login/index?redirect=' + target
       let attempts = 0
       const open = () => {
         attempts = attempts + 1
@@ -771,7 +792,8 @@ export default {
     // web-view 应用未登录时先回宿主登录页，登录成功后跳回本页再用 token 打开 H5。
     redirectLogin() {
       const target = '/pages/apps/detail?code=' + this.code
-      uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(target) })
+      // 关掉当前的 web-view 页面再跳登录页，避免登录后返回仍停在未登录的应用页。
+      uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(target) })
     },
     // 接收 web-view 内 H5 上报的事件（目前只有「需要登录」）。
     onWebviewMessage(e: any) {
@@ -784,6 +806,7 @@ export default {
       } else {
         list = [data]
       }
+      console.log('onWebviewMessage', list)
       for (let i = 0; i < list.length; i++) {
         const item: any = list[i]
         if (item != null && '' + item.type == 'login-required') {
@@ -798,18 +821,32 @@ export default {
       this.loginHandled = true
       this.redirectLogin()
     },
-    // H5 侧鉴权失败：web-view 内通知宿主登录；普通浏览器回退到 H5 登录页。
-    // 不做进入前的登录拦截，是否要登录由应用真实接口的 401 决定。
+    // H5 侧鉴权失败：web-view 内通知宿主登录；宿主通信不可用时回退到 H5 登录页。
     handleAuthRequired() {
       if (this.loginHandled || this.embed) return
       this.loginHandled = true
-      if (notifyHostLoginRequired(this.code)) return
+      if (notifyHostLoginRequired(this.code)) {
+        // 小程序 / APP 的通信桥可能没就绪（微信 SDK 未加载、业务域名未校验），
+        // 稍等仍未送达就退回 H5 登录页，避免「去登录」点了没有任何反应。
+        setTimeout(() => {
+          // 通信桥已就绪说明事件只是在等 SDK 补发，不再兜底，避免宿主与 H5 同时跳登录。
+          if (isHostLoginDelivered() || isHostBridgeReady()) return
+          this.loginHandled = false
+          this.openH5Login()
+        }, 3200)
+        return
+      }
+      this.openH5Login()
+    },
+    // 在 H5 内打开登录页：普通浏览器，或 web-view 宿主通信桥不可用时的兜底。
+    openH5Login() {
       // 先隐藏全屏插件层，否则会盖住即将打开的登录页。
       // #ifdef H5
       if (moduleHostEl != null) moduleHostEl.style.display = 'none'
       // #endif
       const target = '/pages/apps/detail?code=' + this.code
-      const url = '/pages/login/index?redirect=' + encodeURIComponent(target)
+      // 同上：交给 uni 路由自行编码，避免二级编码。
+      const url = '/pages/login/index?redirect=' + target
       let attempts = 0
       const open = () => {
         attempts = attempts + 1

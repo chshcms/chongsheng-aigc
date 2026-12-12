@@ -1,5 +1,6 @@
 import { request } from './http'
 import type { PageResult, TenantInfo, TenantSummary, UserInfo } from './types'
+import type { SiteStorageConfig, SiteStorageConfigPayload } from './site'
 
 export interface TenantListParams {
   page?: number
@@ -70,5 +71,12 @@ export const tenantApi = {
   },
   saveSettings(payload: TenantSettings) {
     return request<TenantSettings>({ url: '/platform/settings/tenant', method: 'PUT', data: payload })
+  },
+  // 平台自身附件存储：总后台上传的模板素材、平台资产使用该配置，与租户站点存储隔离。
+  storageConfig() {
+    return request<SiteStorageConfig>({ url: '/platform/settings/storage' })
+  },
+  saveStorageConfig(payload: SiteStorageConfigPayload) {
+    return request<SiteStorageConfig>({ url: '/platform/settings/storage', method: 'PUT', data: payload })
   },
 }

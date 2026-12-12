@@ -67,8 +67,10 @@
       <!-- 应用 -->
       <!-- 应用列表：与后台一致，支持卡片/图标宫格/文字列表，支持分组与多列 -->
       <view v-else-if="n.type === 'apps'" class="section" :style="wrapStyle(n, 24, 22)">
-        <text v-if="str(n, 'title') != ''" class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') }}</text>
-        <text v-if="str(n, 'subtitle') != ''" class="muted" :style="esStyle(n, 'subtitle')">{{ str(n, 'subtitle') }}</text>
+        <view :class="['apps-head', isStickyTitle(n) ? 'apps-head-sticky' : '']" :style="stickyTitleStyle(n)">
+          <text v-if="str(n, 'title') != ''" class="section-title" :style="titleStyle(n, 17)">{{ str(n, 'title') }}</text>
+          <text v-if="str(n, 'subtitle') != ''" class="muted" :style="esStyle(n, 'subtitle')">{{ str(n, 'subtitle') }}</text>
+        </view>
 
         <view v-if="!appsLoaded" class="empty-block">
           <view class="deco-spinner"></view>
@@ -3328,7 +3330,6 @@ export default {
   flex-wrap: wrap;
   /* 同一行卡片等高，避免副标题行数不同导致卡片底部参差。 */
   align-items: stretch;
-  margin-top: 24rpx;
 }
 
 /* 外层单元格负责列宽与间距，内层卡片负责描边与底色。 */
@@ -3510,6 +3511,20 @@ export default {
   font-size: 24rpx;
   font-weight: bold;
   text-align: center;
+}
+
+/* 应用列表标题：吸顶开关开启后滚动时固定在顶部（PC 与手机端一致）。 */
+.apps-head {
+  flex-direction: column;
+}
+
+.apps-head-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  padding-top: 16rpx;
+  padding-bottom: 16rpx;
+  background-color: var(--cs-bg, #ffffff);
 }
 
 /* ---------- 瀑布流 ---------- */

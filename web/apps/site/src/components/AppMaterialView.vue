@@ -20,7 +20,7 @@ import {
 } from '@cs/page-schema'
 import musicCover from '../assets/music-cover.png'
 import { renderPluginMaterial } from '../utils/plugins'
-import { MediaPlayer, setAssetDetail } from '@cs/ui'
+import { MediaPlayer, assetDetailQuery, setAssetDetail } from '@cs/ui'
 
 // 应用专属物料：内置应用按静态注册表渲染，外部应用调用清单入口模块的 renderMaterial。
 const props = defineProps<{
@@ -81,7 +81,7 @@ function assetKindOf(material: { kind?: string }): string | undefined {
 // 作品点击：统一进入作品详情页，与 WAP 端一致。
 function openWork(item: AIAsset) {
   setAssetDetail(item, true)
-  void router.push('/asset-detail')
+  void router.push({ path: '/asset-detail', query: assetDetailQuery(item, true) })
 }
 
 // 下载放大查看的原图：拉取 blob 后触发下载，失败时退回新窗口打开。

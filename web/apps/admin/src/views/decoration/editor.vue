@@ -498,6 +498,8 @@ const FIELDS: Record<string, FieldDef[]> = {
   apps: [
     { key: 'title', label: '标题', type: 'text' },
     { key: 'subtitle', label: '副标题', type: 'text' },
+    // 标题吸顶：长列表滚动时标题固定在顶部，PC 与手机端同时生效。
+    { key: 'stickyTitle', label: '标题吸顶', type: 'switch' },
     {
       key: 'source',
       label: '数据来源',

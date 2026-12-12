@@ -33,6 +33,12 @@ body {
   min-width: 1024px;
 }
 
+/* 应用页（/app/*）：应用界面自身按屏宽自适应，取消 PC 最小宽度，
+   手机上不再出现整页横向滚动；装修页仍保留 PC 最小宽度。 */
+body.is-app-route {
+  min-width: 0;
+}
+
 /* 后台装修内嵌预览（?embed=1）：宽度跟随画布容器自适应，取消 PC 最小宽度，
    否则 iframe 内会出现横向滚动条。 */
 body.is-embed {

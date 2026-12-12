@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/chongsheng-aigc/server/internal/core"
+	"github.com/chongsheng-aigc/server/internal/infra/storage"
 	"gorm.io/gorm"
 )
 
@@ -258,19 +259,17 @@ func (s *Service) uploadAsset(ctx context.Context, kind, prefix, filename, conte
 		}
 		return "", core.BadRequest("仅支持 JPG、PNG、WebP、GIF 图片")
 	}
-	folder := prefix + "images/"
+	folder := prefix + "images"
 	if kind == AssetVideo {
-		folder = prefix + "videos/"
+		folder = prefix + "videos"
 	}
-	path := folder + core.NewID() + ext
+	// 对象路径带命名空间（platform/ 或 tenants/{id}/），供 /api/media 中转按路径解析存储配置。
+	path := storage.TenantObjectPath(ctx, strings.Trim(folder, "/"), core.NewID(), ext)
 	if err := s.st.Put(ctx, path, r, size, mime); err != nil {
 		return "", core.Internal(err)
 	}
-	url, err := s.st.URL(ctx, path, 0)
-	if err != nil {
-		return "", core.Internal(err)
-	}
-	return url, nil
+	// 返回稳定的中转地址：云存储预签名地址会过期，不能直接落库。
+	return storage.MediaURL(path), nil
 }
 
 // SetTemplateStatus 上架或下架模版。

@@ -35,6 +35,15 @@ func (m *Manager) For(ctx context.Context) (Storage, error) {
 	if err != nil {
 		return &errorStorage{err: err}, nil
 	}
+	st, err := m.ForConfig(cfg)
+	if err != nil {
+		return &errorStorage{err: err}, nil
+	}
+	return st, nil
+}
+
+// ForConfig 按显式配置返回存储实例；空配置回退全局默认，实例按配置指纹缓存。
+func (m *Manager) ForConfig(cfg Config) (Storage, error) {
 	if cfg.IsEmpty() {
 		return m.fallback, nil
 	}
@@ -47,10 +56,9 @@ func (m *Manager) For(ctx context.Context) (Storage, error) {
 	m.mu.RUnlock()
 	st, err := Build(cfg)
 	if err != nil {
-		return &errorStorage{err: err}, nil
+		return nil, err
 	}
 	m.mu.Lock()
-	// 双检，避免并发重复构造。
 	if exist, ok := m.cache[fp]; ok {
 		st = exist
 	} else {

@@ -269,6 +269,10 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudiencePlatform, http.MethodPut, "/settings/miniapp", m.handler.SaveMiniAppSettings, core.Perm("platform:setting:update"))
 	r.Add(core.AudiencePlatform, http.MethodPost, "/settings/miniapp/package", m.handler.UploadMiniAppPackage, core.Perm("platform:setting:update"))
 
+	// 平台：自身附件存储配置（总后台上传的模板素材与平台资产，独立于租户存储）。
+	r.Add(core.AudiencePlatform, http.MethodGet, "/settings/storage", m.handler.GetPlatformStorageConfig, core.Perm("platform:setting:view"))
+	r.Add(core.AudiencePlatform, http.MethodPut, "/settings/storage", m.handler.SavePlatformStorageConfig, core.Perm("platform:setting:update"))
+
 	// 平台：站点资料与域名。
 	r.Add(core.AudiencePlatform, http.MethodGet, "/tenants/:id/site", m.handler.PlatformGetSite, core.Perm("tenant:tenant:read"))
 	r.Add(core.AudiencePlatform, http.MethodPut, "/tenants/:id/site", m.handler.PlatformUpdateSite, core.Perm("tenant:site:manage"))

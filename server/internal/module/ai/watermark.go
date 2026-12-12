@@ -221,36 +221,34 @@ func applyExplicitWatermark(data []byte, mime, text string) ([]byte, string, err
 	dst := image.NewRGBA(bounds)
 	draw.Draw(dst, bounds, img, bounds.Min, draw.Src)
 
-	size := float64(bounds.Dx())
-	if bounds.Dy() < bounds.Dx() {
-		size = float64(bounds.Dy())
+	// 字号按画面短边的 3% 计算并限制上下限：大图上不抢眼，小图上也不会糊成一块。
+	short := float64(bounds.Dx())
+	if float64(bounds.Dy()) < short {
+		short = float64(bounds.Dy())
 	}
-	// 国标要求显式标识文字高度不低于画面短边的 5%。
-	size = size * 0.05
-	if size < 13 {
-		size = 13
+	size := short * 0.03
+	if size < 10 {
+		size = 10
 	}
-	if size > 48 {
-		size = 48
+	if size > 26 {
+		size = 26
 	}
 	face, label := watermarkFace(text, size)
-	drawer := &font.Drawer{Dst: dst, Src: image.NewUniform(color.RGBA{255, 255, 255, 235}), Face: face}
-	width := drawer.MeasureString(label).Ceil()
-	metrics := face.Metrics()
-	ascent, descent := metrics.Ascent.Ceil(), metrics.Descent.Ceil()
-	pad := int(size * 0.5)
-	if pad < 8 {
-		pad = 8
+	boxW, boxH, _, _, _ := watermarkLabelMetrics(face, label, size)
+	// 右下角留白按字号等比缩放，避免贴着画面边缘。
+	margin := int(short * 0.02)
+	if margin < 8 {
+		margin = 8
 	}
-	x := bounds.Max.X - width - pad*2
-	if x < pad {
-		x = pad
+	x := bounds.Max.X - boxW - margin
+	if x < margin {
+		x = margin
 	}
-	y := bounds.Max.Y - descent - pad
-	bg := image.Rect(x-pad, y-ascent-pad/2, x+width+pad, y+descent+pad/2)
-	draw.Draw(dst, bg, image.NewUniform(color.RGBA{0, 0, 0, 90}), image.Point{}, draw.Over)
-	drawer.Dot = fixed.P(x, y)
-	drawer.DrawString(label)
+	y := bounds.Max.Y - boxH - margin
+	if y < margin {
+		y = margin
+	}
+	drawWatermarkLabel(dst, x, y, face, label, size)
 
 	var buf bytes.Buffer
 	switch format {
@@ -265,6 +263,101 @@ func applyExplicitWatermark(data []byte, mime, text string) ([]byte, string, err
 		}
 		return buf.Bytes(), "image/png", nil
 	}
+}
+
+// watermarkLabelMetrics 计算水印标签的底衬尺寸与内边距。
+func watermarkLabelMetrics(face font.Face, label string, size float64) (boxW, boxH, padX, padY, ascent int) {
+	measure := &font.Drawer{Face: face}
+	width := measure.MeasureString(label).Ceil()
+	metrics := face.Metrics()
+	ascent, descent := metrics.Ascent.Ceil(), metrics.Descent.Ceil()
+	padX = int(size * 0.5)
+	if padX < 6 {
+		padX = 6
+	}
+	padY = int(size * 0.25)
+	if padY < 3 {
+		padY = 3
+	}
+	return width + padX*2, ascent + descent + padY*2, padX, padY, ascent
+}
+
+// drawWatermarkLabel 在 (x, y) 处绘制圆角半透明底衬与纯白文字。
+func drawWatermarkLabel(dst *image.RGBA, x, y int, face font.Face, label string, size float64) {
+	boxW, boxH, padX, padY, ascent := watermarkLabelMetrics(face, label, size)
+	radius := int(size * 0.5)
+	if radius < 4 {
+		radius = 4
+	}
+	mask := roundedRectMask(boxW, boxH, radius)
+	draw.DrawMask(dst, image.Rect(x, y, x+boxW, y+boxH),
+		image.NewUniform(color.RGBA{A: 100}), image.Point{}, mask, image.Point{}, draw.Over)
+	drawer := &font.Drawer{
+		Dst:  dst,
+		Src:  image.NewUniform(color.RGBA{R: 255, G: 255, B: 255, A: 255}),
+		Face: face,
+		Dot:  fixed.P(x+padX, y+padY+ascent),
+	}
+	drawer.DrawString(label)
+}
+
+// roundedRectMask 生成圆角矩形蒙版，用于给水印底衬切圆角。
+func roundedRectMask(w, h, radius int) *image.Alpha {
+	if radius > w/2 {
+		radius = w / 2
+	}
+	if radius > h/2 {
+		radius = h / 2
+	}
+	mask := image.NewAlpha(image.Rect(0, 0, w, h))
+	if radius <= 0 {
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				mask.SetAlpha(x, y, color.Alpha{A: 255})
+			}
+		}
+		return mask
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if insideRoundedRect(x, y, w, h, radius) {
+				mask.SetAlpha(x, y, color.Alpha{A: 255})
+			}
+		}
+	}
+	return mask
+}
+
+// insideRoundedRect 判断像素是否落在圆角矩形内：四角按圆心距离裁剪，中间区域直接命中。
+func insideRoundedRect(x, y, w, h, radius int) bool {
+	if x >= radius && x < w-radius {
+		return true
+	}
+	if y >= radius && y < h-radius {
+		return true
+	}
+	cx, cy := radius, radius
+	if x >= w-radius {
+		cx = w - radius
+	}
+	if y >= h-radius {
+		cy = h - radius
+	}
+	dx, dy := float64(x-cx)+0.5, float64(y-cy)+0.5
+	return dx*dx+dy*dy <= float64(radius*radius)
+}
+
+// watermarkLabelPNG 生成视频叠加用的水印图片（圆角底衬 + 纯白文字）。
+func watermarkLabelPNG(text string, size float64) ([]byte, error) {
+	face, label := watermarkFace(text, size)
+	boxW, boxH, _, _, _ := watermarkLabelMetrics(face, label, size)
+	img := image.NewRGBA(image.Rect(0, 0, boxW, boxH))
+	drawWatermarkLabel(img, 0, 0, face, label, size)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // watermarkFace 优先使用系统中文字体，缺失时回退基础 ASCII 字体（中文水印改用英文标识）。

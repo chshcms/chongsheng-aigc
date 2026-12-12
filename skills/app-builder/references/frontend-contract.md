@@ -209,6 +209,35 @@ if (opened === false) window.open(resultUrl, '_blank', 'noopener')
 - 宿主会自行适配终端路由（PC 站点 `/asset-detail`、WAP `/pages/asset-detail/index`），插件不需要判断终端或拼接路由。
 - 不要把「查看大图」做成原文件直链、`target="_blank"` 或插件内自建预览弹窗。
 
+## 点数预检（必须）
+
+创建任务、批次、订单等**扣点数**的提交动作，必须在落库前预检额度：
+
+```ts
+import { checkPoints, openRecharge } from './api'
+
+// 提交前：会员额度 + 钱包余额 vs 本次报价
+const cost = await checkPoints('image', providerKey, model, sceneCount)
+if (cost.checked && !cost.enough) {
+  pointsDialog.value = { need: cost.need, available: cost.available }
+  return // 不创建任何记录，也不发起生图任务
+}
+await request('/batches', { method: 'POST', body: JSON.stringify(payload) })
+```
+
+- `checkPoints()` 内部并行请求 `GET /api/v1/client/billing/summary` 与 `POST /api/v1/client/billing/quote`（模板已实现）：会员额度按次/张抵扣，够本次用量直接放行，否则比较钱包余额与报价。
+- 额度不足时**只弹窗**：标题「点数不足」+「本次需要 X 点，当前可用 Y 点」，按钮「取消 / 去充值」，`openRecharge()` 按终端打开站点 `/recharge`、uni `/pages/recharge/index` 或小程序原生充值页。
+- 禁止先提交、再让失败记录或报错文案体现余额不足；预检接口异常时放行（`checked === false`），由服务端校验兜底。
+- 后台终端（租户后台 / 总后台）没有点数概念，不需要预检。
+
+## 跨端跳转由宿主接管（必须）
+
+小程序用 `web-view` 承载插件，宿主的 H5 会把 `uni.navigateTo / redirectTo / switchTab / reLaunch` 接管为小程序原生页面；插件侧要做的是**不要绕开宿主**：
+
+- 跳登录、资产/作品详情、充值、其他应用，只用 `ctx.onAuthRequired`、`ctx.openAssetDetail`、`openRecharge()` 等宿主能力；禁止 `window.location.href`、`window.open`、`<a href target="_blank">` 直接跳内置 H5 地址。
+- 详情类数据必须写进 URL 参数（`?id=&kind=&url=&title=&createdAt=&mine=`），不能只靠内存变量或 `sessionStorage`：小程序原生页、刷新、新标签页都拿不到插件内存。
+- 需要登录时由宿主关闭当前 web-view 页再跳登录页（`redirectTo`），插件不要自己拼登录地址或叠加页面。
+
 ## 任务 / 作品列表媒体展示（必须）
 
 「我的任务」「作品」等列表只做预览，不内嵌播放器：
@@ -231,7 +260,9 @@ const list = await aiRequest<CatalogProvider[]>('/catalog?capability=image')
 
 规则：
 
-1. **只展示厂商 `overridden === true` 的模型**。`overridden` 表示平台已完成该厂商的接入与配置；不要用「零售价 > 0」「enabled」等其他条件替代。
+1. **直接展示接口返回的全部厂商与模型，只过滤禁用厂商（`enabled === false`）**。服务端已按能力筛选并排除了未配置密钥的厂商，前端不要再做二次过滤：
+   - 不要按 `overridden === true` 过滤：`overridden` 只表示「内置目录被平台改过」，BYOK 接入的厂商恒为 false，按它过滤会把可用模型误杀；
+   - 不要按「模型是否声明支持图片 / 视频输入」等 `ModelSpec` 字段过滤，能力过滤已由 `/catalog?capability=` 完成。
 2. 每个选项必须同时展示：
    - 厂商 LOGO（`provider.logo`，为空时用厂商名称首字占位）
    - 模型名称

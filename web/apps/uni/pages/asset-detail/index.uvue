@@ -2,7 +2,7 @@
   <view class="page" :style="themeVarsStyle()">
     <cs-navbar :title="mine ? '资产详情' : '作品详情'" />
 
-    <view v-if="!loaded" class="empty">
+    <view v-if="!loaded && !loading" class="empty">
       <text class="empty-title">{{ tr('内容不存在或已失效') }}</text>
       <view class="empty-btn" @click="goBack">
         <text class="empty-btn-text">{{ tr('返回') }}</text>
@@ -12,7 +12,13 @@
     <view v-else class="detail">
       <!-- 图片 -->
       <view v-if="isImage" class="media-box">
+        <!-- #ifdef H5 -->
+        <!-- H5 端的 image 组件加载本站媒体地址时不渲染，直接用原生 img。 -->
+        <img class="media-image" :src="url" alt="" />
+        <!-- #endif -->
+        <!-- #ifndef H5 -->
         <image class="media-image" :src="url" mode="widthFix" />
+        <!-- #endif -->
       </view>
 
       <!-- 视频 -->
@@ -125,9 +131,9 @@
 </template>
 
 <script>
-import { fmtTime, toast, backOrHome } from '../../utils/util.uts'
-import { getDetailItem, isDetailMine, clearDetailItem } from '../../utils/detail.uts'
-import { deleteAsset as deleteAssetApi } from '../../utils/api.uts'
+import { fmtTime, toast, backOrHome, fileUrl } from '../../utils/util.uts'
+import { getDetailItem, isDetailMine, clearDetailItem, setDetailItem } from '../../utils/detail.uts'
+import { assetDetail as assetDetailApi, deleteAsset as deleteAssetApi } from '../../utils/api.uts'
 import { emitAssetChanged } from '../../utils/app-events.uts'
 import { coverForKind } from '../../utils/covers.uts'
 import { getAccent, withThemeVars } from '../../utils/theme.uts'
@@ -135,6 +141,17 @@ import { tr as translate } from '../../utils/i18n.uts'
 import { iconGlyph } from '../../utils/icon-font.uts'
 import { reportContent } from '../../utils/report.uts'
 import { enableShareMenu } from '../../utils/share.uts'
+
+// 地址参数宽松解码：不同终端对 query 的解码次数不一致，已解码过的值再解一次会报错。
+function paramText(value: any): string {
+  const text = value != null ? '' + value : ''
+  if (text.indexOf('%') < 0) return text
+  try {
+    return decodeURIComponent(text)
+  } catch (e) {
+    return text
+  }
+}
 
 // 播放 / 暂停：播放用图标字体的三角形，暂停用两根白色圆角条（小程序 / App 不支持内联 SVG）。
 
@@ -164,6 +181,8 @@ export default {
   data() {
     return {
       loaded: false,
+      // 按 id 请求详情期间不展示「内容不存在」，避免首屏误判。
+      loading: false,
       mine: false,
       // 音频进度条强调色跟随装修主色。
       accent: getAccent(),
@@ -205,9 +224,46 @@ export default {
       query: 'code=' + this.shareAppCode(),
     }
   },
-  onLoad() {
+  onLoad(options?: any) {
     enableShareMenu()
+    // 小程序 web-view 跳到原生页（或刷新）时没有内存里的详情数据：
+    // 新链接只带 id，详情走接口；旧链接带回完整参数时直接用参数还原。
+    const assetID: string = options != null ? paramText(options.id) : ''
+    if (assetID == '') {
+      if (getDetailItem() == null && options != null) {
+        const url: string = paramText(options.url)
+        if (url != '') {
+          setDetailItem(
+            {
+              id: paramText(options.id),
+              kind: paramText(options.kind) != '' ? paramText(options.kind) : 'image',
+              title: paramText(options.title),
+              url: url,
+              cover: paramText(options.cover),
+              mime: paramText(options.mime),
+              createdAt: paramText(options.createdAt),
+              width: 0,
+              height: 0,
+              durationMs: 0,
+              sizeBytes: 0,
+            },
+            paramText(options.mine) != '0',
+          )
+        }
+      }
+      this.loadDetail()
+      return
+    }
+    // 带了资产 ID 时以接口为准：模块级缓存会跨次打开保留（小程序原生页栈复用同一份 JS 运行环境），
+    // 直接复用会一直显示第一次进入的内容，这里只用 ID 相同的缓存做首屏数据。
+    const cached: any = getDetailItem()
+    const cachedID: string = cached != null && cached.id != null ? '' + cached.id : ''
+    if (cachedID != assetID) {
+      clearDetailItem()
+      this.loaded = false
+    }
     this.loadDetail()
+    this.fetchDetail(assetID)
   },
   onUnload() {
     if (detailAudio != null) {
@@ -223,6 +279,40 @@ export default {
     // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
     tr(text: string): string {
       return translate(text)
+    },
+    // 按 ID 拉取详情：跳转只带 id，标题 / 地址 / 尺寸 / 是否本人等都由接口返回。
+    async fetchDetail(id: string) {
+      this.loading = true
+      try {
+        const detail = await assetDetailApi(id)
+        if (detail == null) return
+        const meta: any = detail.meta != null ? detail.meta : {}
+        var title = ''
+        if (meta.title != null && '' + meta.title != '') title = '' + meta.title
+        else if (meta.prompt != null) title = '' + meta.prompt
+        setDetailItem(
+          {
+            id: detail.id != null ? '' + detail.id : id,
+            kind: detail.kind != null ? '' + detail.kind : 'image',
+            title: title,
+            url: fileUrl(detail.url),
+            cover: fileUrl(detail.thumbUrl),
+            mime: detail.mime != null ? '' + detail.mime : '',
+            createdAt: detail.createdAt != null ? '' + detail.createdAt : '',
+            width: detail.width != null ? Number('' + detail.width) : 0,
+            height: detail.height != null ? Number('' + detail.height) : 0,
+            durationMs: detail.durationMs != null ? Number('' + detail.durationMs) : 0,
+            sizeBytes: detail.sizeBytes != null ? Number('' + detail.sizeBytes) : 0,
+            author: detail.userName != null ? '' + detail.userName : '',
+          },
+          detail.mine == true,
+        )
+        this.loadDetail()
+      } catch (e) {
+        // 接口失败时保留参数 / 内存里的数据，都没有则展示「内容不存在或已失效」。
+      } finally {
+        this.loading = false
+      }
     },
     loadDetail() {
       const item = getDetailItem()

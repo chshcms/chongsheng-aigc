@@ -1,6 +1,7 @@
 <script>
 import { applyAccentCss, applyNavigationBarColor } from './utils/theme.uts'
 import { ICON_FONT_BASE64 } from './utils/icon-font-data.uts'
+import { installHostRouterBridge } from './utils/host.uts'
 import { resetPageScrollLock } from './utils/scroll-lock.uts'
 
 // 图标字体：小程序 / App 不支持内联 SVG，统一改为字体字形渲染。
@@ -36,6 +37,8 @@ export default {
     applyNavigationBarColor()
     loadIconFont()
     // #ifdef H5
+    // 微信小程序 web-view 内：页面跳转统一走小程序原生页面，不在 web-view 里跳 H5 页面。
+    installHostRouterBridge()
     // 浏览器后退 / 前进可能带着未关闭的弹层销毁页面，此时强制恢复页面滚动。
     try {
       if (typeof window != 'undefined') {

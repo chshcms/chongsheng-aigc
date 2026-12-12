@@ -142,6 +142,9 @@ type SpeechResult struct {
 	Mime string
 }
 
+// MediaUploadFunc 把内联素材转存为厂商可访问的公网地址，由服务端按当前租户存储注入。
+type MediaUploadFunc func(ctx context.Context, kind string, data []byte, mime string) (string, error)
+
 // VideoRequest 视频生成请求。
 type VideoRequest struct {
 	Model    string
@@ -152,6 +155,8 @@ type VideoRequest struct {
 	RefImages []string
 	RefVideos []string
 	RefAudios []string
+	// Upload 素材转存回调；厂商只接受公网地址时使用。
+	Upload MediaUploadFunc
 }
 
 // VideoResult 视频生成结果。
@@ -185,6 +190,8 @@ type DigitalHumanRequest struct {
 	Mode string
 	// Duration 驱动音频时长（秒）。
 	Duration int
+	// Upload 素材转存回调；厂商只接受公网地址时使用。
+	Upload MediaUploadFunc
 }
 
 // DigitalHumanResult 数字人生成结果。
@@ -366,6 +373,8 @@ func videoProviderFor(rp resolvedProvider) (VideoProvider, error) {
 			return &dashscopeVideo{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 		}
 		return nil, fmt.Errorf("厂商 %s 的视频接口尚未接入，开发环境可使用 mock 厂商", rp.ProviderKey)
+	case "volc-visual":
+		return &volcVisual{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 	default:
 		return nil, fmt.Errorf("厂商 %s 的视频接口尚未接入，开发环境可使用 mock 厂商", rp.ProviderKey)
 	}
@@ -378,6 +387,8 @@ func digitalHumanProviderFor(rp resolvedProvider) (DigitalHumanProvider, error) 
 	switch rp.Adapter {
 	case "image-human":
 		return &imageHuman{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+	case "volc-visual":
+		return &volcVisual{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 	default:
 		return nil, fmt.Errorf("厂商 %s 的数字人接口尚未接入，开发环境可使用 mock 厂商", rp.ProviderKey)
 	}
@@ -661,15 +672,17 @@ func (p *openAICompat) generateOnce(ctx context.Context, req ImageRequest) (*Ima
 	if err != nil {
 		return nil, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.resolveURL("/images/generations"), bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if p.apiKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
-	}
-	resp, err := httpClient.Do(httpReq)
+	resp, err := doUpstream(ctx, func() (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.resolveURL("/images/generations"), bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		if p.apiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+		}
+		return httpReq, nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -757,15 +770,18 @@ func (p *openAICompat) generateEdit(ctx context.Context, req ImageRequest) (*Ima
 	if err := writer.Close(); err != nil {
 		return nil, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.resolveURL("/images/edits"), &buf)
-	if err != nil {
-		return nil, err
-	}
-	httpReq.Header.Set("Content-Type", writer.FormDataContentType())
-	if p.apiKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
-	}
-	resp, err := httpClient.Do(httpReq)
+	rawForm := buf.Bytes()
+	resp, err := doUpstream(ctx, func() (*http.Request, error) {
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.resolveURL("/images/edits"), bytes.NewReader(rawForm))
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", writer.FormDataContentType())
+		if p.apiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+		}
+		return httpReq, nil
+	})
 	if err != nil {
 		return nil, err
 	}

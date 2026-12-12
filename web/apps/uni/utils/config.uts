@@ -37,7 +37,7 @@ const isDev: boolean = devHost != '' && isDevPort(h5Port())
 // API 服务地址（含 /api/v1）：开发直连 8080，生产同域走网关。
 export const API_BASE: string = (isDev ? 'http://' + devHost + ':8080' : SERVER_ORIGIN) + '/api/v1'
 
-// 服务端域名，用于补齐接口返回的 /storage/... 文件相对地址。
+// 服务端域名，用于补齐接口返回的 /storage/... 与 /api/media/... 文件相对地址。
 export const API_ORIGIN: string = isDev ? 'http://' + devHost + ':8080' : SERVER_ORIGIN
 
 // 站点标识：未显式指定时使用 demo，可通过 ?site=xxx 覆盖并缓存。

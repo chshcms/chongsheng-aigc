@@ -1,17 +1,22 @@
 ﻿<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, Delete, Download, Warning } from '@element-plus/icons-vue'
-import { MediaPlayer, getAssetDetail, isAssetDetailMine } from '@cs/ui'
+import { MediaPlayer, assetDetailFromQuery, getAssetDetail, isAssetDetailMine } from '@cs/ui'
 import { clientAiApi, clientUserApi } from '@cs/api-sdk'
 import { getToken } from '@cs/shared'
 import { t } from '../utils/i18n'
 
 // 作品 / 资产详情页：与 WAP 端保持同一套信息与操作（预览、基本信息、创作内容、下载、举报）。
 const router = useRouter()
-const item = ref(getAssetDetail())
-const mine = isAssetDetailMine()
+const route = useRoute()
+// 优先用地址参数还原：新标签页打开、刷新、小程序原生页跳转时内存里没有详情数据。
+const item = ref(assetDetailFromQuery(route.query) || getAssetDetail())
+const loading = ref(false)
+const mine = ref(
+  route.query.mine != null ? String(route.query.mine) !== '0' : isAssetDetailMine(),
+)
 
 const kind = computed(() => item.value?.kind || '')
 const mime = computed(() => item.value?.mime || '')
@@ -27,7 +32,25 @@ const isAudio = computed(
     (['audio', 'tts', 'music'].includes(kind.value) || mime.value.startsWith('audio/')),
 )
 
-const pageTitle = computed(() => (mine ? t('detail.assetTitle') : t('detail.title')))
+const pageTitle = computed(() => (mine.value ? t('detail.assetTitle') : t('detail.title')))
+
+// 详情页只带 id 跳转：标题、尺寸、是否本人等都由详情接口返回，
+// 刷新、新标签页、小程序原生页打开都能还原；参数里的信息只用于首屏兜底。
+async function loadDetail() {
+  const id = String(route.query.id || item.value?.id || '')
+  if (!id) return
+  if (!item.value) loading.value = true
+  try {
+    const detail = await clientAiApi.assetDetail(id)
+    if (!detail) return
+    item.value = detail
+    mine.value = Boolean(detail.mine)
+  } catch {
+    // 接口失败时保留内存 / 参数里的数据，都没有则展示「内容不存在」。
+  } finally {
+    loading.value = false
+  }
+}
 
 const kindLabel = computed(() => {
   const map: Record<string, string> = {
@@ -100,6 +123,8 @@ const stageHeight = ref(0)
 let stageObserver: ResizeObserver | null = null
 
 onMounted(() => {
+  // 先并行拉详情：首屏可能只有 id，其余信息都要等接口返回。
+  void loadDetail()
   const el = stageEl.value
   if (!el) return
   stageObserver = new ResizeObserver(() => {
@@ -223,12 +248,12 @@ async function submitReport() {
       <span class="asset-detail__crumb">{{ pageTitle }}</span>
     </div>
 
-    <section v-if="!item" class="asset-detail__card asset-detail__empty">
+    <section v-if="!item && !loading" class="asset-detail__card asset-detail__empty">
       <p>{{ t('detail.invalid') }}</p>
       <el-button @click="goBack">{{ t('detail.back') }}</el-button>
     </section>
 
-    <template v-else>
+    <template v-else-if="item">
       <!-- 顶部标题区：类型标签 + 标题 + 摘要，右侧放操作按钮 -->
       <header class="asset-detail__head">
         <div class="asset-detail__head-main">

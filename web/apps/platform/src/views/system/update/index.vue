@@ -2,40 +2,21 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
-import { systemApi, type CommitRecord, type SystemInfoView, type UpdateCheckView, type UpdateRecord } from '@cs/api-sdk'
+import { systemApi, type CommitRecord, type SystemInfoView, type UpdateCheckView } from '@cs/api-sdk'
 
 const loading = ref(false)
 const checking = ref(false)
 const info = ref<SystemInfoView | null>(null)
-const records = ref<UpdateRecord[]>([])
 const commits = ref<CommitRecord[]>([])
 const commitError = ref('')
-const activeTab = ref<'updates' | 'commits'>('commits')
 const result = ref<UpdateCheckView | null>(null)
 
 const updateVisible = ref(false)
 
-// 更新日志按版本号去重（忽略 v 前缀），保留最近一次检查的说明。
-const logs = computed(() => {
-  const seen = new Set<string>()
-  const out: UpdateRecord[] = []
-  for (const item of records.value) {
-    const version = normalizeVersion(item.latestVersion)
-    if (!version || seen.has(version)) continue
-    seen.add(version)
-    out.push({ ...item, latestVersion: version })
-  }
-  return out
-})
-
-function normalizeVersion(value: string) {
-  return (value || '').trim().replace(/^v/i, '')
-}
-
 const statusText = computed(() => {
-  if (result.value?.hasUpdate) return `发现新版本 v${result.value.latestVersion}`
+  if (result.value?.hasUpdate) return `发现新提交 ${result.value.latestCommit}`
   if (result.value) return '当前已是最新版本'
-  return '点击「检查更新」获取最新版本'
+  return '点击「检查更新」获取最新提交'
 })
 
 const statusTone = computed(() => {
@@ -53,10 +34,6 @@ async function loadInfo() {
   info.value = await systemApi.info()
 }
 
-async function loadRecords() {
-  records.value = await systemApi.updateRecords(30)
-}
-
 async function loadCommits() {
   try {
     commits.value = await systemApi.commits(30)
@@ -70,12 +47,13 @@ async function loadCommits() {
 async function load() {
   loading.value = true
   try {
-    await Promise.all([loadInfo(), loadRecords(), loadCommits()])
+    await Promise.all([loadInfo(), loadCommits()])
   } finally {
     loading.value = false
   }
 }
 
+// 检查更新只看仓库最新提交：只要远端有比当前运行版本更新的提交就提示有新版本。
 async function checkUpdate() {
   checking.value = true
   try {
@@ -85,7 +63,6 @@ async function checkUpdate() {
     } else {
       ElMessage.success('当前已是最新版本')
     }
-    await loadRecords()
   } finally {
     checking.value = false
   }
@@ -98,7 +75,7 @@ onMounted(load)
   <div v-loading="loading" class="page-container">
     <section class="page-head">
       <h2>系统更新</h2>
-      <p>检查并更新系统版本。</p>
+      <p>按仓库最新提交判断是否有新版本。</p>
     </section>
 
     <section class="cs-card version-card">
@@ -125,55 +102,40 @@ onMounted(load)
     </section>
 
     <section class="cs-card log-card">
-      <el-tabs v-model="activeTab">
-        <el-tab-pane label="提交记录" name="commits">
-          <p v-if="commitError" class="commit-error">{{ commitError }}</p>
-          <div v-if="commits.length" class="commit-list">
-            <div v-for="item in commits" :key="item.hash" class="commit-item">
-              <code class="commit-hash">{{ item.shortHash }}</code>
-              <div class="commit-body">
-                <p class="commit-msg">{{ item.message }}</p>
-                <span class="commit-meta">{{ item.author }} · {{ formatTime(item.committedAt) }}</span>
-              </div>
-            </div>
+      <h3 class="card-title">提交记录</h3>
+      <p v-if="commitError" class="commit-error">{{ commitError }}</p>
+      <div v-if="commits.length" class="commit-list">
+        <div v-for="item in commits" :key="item.hash" class="commit-item">
+          <code class="commit-hash">{{ item.shortHash }}</code>
+          <div class="commit-body">
+            <p class="commit-msg">{{ item.message }}</p>
+            <span class="commit-meta">{{ item.author }} · {{ formatTime(item.committedAt) }}</span>
           </div>
-          <el-empty v-else-if="!commitError" description="暂无提交记录" :image-size="80" />
-        </el-tab-pane>
-        <el-tab-pane label="更新记录" name="updates">
-          <div v-if="logs.length" class="log-list">
-            <div v-for="item in logs" :key="item.id" class="log-item">
-              <span class="log-dot" />
-              <div class="log-body">
-                <div class="log-head">
-                  <strong>v{{ item.latestVersion }}</strong>
-                  <time>{{ formatTime(item.createdAt) }}</time>
-                </div>
-                <p class="log-notes">{{ item.notes || item.message }}</p>
-              </div>
-            </div>
-          </div>
-          <el-empty v-else description="暂无更新记录" :image-size="80" />
-        </el-tab-pane>
-      </el-tabs>
+        </div>
+      </div>
+      <el-empty v-else-if="!commitError" description="暂无提交记录" :image-size="80" />
     </section>
 
     <el-dialog v-model="updateVisible" title="发现新版本" width="560px" class="update-dialog">
       <div v-if="result" class="update-body">
         <div class="update-hero">
-          <span class="update-badge">新版本</span>
-          <strong>v{{ result.latestVersion }}</strong>
-          <span class="update-current">当前 v{{ result.currentVersion }}</span>
+          <span class="update-badge">新提交</span>
+          <code class="update-commit">{{ result.latestCommit }}</code>
+          <span class="update-current">
+            当前 {{ result.currentCommit || '源码运行' }}
+          </span>
         </div>
-        <p v-if="result.publishedAt" class="update-time">发布时间：{{ formatTime(result.publishedAt) }}</p>
+        <p v-if="result.committedAt" class="update-time">提交时间：{{ formatTime(result.committedAt) }}</p>
+        <p v-if="result.author" class="update-time">提交人：{{ result.author }}</p>
         <div class="update-notes">
-          <h4>更新说明</h4>
-          <p>{{ result.notes || '该版本未提供更新说明。' }}</p>
+          <h4>提交说明</h4>
+          <p>{{ result.notes || '该提交未填写说明。' }}</p>
         </div>
       </div>
       <template #footer>
         <el-button @click="updateVisible = false">稍后</el-button>
         <el-button v-if="result?.downloadUrl" type="primary" tag="a" :href="result.downloadUrl" target="_blank" rel="noreferrer">
-          前往下载
+          前往项目主页
         </el-button>
       </template>
     </el-dialog>
@@ -270,79 +232,14 @@ onMounted(load)
 }
 
 .log-card {
-  padding: 12px 22px 20px;
+  padding: 16px 22px 20px;
 }
 
-.log-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.log-item {
-  position: relative;
-  display: flex;
-  gap: 14px;
-  padding-bottom: 18px;
-}
-
-.log-item:last-child {
-  padding-bottom: 0;
-}
-
-.log-item::before {
-  content: '';
-  position: absolute;
-  left: 5px;
-  top: 14px;
-  bottom: 0;
-  width: 1px;
-  background: var(--cs-line);
-}
-
-.log-item:last-child::before {
-  display: none;
-}
-
-.log-dot {
-  position: relative;
-  z-index: 1;
-  width: 11px;
-  height: 11px;
-  margin-top: 5px;
-  border-radius: 50%;
-  border: 2px solid var(--cs-brand);
-  background: #fff;
-  flex-shrink: 0;
-}
-
-.log-body {
-  min-width: 0;
-  flex: 1;
-}
-
-.log-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.log-head strong {
+.card-title {
+  margin: 0 0 10px;
   font-size: 14px;
+  font-weight: 650;
   color: var(--cs-ink);
-}
-
-.log-head time {
-  font-size: 12px;
-  color: var(--cs-muted);
-}
-
-.log-notes {
-  margin: 6px 0 0;
-  font-size: 12.5px;
-  line-height: 1.7;
-  color: var(--cs-ink-2);
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .update-body {
@@ -357,8 +254,9 @@ onMounted(load)
   gap: 10px;
 }
 
-.update-hero strong {
-  font-size: 22px;
+.update-commit {
+  font-size: 16px;
+  font-weight: 650;
   color: var(--cs-ink);
 }
 

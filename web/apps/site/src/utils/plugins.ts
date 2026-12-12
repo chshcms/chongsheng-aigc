@@ -86,7 +86,23 @@ export function contextOf(
         },
         asset.mine !== false,
       )
-      void router.push('/asset-detail')
+      // 详情页只带资产 ID，标题 / 尺寸 / 是否本人等由详情接口返回；
+      // 插件没给 ID 时退回完整参数，保证链接仍能打开。
+      const assetID = asset.id || asset.taskId || ''
+      void router.push({
+        path: '/asset-detail',
+        query: assetID
+          ? { id: assetID }
+          : {
+              kind: asset.kind || 'image',
+              url: asset.url || '',
+              cover: asset.cover || asset.url || '',
+              mime: asset.mime || '',
+              title: asset.title || '',
+              createdAt: asset.createdAt || '',
+              mine: asset.mine === false ? '0' : '1',
+            },
+      })
     },
   }
 }

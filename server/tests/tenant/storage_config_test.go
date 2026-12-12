@@ -160,3 +160,73 @@ func TestStorageConfigSaveAndResolve(t *testing.T) {
 		t.Fatalf("expected fallback after reset: %+v err=%v", rc, err)
 	}
 }
+
+// 平台存储与租户存储隔离：总后台请求使用平台配置，站点请求使用站点配置；
+// /api/media 中转按对象路径命名空间解析，历史无命名空间路径按请求上下文解析。
+func TestPlatformStorageIsolation(t *testing.T) {
+	dsn := "file:" + strings.ReplaceAll(t.Name(), "/", "_") + "?mode=memory&cache=shared"
+	db, err := database.Open(config.DBConfig{Driver: "sqlite", DSN: dsn})
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	cipher, err := core.NewCipher([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatalf("new cipher: %v", err)
+	}
+	mod := tenant.NewModule(db, cipher)
+	if _, err := database.Migrate(context.Background(), db, []core.Module{mod}, true); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	now := time.Now().UTC()
+	row := tenant.Tenant{ID: "T1", Code: "acme", Name: "Acme", AIMode: "platform", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := db.WithContext(core.WithPlatform(context.Background())).Create(&row).Error; err != nil {
+		t.Fatalf("seed tenant: %v", err)
+	}
+	tenantCtx := core.WithTenant(context.Background(), &core.TenantContext{ID: "T1", Code: "acme", Name: "Acme"})
+	if _, err := mod.Service().SaveStorageConfig(tenantCtx, tenant.StorageConfigInput{
+		Driver: tenant.StorageDriverOSS, Endpoint: "https://oss-cn-hangzhou.aliyuncs.com", Bucket: "tenant-bkt", AccessKey: "ak",
+		SecretKey: "tenant-secret",
+	}); err != nil {
+		t.Fatalf("save tenant storage: %v", err)
+	}
+	if _, err := mod.Service().SavePlatformStorageConfig(core.WithPlatform(context.Background()), tenant.StorageConfigInput{
+		Driver: tenant.StorageDriverLocal, PublicBaseURL: "https://cdn.platform.example.com",
+	}); err != nil {
+		t.Fatalf("save platform storage: %v", err)
+	}
+
+	// 平台请求即使带默认租户上下文，也必须使用平台存储配置。
+	platformCtx := core.WithTenant(
+		core.WithAuth(context.Background(), &core.AuthContext{SubjectType: core.SubjectPlatform}),
+		&core.TenantContext{ID: "T1", Code: "acme", Name: "Acme"},
+	)
+	rc, err := mod.Service().ResolveStorage(platformCtx)
+	if err != nil || rc.Driver != tenant.StorageDriverLocal || rc.PublicBaseURL != "https://cdn.platform.example.com" {
+		t.Fatalf("platform request should use platform storage: %+v err=%v", rc, err)
+	}
+
+	// 站点请求使用站点存储配置。
+	memberCtx := core.WithTenant(
+		core.WithAuth(context.Background(), &core.AuthContext{SubjectType: core.SubjectMember, TenantID: "T1"}),
+		&core.TenantContext{ID: "T1", Code: "acme", Name: "Acme"},
+	)
+	rc, err = mod.Service().ResolveStorage(memberCtx)
+	if err != nil || rc.Driver != tenant.StorageDriverOSS || rc.Bucket != "tenant-bkt" || rc.SecretKey != "tenant-secret" {
+		t.Fatalf("tenant request should use tenant storage: %+v err=%v", rc, err)
+	}
+
+	// 中转按路径命名空间解析：platform/ 用平台配置，tenants/{id}/ 用该租户配置。
+	rc, err = mod.Service().ResolveStorageForObject(context.Background(), "platform/templates/images/202601/a.png")
+	if err != nil || rc.Driver != tenant.StorageDriverLocal {
+		t.Fatalf("platform object should use platform storage: %+v err=%v", rc, err)
+	}
+	rc, err = mod.Service().ResolveStorageForObject(context.Background(), "tenants/t1/ai/image/202601/a.png")
+	if err != nil || rc.Driver != tenant.StorageDriverOSS || rc.Bucket != "tenant-bkt" {
+		t.Fatalf("tenant object should use tenant storage: %+v err=%v", rc, err)
+	}
+	// 插件文件路径中的租户片段是小写，需忽略大小写匹配到租户存储配置。
+	rc, err = mod.Service().ResolveStorageForObject(context.Background(), "plugins/t1/demo/202601/a.png")
+	if err != nil || rc.Driver != tenant.StorageDriverOSS || rc.Bucket != "tenant-bkt" {
+		t.Fatalf("plugin object should use tenant storage case-insensitively: %+v err=%v", rc, err)
+	}
+}

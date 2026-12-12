@@ -714,6 +714,11 @@ function appGridStyle(): Record<string, string> {
   return { '--pv-apps-cols': String(appColumns()) }
 }
 
+// 应用列表标题吸顶：装修里开启后，长列表滚动时标题固定在视口顶部。
+function appStickyTitle(): boolean {
+  return propBoolean(props.block, 'stickyTitle')
+}
+
 // 应用中心：支持自动获取已上架应用或手动指定应用。
 interface AppCard {
   name: string
@@ -1083,9 +1088,10 @@ function clock() {
     </div>
 
     <div v-else-if="block.type === 'apps'" class="pv-section">
-      <h3 :style="es('title')">{{ s('title') }}</h3>
-      <p v-if="s('subtitle')" class="pv-muted" :style="es('subtitle')">{{ s('subtitle') }}</p>
-
+      <div class="pv-apps-head" :class="{ 'is-sticky': appStickyTitle() }">
+        <h3 :style="es('title')">{{ s('title') }}</h3>
+        <p v-if="s('subtitle')" class="pv-muted" :style="es('subtitle')">{{ s('subtitle') }}</p>
+      </div>
       <!-- 按分组展示：先按分组拆分，组内沿用当前展示样式。 -->
       <div v-if="appArrange() === 'group'" class="pv-apps-groups">
         <section v-for="group in appGroups()" :key="group.name" class="pv-apps-group">
@@ -2741,6 +2747,57 @@ function clock() {
   gap: 10px;
 }
 
+/* 窄屏（手机 / 缩窄窗口）：品牌与操作区保持不挤压，导航链接横向滚动，
+   避免整行把页面撑出横向滚动条。 */
+@media (max-width: 720px) {
+  .pv-navbar {
+    gap: 8px;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .pv-navbar__brand {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 46%;
+  }
+
+  .pv-navbar__brand strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pv-navbar__links {
+    flex: 1 1 0;
+    min-width: 0;
+    gap: 12px;
+    margin-left: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .pv-navbar__links::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* 按钮区放不下时在自身内部横向滚动，不再把整页撑宽。 */
+  .pv-navbar__actions {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .pv-navbar__actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .pv-navbar__actions > * {
+    flex: none;
+  }
+}
+
 .pv-action {
   display: inline-flex;
   align-items: center;
@@ -3176,6 +3233,32 @@ input.pv-ai__input:focus {
 }
 
 /* 应用中心：图标 / 标题 / 上图下标题 / 左图右标题 */
+/* 应用列表标题吸顶：长列表滚动时标题固定在顶部，PC 与手机端一致。
+   --pv-sticky-top 用于让出宿主吸顶导航的高度，默认贴顶。
+   背景按「物料背景 → 页面背景 → 站点背景」取值，未配置时不能写死白色，
+   否则页面是彩色 / 深色时会出现一条突兀的白色色块（后台画布同理）。 */
+.pv-apps-head.is-sticky {
+  position: sticky;
+  top: var(--pv-sticky-top, 0px);
+  z-index: 5;
+  padding: 10px 0 8px;
+  background: var(--pv-bg, var(--pv-page-bg, var(--site-bg, #ffffff)));
+}
+
+.pv-apps-head.is-sticky h3 {
+  margin-bottom: 8px;
+}
+
+@media (max-width: 640px) {
+  .pv-apps-head.is-sticky {
+    padding: 8px 0 6px;
+  }
+
+  .pv-apps-head.is-sticky h3 {
+    margin-bottom: 6px;
+  }
+}
+
 .pv-apps-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));

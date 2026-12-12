@@ -68,9 +68,16 @@ async function refreshUnread() {
   }
 }
 
+// 应用页（/app/*）取消站点 PC 最小宽度，让插件应用在手机上按屏宽自适应。
+function syncAppRouteBody(path: string) {
+  document.body.classList.toggle('is-app-route', path.startsWith('/app/'))
+}
+syncAppRouteBody(route.path)
+
 watch(
   () => route.fullPath,
   () => {
+    syncAppRouteBody(route.path)
     loggedIn.value = Boolean(getToken())
     // 登录状态可能在别的标签页变化，切路由时同步一次用户信息。
     void loadSiteUser()
@@ -247,6 +254,56 @@ nav a:hover {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+/* 窄屏（手机 / 缩窄窗口）：站点原生顶栏整体可收缩，导航链接横向滚动，
+   避免品牌名与按钮把整页撑出横向滚动条。 */
+@media (max-width: 720px) {
+  .topbar {
+    gap: 12px;
+    padding: 0 12px;
+  }
+
+  .brand {
+    flex: none;
+    min-width: 0;
+    max-width: 40%;
+  }
+
+  .brand span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  nav {
+    flex: 1;
+    min-width: 0;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  nav a {
+    flex: none;
+    padding: 6px 10px;
+  }
+
+  /* 右侧按钮放不下时内部横向滚动，不撑宽页面。 */
+  .actions {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .actions::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 .main {

@@ -52,11 +52,28 @@
 ## 模型选择（涉及 AI 模型时）
 
 - [ ] 目录接口使用 `/api/v1/client/ai/catalog?capability=<能力>`
-- [ ] 只展示厂商 `overridden === true` 的模型
+- [ ] 直接使用目录接口返回的全部厂商与模型，仅过滤禁用厂商（`enabled === false`）
+- [ ] 未按 `overridden === true` 或模型是否支持图片输入等条件二次过滤
 - [ ] 选项显示厂商 LOGO（无则首字占位）和模型名称
 - [ ] 选项显示输入价格（如有，文本/图片等）和输出价格
 - [ ] 价格优先 `retailPrice`，为 0 时回退 `suggestPrice`
 - [ ] 无可用模型时有明确空状态提示
+
+## 点数 / 计费
+
+- [ ] 扣点数的提交动作（创建任务、批次、订单）在落库前先预检额度
+- [ ] 预检同时考虑会员额度（按次/张）与钱包余额，额度够本次用量时不会误判为余额不足
+- [ ] 不足时不创建任何记录、不发起任务，只弹窗「点数不足」+「去充值 / 取消」
+- [ ] 「去充值」按终端打开充值页：站点 `/recharge`、uni `/pages/recharge/index`、小程序原生充值页
+- [ ] 预检接口异常时不阻断下单（放行交给服务端兜底），但不得静默吞掉明确的余额不足
+
+## 跨端跳转（小程序 web-view）
+
+- [ ] 内置页面跳转统一走宿主能力（`ctx.openAssetDetail`、`openRecharge`、`ctx.onAuthRequired` 等）
+- [ ] 没有用 `window.location.href`、`window.open`、`<a target="_blank">` 直跳内置 H5 地址
+- [ ] 详情类跳转把数据写进 URL 参数，刷新 / 新标签页 / 小程序原生页打开都能还原
+- [ ] 小程序 web-view 内 H5 的页面跳转由宿主接管为原生页，web-view 内 hash 不变化
+- [ ] 未登录拦截在小程序里关闭当前 web-view 页再跳登录页（`redirectTo`），不是叠加一层
 
 ## 部署目录与交付包
 
@@ -64,6 +81,7 @@
 - [ ] `server/data/storage/apps/<code>/<code>[.exe]`
 - [ ] `server/data/storage/apps/<code>/module.mjs`（有前端时）
 - [ ] `server/data/storage/apps/<code>/module.css`（有样式时）
+- [ ] 新建应用初版 manifest `version` 为 `1.0.0`（禁止从 `0.x` 或日期版本起步）
 - [ ] manifest `version` 已按状态处理：从未提交上架可保持原版本；已提交上架或分发后再次改动必须提升
 - [ ] 已执行 `scripts/pack.ps1` 生成 `dist/<code>-<version>.zip`，可导入总后台提交上架
 - [ ] 已生成源码包 `dist/<code>-<version>-src.zip`（根目录 `<code>-source/`：`manifest.json`、`module.mjs`、`module.css` 与 `backend/`（`go.mod`、`go.sum`、`cmd/<code>/main.go`、`internal/...`）；不含前端源码，`backend/` 已验证可独立 `go build`）

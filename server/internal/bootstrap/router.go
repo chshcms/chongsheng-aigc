@@ -43,6 +43,8 @@ func (c *Container) NewRouter() *gin.Engine {
 	api.GET("/healthz", func(ctx *gin.Context) {
 		ctx.JSON(http.StatusOK, gin.H{"status": "ok", "ts": time.Now().Unix()})
 	})
+	// 附件中转：数据库只存对象路径，访问时按存储配置实时跳转，云存储链接不会过期。
+	api.GET("/media/*path", c.serveMedia)
 	api.GET("/metrics", middleware.MetricsHandler())
 	api.GET("/readyz", func(ctx *gin.Context) {
 		sqlDB, err := c.DB.DB()
