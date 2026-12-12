@@ -14,9 +14,9 @@ const result = ref<UpdateCheckView | null>(null)
 const updateVisible = ref(false)
 
 const statusText = computed(() => {
-  if (result.value?.hasUpdate) return `发现新提交 ${result.value.latestCommit}`
+  if (result.value?.hasUpdate) return `发现新版本 v${result.value.latestVersion}`
   if (result.value) return '当前已是最新版本'
-  return '点击「检查更新」获取最新提交'
+  return '点击「检查更新」获取最新版本'
 })
 
 const statusTone = computed(() => {
@@ -53,7 +53,7 @@ async function load() {
   }
 }
 
-// 检查更新只看仓库最新提交：只要远端有比当前运行版本更新的提交就提示有新版本。
+// 检查更新比对仓库 version.go 的版本号：远端更高就弹窗提示更新。
 async function checkUpdate() {
   checking.value = true
   try {
@@ -68,14 +68,27 @@ async function checkUpdate() {
   }
 }
 
-onMounted(load)
+// 进入页面自动检查一次：有新版本直接弹窗，检查失败不打扰，可手动再试。
+async function autoCheck() {
+  try {
+    result.value = await systemApi.checkUpdate()
+    if (result.value.hasUpdate) updateVisible.value = true
+  } catch {
+    // 自动检查失败保持静默，避免打开页面就弹错误。
+  }
+}
+
+onMounted(async () => {
+  await load()
+  await autoCheck()
+})
 </script>
 
 <template>
   <div v-loading="loading" class="page-container">
     <section class="page-head">
       <h2>系统更新</h2>
-      <p>按仓库最新提交判断是否有新版本。</p>
+      <p>按开源仓库 version.go 中的版本号判断是否有新版本。</p>
     </section>
 
     <section class="cs-card version-card">
@@ -119,23 +132,21 @@ onMounted(load)
     <el-dialog v-model="updateVisible" title="发现新版本" width="560px" class="update-dialog">
       <div v-if="result" class="update-body">
         <div class="update-hero">
-          <span class="update-badge">新提交</span>
-          <code class="update-commit">{{ result.latestCommit }}</code>
-          <span class="update-current">
-            当前 {{ result.currentCommit || '源码运行' }}
-          </span>
+          <span class="update-badge">新版本</span>
+          <code class="update-commit">v{{ result.latestVersion }}</code>
+          <span class="update-current">当前 v{{ result.currentVersion }}</span>
         </div>
-        <p v-if="result.committedAt" class="update-time">提交时间：{{ formatTime(result.committedAt) }}</p>
+        <p v-if="result.committedAt" class="update-time">发布时间：{{ formatTime(result.committedAt) }}</p>
         <p v-if="result.author" class="update-time">提交人：{{ result.author }}</p>
         <div class="update-notes">
-          <h4>提交说明</h4>
-          <p>{{ result.notes || '该提交未填写说明。' }}</p>
+          <h4>更新介绍</h4>
+          <p>{{ result.notes || '该版本未填写更新说明。' }}</p>
         </div>
       </div>
       <template #footer>
         <el-button @click="updateVisible = false">稍后</el-button>
         <el-button v-if="result?.downloadUrl" type="primary" tag="a" :href="result.downloadUrl" target="_blank" rel="noreferrer">
-          前往项目主页
+          立即更新
         </el-button>
       </template>
     </el-dialog>

@@ -18,11 +18,12 @@ export interface SystemInfoView {
 
 // 检查更新结果：以仓库最新提交为准，不再使用发行版版本号。
 export interface UpdateCheckView {
-  currentCommit: string
-  latestCommit: string
+  currentVersion: string
+  latestVersion: string
   hasUpdate: boolean
   notes: string
   author: string
+  latestCommit: string
   downloadUrl: string
   committedAt?: string | null
   checkedAt: string
