@@ -59,15 +59,17 @@ function visible(field: Field) {
   return visibleTypes.value.some((t) => t.field === field)
 }
 
-// 价目对象由父组件持有并直接编辑，这里通过局部引用按字段增删，避免直接改写 props 绑定。
-const pricing = props.price
+// 价目对象由父组件持有并直接编辑。这里必须实时读取 props.price：
+// 新增/编辑模型或切换能力时父组件会把价目整体换成新对象，缓存旧引用会导致勾选后输入框不出现。
+const pricing = computed(() => props.price)
 
 function enabled(field: Field) {
-  return Boolean(pricing[field])
+  return Boolean(pricing.value[field])
 }
 
 function toggle(field: Field) {
-  pricing[field] = pricing[field]
+  const current = pricing.value
+  current[field] = current[field]
     ? undefined
     : { costPrice: 0, inboundPrice: 0, retailPrice: 0, suggestPrice: 0 }
 }
