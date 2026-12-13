@@ -372,7 +372,13 @@ func videoProviderFor(rp resolvedProvider) (VideoProvider, error) {
 		if rp.ProviderKey == "dashscope" {
 			return &dashscopeVideo{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 		}
+		// MiniMax 海螺视频走 v2 原生异步接口。
+		if rp.ProviderKey == "minimax" {
+			return &minimaxVideo{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+		}
 		return nil, fmt.Errorf("厂商 %s 的视频接口尚未接入，开发环境可使用 mock 厂商", rp.ProviderKey)
+	case "minimax":
+		return &minimaxVideo{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 	case "volc-visual":
 		return &volcVisual{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 	default:

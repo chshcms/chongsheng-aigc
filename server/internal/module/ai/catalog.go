@@ -487,7 +487,7 @@ func builtinCatalog() []catalogSeed {
 			},
 		},
 		{
-			Key: "minimax", Name: "MiniMax", Adapter: "openai-compat", BaseURL: "https://api.minimax.chat/v1",
+			Key: "minimax", Name: "MiniMax", Adapter: "openai-compat", BaseURL: "https://api.minimax.cn/v1",
 			Capabilities: []string{CapChat, CapImage, CapVideo, CapTTS, CapASR},
 			BYOK:         true,
 			Notes:        "文本、海螺视频、图像、语音合成与语音识别。",
@@ -500,6 +500,15 @@ func builtinCatalog() []catalogSeed {
 				},
 				{
 					Key: "MiniMax-H3", Name: "海螺 H3", Capability: CapVideo, Unit: "秒", Default: true,
+				},
+				{
+					Key: "MiniMax-H3-Max", Name: "海螺 H3 Max", Capability: CapVideo, Unit: "秒",
+				},
+				{
+					Key: "MiniMax-H3-Highspeed", Name: "海螺 H3 高速版", Capability: CapVideo, Unit: "秒",
+				},
+				{
+					Key: "MiniMax-H3-Lite", Name: "海螺 H3 Lite", Capability: CapVideo, Unit: "秒",
 				},
 				{
 					Key: "speech-2.8-turbo", Name: "Speech 2.8 Turbo", Capability: CapTTS, Unit: "千字符", Default: true,
