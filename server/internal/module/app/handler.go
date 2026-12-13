@@ -3,6 +3,7 @@ package app
 import (
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/chongsheng-aigc/server/internal/core"
@@ -16,13 +17,30 @@ type Handler struct {
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
+// List 应用列表：带 page 参数时返回 {list,total,page,pageSize}，不带时保持返回数组。
 func (h *Handler) List(c *gin.Context) {
-	list, err := h.svc.List(c.Request.Context())
+	q := ListQuery{Keyword: c.Query("keyword"), Category: c.Query("category"), Status: c.Query("status")}
+	if raw := strings.TrimSpace(c.Query("page")); raw != "" {
+		page, err := strconv.Atoi(raw)
+		if err != nil || page < 1 {
+			page = 1
+		}
+		size, err := strconv.Atoi(c.DefaultQuery("pageSize", "10"))
+		if err != nil || size < 1 || size > 100 {
+			size = 10
+		}
+		q.Page, q.PageSize = page, size
+	}
+	res, err := h.svc.ListPage(c.Request.Context(), q)
 	if err != nil {
 		core.Fail(c, err)
 		return
 	}
-	core.OK(c, list)
+	if q.PageSize <= 0 {
+		core.OK(c, res.List)
+		return
+	}
+	core.OK(c, res)
 }
 
 func (h *Handler) Get(c *gin.Context) {
@@ -342,6 +360,24 @@ func (h *Handler) Purchase(c *gin.Context) {
 
 // MyOrders 租户应用订单。
 func (h *Handler) MyOrders(c *gin.Context) {
+	// 带 page 时返回分页对象，不带时保持数组，兼容旧调用方。
+	if raw := strings.TrimSpace(c.Query("page")); raw != "" {
+		page, err := strconv.Atoi(raw)
+		if err != nil {
+			page = 1
+		}
+		pageSize, err := strconv.Atoi(c.DefaultQuery("pageSize", "12"))
+		if err != nil {
+			pageSize = 12
+		}
+		res, err := h.svc.MyOrdersPage(c.Request.Context(), page, pageSize)
+		if err != nil {
+			core.Fail(c, err)
+			return
+		}
+		core.OK(c, res)
+		return
+	}
 	list, err := h.svc.MyOrders(c.Request.Context())
 	if err != nil {
 		core.Fail(c, err)

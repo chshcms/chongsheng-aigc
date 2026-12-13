@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { appApi, type AppPayload, type AppStats, type AppVersion, type AppView } from '@cs/api-sdk'
+import { appApi, aiApi, type AITask, type AppPayload, type AppStats, type AppVersion, type AppView } from '@cs/api-sdk'
 import { useIsMobile } from '@/composables/useResponsive'
 import MediaPicker from '@/components/MediaPicker.vue'
 import IconPicker from '@/components/IconPicker.vue'
@@ -11,6 +11,10 @@ const isMobile = useIsMobile()
 const loading = ref(false)
 const apps = ref<AppView[]>([])
 const stats = ref<Record<string, AppStats>>({})
+// 列表筛选与分页：服务端分页，筛选条件变化后回到第 1 页。
+const filters = reactive({ keyword: '', category: '', status: '', page: 1, pageSize: 10 })
+const total = ref(0)
+const categories = ref<string[]>([])
 
 // 零售价配置：应用信息只读，仅允许调整售卖给站点的价格。
 const priceDialog = ref(false)
@@ -21,14 +25,36 @@ const submitting = ref(false)
 async function load() {
   loading.value = true
   try {
-    const [list, statList] = await Promise.all([appApi.list(), appApi.stats()])
-    apps.value = list
+    const [page, statList] = await Promise.all([
+      appApi.page({
+        page: filters.page,
+        pageSize: filters.pageSize,
+        keyword: filters.keyword.trim() || undefined,
+        category: filters.category || undefined,
+        status: filters.status || undefined,
+      }),
+      appApi.stats(),
+    ])
+    apps.value = page.list
+    total.value = page.total
+    categories.value = page.categories || []
     stats.value = Object.fromEntries(statList.map((item) => [item.appId, item]))
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '加载失败')
   } finally {
     loading.value = false
   }
+}
+
+// 筛选条件变化：回到第 1 页再查，避免停留在超出范围的页码。
+function search() {
+  filters.page = 1
+  void load()
+}
+
+function changePageSize() {
+  filters.page = 1
+  void load()
 }
 
 // 来源展示文案与配色：接口返回 official/private/builtin/market。
@@ -73,6 +99,70 @@ const editorForm = reactive({
   version: '1.0.0',
   entryPath: '',
 })
+
+// AI 生成应用封面：填写画面描述后调用生图接口，轮询到结果即可一键用作封面。
+const aiDialog = ref(false)
+const aiPrompt = ref('')
+const aiSize = ref('1024x1024')
+const aiRunning = ref(false)
+const aiPreview = ref('')
+const aiError = ref('')
+// 每次生成递增序号，避免上一轮轮询结果覆盖新一轮。
+let aiSeq = 0
+
+function openAiCover() {
+  aiError.value = ''
+  aiPreview.value = ''
+  // 默认描述带上应用名称与简介，用户可直接改。
+  const name = editorForm.name || '应用'
+  const theme = editorForm.summary || editorForm.category || ''
+  aiPrompt.value = `应用「${name}」的封面插画${theme ? `，主题：${theme}` : ''}。简洁现代的扁平插画风格，主体居中，留白充足，适合应用卡片展示，画面中不要出现文字。`
+  aiDialog.value = true
+}
+
+// 轮询生图任务，最多等 4 分钟；失败或取消直接抛出可读错误。
+async function waitImageTask(id: string): Promise<AITask> {
+  for (let i = 0; i < 120; i++) {
+    const task = await aiApi.getTask(id)
+    if (task.status === 'succeeded') return task
+    if (task.status === 'failed' || task.status === 'cancelled') {
+      throw new Error(task.errorMsg || '生成失败')
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 2000))
+  }
+  throw new Error('生成超时，请稍后在 AI 任务记录里查看结果')
+}
+
+async function generateCover() {
+  const prompt = aiPrompt.value.trim()
+  if (!prompt) {
+    ElMessage.warning('请先填写画面描述')
+    return
+  }
+  const seq = ++aiSeq
+  aiRunning.value = true
+  aiError.value = ''
+  aiPreview.value = ''
+  try {
+    const task = await aiApi.generateImage({ prompt, size: aiSize.value, scene: 'app-cover' })
+    const done = await waitImageTask(task.id)
+    if (seq !== aiSeq) return
+    const url = done.assets?.[0]?.url || ''
+    if (!url) throw new Error('生成结果里没有图片')
+    aiPreview.value = url
+  } catch (err) {
+    if (seq === aiSeq) aiError.value = err instanceof Error ? err.message : '生成失败'
+  } finally {
+    if (seq === aiSeq) aiRunning.value = false
+  }
+}
+
+function applyAiCover() {
+  if (!aiPreview.value) return
+  editorForm.cover = aiPreview.value
+  aiDialog.value = false
+  ElMessage.success('已使用 AI 生成的封面')
+}
 
 interface ManifestMenuRow {
   key: string
@@ -626,6 +716,26 @@ onMounted(() => {
       </div>
     </div>
 
+    <div class="filters">
+      <el-input
+        v-model="filters.keyword"
+        placeholder="搜索名称 / 标识 / 简介"
+        clearable
+        style="width: 240px"
+        @keyup.enter="search"
+        @clear="search"
+      />
+      <el-select v-model="filters.category" placeholder="全部分类" clearable style="width: 150px" @change="search">
+        <el-option v-for="item in categories" :key="item" :label="item" :value="item" />
+      </el-select>
+      <el-select v-model="filters.status" placeholder="全部状态" clearable style="width: 140px" @change="search">
+        <el-option label="已上架" value="published" />
+        <el-option label="已下架" value="offline" />
+      </el-select>
+      <el-button @click="search">查询</el-button>
+      <span class="filters__count">共 {{ total }} 个应用</span>
+    </div>
+
     <el-table v-loading="loading" :data="apps" stripe>
       <el-table-column label="应用" min-width="220">
         <template #default="{ row }">
@@ -712,6 +822,18 @@ onMounted(() => {
         </template>
       </el-table-column>
     </el-table>
+
+    <div class="pager">
+      <el-pagination
+        v-model:current-page="filters.page"
+        v-model:page-size="filters.pageSize"
+        :total="total"
+        :page-sizes="[10, 20, 50, 100]"
+        layout="total, sizes, prev, pager, next"
+        @current-change="load"
+        @size-change="changePageSize"
+      />
+    </div>
 
     <el-dialog v-model="deleteDialog.visible" title="删除应用" width="460px">
       <p class="delete-target">应用「{{ deleteDialog.app?.name }}」请选择处理方式：</p>
@@ -815,6 +937,9 @@ onMounted(() => {
           <el-form-item label="应用封面">
             <div class="cover-field">
               <MediaPicker v-model="editorForm.cover" />
+              <div class="cover-actions">
+                <el-button size="small" @click="openAiCover">AI 生成</el-button>
+              </div>
               <div class="cover-hint">建议 750×420，支持 JPG / PNG / WebP，5MB 以内；用于应用市场与应用卡片展示。</div>
             </div>
           </el-form-item>
@@ -1021,6 +1146,41 @@ onMounted(() => {
       </template>
     </el-dialog>
 
+    <el-dialog v-model="aiDialog" title="AI 生成应用封面" width="560px" append-to-body>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="画面描述">
+          <el-input
+            v-model="aiPrompt"
+            type="textarea"
+            :rows="4"
+            maxlength="500"
+            show-word-limit
+            placeholder="描述画面主体、风格与构图，例如：电商工具应用封面，蓝紫渐变背景，扁平插画风格"
+          />
+        </el-form-item>
+        <el-form-item label="画面比例">
+          <el-radio-group v-model="aiSize">
+            <el-radio-button value="1024x1024">1:1 方形</el-radio-button>
+            <el-radio-button value="1536x864">16:9 横版</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <div class="ai-cover-preview">
+        <img v-if="aiPreview" :src="aiPreview" alt="" />
+        <div v-else class="ai-cover-empty">
+          {{ aiRunning ? '正在生成，通常需要几十秒…' : '生成结果会显示在这里' }}
+        </div>
+      </div>
+      <p v-if="aiError" class="ai-cover-error">{{ aiError }}</p>
+      <template #footer>
+        <el-button @click="aiDialog = false">取消</el-button>
+        <el-button :disabled="!aiPreview" @click="applyAiCover">使用这张</el-button>
+        <el-button type="primary" :loading="aiRunning" @click="generateCover">
+          {{ aiPreview ? '重新生成' : '开始生成' }}
+        </el-button>
+      </template>
+    </el-dialog>
+
     <el-drawer
       v-model="versionVisible"
       :title="`版本历史 · ${versionTarget?.name || ''}`"
@@ -1079,6 +1239,22 @@ onMounted(() => {
   display: flex;
   gap: 8px;
 }
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.filters__count {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
 .import-hint {
   margin: 0 0 12px;
   font-size: 12.5px;
@@ -1128,6 +1304,35 @@ onMounted(() => {
 .cover-field {
   width: 100%;
   max-width: 360px;
+}
+.cover-actions {
+  margin-top: 8px;
+}
+.ai-cover-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  border: 1px dashed var(--el-border-color);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--el-fill-color-lighter);
+}
+.ai-cover-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.ai-cover-empty {
+  padding: 24px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.ai-cover-error {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--el-color-danger);
 }
 .cover-hint {
   margin-top: 6px;

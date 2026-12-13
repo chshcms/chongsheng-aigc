@@ -243,6 +243,13 @@ export const appApi = {
   list() {
     return request<AppView[]>({ url: '/platform/apps' })
   },
+  /** 分页查询平台应用：应用列表页使用，keyword 匹配名称/标识/简介。 */
+  page(params: { page?: number; pageSize?: number; keyword?: string; category?: string; status?: string } = {}) {
+    return request<{ list: AppView[]; total: number; page: number; pageSize: number; categories: string[] }>({
+      url: '/platform/apps',
+      params,
+    })
+  },
   exportPackage(id: string) {
     return request<AppPackage>({ url: `/platform/apps/${id}/package` })
   },
@@ -385,6 +392,13 @@ export const appApi = {
   },
   myOrders() {
     return request<AppOrder[]>({ url: '/admin/app-orders' })
+  },
+  // 租户订单分页：订单列表页使用，按创建时间倒序。
+  myOrdersPage(params: { page?: number; pageSize?: number } = {}) {
+    return request<{ list: AppOrder[]; total: number; page: number; pageSize: number }>({
+      url: '/admin/app-orders',
+      params,
+    })
   },
   orders(params: { status?: string; keyword?: string } = {}) {
     return request<AppOrderView[]>({ url: '/platform/app-orders', params })

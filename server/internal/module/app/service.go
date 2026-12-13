@@ -558,17 +558,57 @@ func (s *Service) SyncOfficial(ctx context.Context) (int, error) {
 	return count, nil
 }
 
+// ListQuery 应用列表的筛选与分页条件；PageSize 为 0 表示不分页、返回全部。
+type ListQuery struct {
+	Keyword  string
+	Category string
+	Status   string
+	Page     int
+	PageSize int
+}
+
+// PageResult 应用列表分页结果。
+type PageResult struct {
+	List     []View `json:"list"`
+	Total    int    `json:"total"`
+	Page     int    `json:"page"`
+	PageSize int    `json:"pageSize"`
+	// Categories 当前筛选结果里出现过的分类，供前端筛选下拉直接使用。
+	Categories []string `json:"categories"`
+}
+
 // List 平台应用列表：仅本地应用与已获平台授权的官方应用；未购买的官方应用只在应用商城展示。
 func (s *Service) List(ctx context.Context) ([]View, error) {
+	res, err := s.ListPage(ctx, ListQuery{})
+	if err != nil {
+		return nil, err
+	}
+	return res.List, nil
+}
+
+// ListPage 按筛选条件返回应用列表，PageSize>0 时按页截取并返回总数。
+// 官方应用需要有效平台授权才展示，该过滤依赖授权表，因此在内存里过滤后再分页。
+func (s *Service) ListPage(ctx context.Context, q ListQuery) (*PageResult, error) {
+	db := s.db.WithContext(ctx).Model(&App{})
+	if kw := strings.TrimSpace(q.Keyword); kw != "" {
+		like := "%" + kw + "%"
+		db = db.Where("name LIKE ? OR code LIKE ? OR summary LIKE ?", like, like, like)
+	}
+	if category := strings.TrimSpace(q.Category); category != "" {
+		db = db.Where("category = ?", category)
+	}
+	if status := strings.TrimSpace(q.Status); status != "" {
+		db = db.Where("status = ?", status)
+	}
 	var rows []App
-	if err := s.db.WithContext(ctx).Order("updated_at desc").Find(&rows).Error; err != nil {
+	if err := db.Order("updated_at desc").Find(&rows).Error; err != nil {
 		return nil, core.Internal(err)
 	}
 	licenses, err := s.licenseMap(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]View, 0, len(rows))
+	all := make([]View, 0, len(rows))
 	for _, row := range rows {
 		lic := licenses[row.ID]
 		if row.Source == SourceOfficial && !s.licenseUsable(lic) {
@@ -577,9 +617,37 @@ func (s *Service) List(ctx context.Context) ([]View, error) {
 		view := toView(row)
 		s.applyLicense(&view, licenses[row.ID])
 		view.Editable = editableOf(row, lic)
-		out = append(out, view)
+		all = append(all, view)
 	}
-	return out, nil
+	total := len(all)
+	seen := map[string]bool{}
+	categories := make([]string, 0, 8)
+	for _, view := range all {
+		category := strings.TrimSpace(view.Category)
+		if category == "" || seen[category] {
+			continue
+		}
+		seen[category] = true
+		categories = append(categories, category)
+	}
+	sort.Strings(categories)
+	if q.PageSize <= 0 || q.PageSize > 100 {
+		// 不分页时直接返回全部，保持旧接口行为。
+		return &PageResult{List: all, Total: total, Page: 1, PageSize: total, Categories: categories}, nil
+	}
+	page := q.Page
+	if page < 1 {
+		page = 1
+	}
+	start := (page - 1) * q.PageSize
+	if start > total {
+		start = total
+	}
+	end := start + q.PageSize
+	if end > total {
+		end = total
+	}
+	return &PageResult{List: all[start:end], Total: total, Page: page, PageSize: q.PageSize, Categories: categories}, nil
 }
 
 // Get 应用详情。
@@ -1173,6 +1241,24 @@ func (s *Service) Market(ctx context.Context) ([]View, error) {
 		}
 		out = append(out, view)
 	}
+	// 租户后台按安装时间展示：已安装的排前面，最新安装的最靠前，未安装的保持分类与名称顺序。
+	sort.SliceStable(out, func(i, j int) bool {
+		left, right := out[i], out[j]
+		if left.Installed != right.Installed {
+			return left.Installed
+		}
+		if !left.Installed {
+			return false
+		}
+		var leftAt, rightAt time.Time
+		if left.Install != nil {
+			leftAt = left.Install.InstalledAt
+		}
+		if right.Install != nil {
+			rightAt = right.Install.InstalledAt
+		}
+		return leftAt.After(rightAt)
+	})
 	return out, nil
 }
 
@@ -1553,18 +1639,11 @@ func (s *Service) Purchase(ctx context.Context, appID, channel string) (*Purchas
 	}
 
 	if appRow.Price <= 0 {
-		order.Amount = 0
-		order.Channel = PayChannelFree
-		order.Status = OrderStatusPaid
-		order.PaidAt = &now
-		order.Remark = "免费应用开通"
-		if err := s.conn(ctx).Create(&order).Error; err != nil {
-			return nil, core.Internal(err)
-		}
+		// 免费应用直接开通即可，不生成 0 元订单，避免租户订单列表出现无意义的记录。
 		if err := s.grantToTenant(ctx, tenantID, appRow, EntitleSourcePurchase); err != nil {
 			return nil, err
 		}
-		return &PurchaseResult{Order: order, Granted: true}, nil
+		return &PurchaseResult{Granted: true}, nil
 	}
 
 	switch channel {
@@ -1618,13 +1697,44 @@ func (s *Service) Purchase(ctx context.Context, appID, channel string) (*Purchas
 // MyOrders 当前站点应用订单。
 func (s *Service) MyOrders(ctx context.Context) ([]AppOrder, error) {
 	var rows []AppOrder
-	if err := s.conn(ctx).Order("created_at desc").Find(&rows).Error; err != nil {
+	// 免费应用不再生成订单，历史遗留的 0 元订单也不在租户订单里展示。
+	if err := s.conn(ctx).Where("amount > 0").Order("created_at desc").Find(&rows).Error; err != nil {
 		return nil, core.Internal(err)
 	}
 	if rows == nil {
 		rows = []AppOrder{}
 	}
 	return rows, nil
+}
+
+// AppOrderPage 租户订单分页结果。
+type AppOrderPage struct {
+	List     []AppOrder `json:"list"`
+	Total    int64      `json:"total"`
+	Page     int        `json:"page"`
+	PageSize int        `json:"pageSize"`
+}
+
+// MyOrdersPage 租户订单分页，按创建时间倒序。
+func (s *Service) MyOrdersPage(ctx context.Context, page, pageSize int) (*AppOrderPage, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 12
+	}
+	var total int64
+	if err := s.conn(ctx).Model(&AppOrder{}).Where("amount > 0").Count(&total).Error; err != nil {
+		return nil, core.Internal(err)
+	}
+	var rows []AppOrder
+	if err := s.conn(ctx).Where("amount > 0").Order("created_at desc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&rows).Error; err != nil {
+		return nil, core.Internal(err)
+	}
+	if rows == nil {
+		rows = []AppOrder{}
+	}
+	return &AppOrderPage{List: rows, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 // AppOrderView 平台订单视图，附带站点名称。
@@ -1642,7 +1752,7 @@ type OrderQuery struct {
 
 // ListOrders 平台应用订单列表。
 func (s *Service) ListOrders(ctx context.Context, q OrderQuery) ([]AppOrderView, error) {
-	db := s.platform(ctx).Model(&AppOrder{})
+	db := s.platform(ctx).Model(&AppOrder{}).Where("amount > 0")
 	if q.Status != "" {
 		db = db.Where("status = ?", q.Status)
 	}

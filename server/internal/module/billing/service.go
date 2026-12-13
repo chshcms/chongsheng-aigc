@@ -1083,16 +1083,42 @@ func (s *Service) Authorize(ctx context.Context, in ai.MeterInput) error {
 	if cfg.AIMode == tenant.AIModeBYOK {
 		return s.holdUsage(ctx, cfg, in, true)
 	}
+	tenantID, err := tenantIDOf(ctx)
+	if err != nil {
+		return err
+	}
 	wallet, sub, err := s.ensureTenant(ctx)
 	if err != nil {
 		return err
 	}
 	if in.Quantity > 0 {
-		if s.remainingQuota(ctx, sub, in.Capability) >= in.Quantity {
+		remaining := s.remainingQuota(ctx, sub, in.Capability)
+		if remaining >= in.Quantity {
 			return s.holdUsage(ctx, cfg, in, false)
 		}
 		held := s.heldSums(ctx, "")
-		if wallet.Balance-held.inbound > 0 {
+		available := wallet.Balance - held.inbound
+		// 平台托管：套餐额度不足的部分按进件价从钱包扣，提交前先算出所需金额，
+		// 余额不足直接拦截并提示，避免生成完成后结算失败、白跑一次任务。
+		need := in.Quantity - remaining
+		if need < 0 {
+			need = 0
+		}
+		inbound := 0.0
+		if price, perr := s.findPrice(ctx, tenantID, in); perr == nil && price != nil {
+			_, inbound, _, _ = priceAmounts(price, in, need)
+			inbound = round4(inbound)
+		}
+		if inbound > 0 {
+			if available < inbound {
+				return core.AIQuota(fmt.Sprintf(
+					"钱包余额不足：本次约需 %.2f 元，当前可用 %.2f 元，请充值后重试",
+					inbound, math.Max(available, 0),
+				))
+			}
+			return s.holdUsage(ctx, cfg, in, false)
+		}
+		if available > 0 {
 			return s.holdUsage(ctx, cfg, in, false)
 		}
 		return s.quotaError(ctx, cfg, "额度不足，请充值或升级套餐后重试")

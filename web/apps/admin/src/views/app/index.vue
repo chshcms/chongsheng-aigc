@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
-import { appApi, billingApi, decorationApi, type AppOrder, type AppView } from '@cs/api-sdk'
+import { appApi, aiApi, billingApi, decorationApi, type AITask, type AppOrder, type AppView } from '@cs/api-sdk'
 import { defaultAppPageBlocks } from '@cs/page-schema'
 import { appAdminMenus } from '@/plugins'
 import MediaPicker from '@/components/MediaPicker.vue'
@@ -15,6 +15,14 @@ const orders = ref<AppOrder[]>([])
 const activeTab = ref('market')
 const keyword = ref('')
 const walletBalance = ref(0)
+// 应用列表筛选与分页：全部 / 已安装 / 未安装，前端分页避免影响其他调用方。
+const installFilter = ref<'all' | 'installed' | 'uninstalled'>('all')
+const appPage = ref(1)
+const appPageSize = ref(15)
+// 购买订单分页：由后端分页，按创建时间倒序。
+const orderPage = ref(1)
+const orderPageSize = ref(12)
+const orderTotal = ref(0)
 
 // 购买应用。
 const purchaseVisible = ref(false)
@@ -74,15 +82,99 @@ async function saveCover() {
   }
 }
 
+// AI 生成封面：填写画面描述后调用生图接口，轮询到结果即可一键填入封面。
+const aiDialog = ref(false)
+const aiPrompt = ref('')
+const aiSize = ref('1024x1024')
+const aiRunning = ref(false)
+const aiPreview = ref('')
+const aiError = ref('')
+// 每次生成递增序号，避免上一轮轮询结果覆盖新一轮。
+let aiSeq = 0
+
+function openAiCover() {
+  aiError.value = ''
+  aiPreview.value = ''
+  const name = coverApp.value?.name || '应用'
+  const theme = coverApp.value?.summary || coverApp.value?.category || ''
+  aiPrompt.value = `应用「${name}」的封面插画${theme ? `，主题：${theme}` : ''}。简洁现代的扁平插画风格，主体居中，留白充足，适合应用卡片展示，画面中不要出现文字。`
+  aiDialog.value = true
+}
+
+// 轮询生图任务，最多等 4 分钟；失败或取消直接抛出可读错误。
+async function waitImageTask(id: string): Promise<AITask> {
+  for (let i = 0; i < 120; i++) {
+    const task = await aiApi.getTask(id)
+    if (task.status === 'succeeded') return task
+    if (task.status === 'failed' || task.status === 'cancelled') {
+      throw new Error(task.errorMsg || '生成失败')
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 2000))
+  }
+  throw new Error('生成超时，请稍后在 AI 任务记录里查看结果')
+}
+
+async function generateCover() {
+  const prompt = aiPrompt.value.trim()
+  if (!prompt) {
+    ElMessage.warning('请先填写画面描述')
+    return
+  }
+  const seq = ++aiSeq
+  aiRunning.value = true
+  aiError.value = ''
+  aiPreview.value = ''
+  try {
+    const task = await aiApi.generateImage({ prompt, size: aiSize.value, scene: 'app-cover' })
+    const done = await waitImageTask(task.id)
+    if (seq !== aiSeq) return
+    const url = done.assets?.[0]?.url || ''
+    if (!url) throw new Error('生成结果里没有图片')
+    aiPreview.value = url
+  } catch (err) {
+    if (seq === aiSeq) aiError.value = err instanceof Error ? err.message : '生成失败'
+  } finally {
+    if (seq === aiSeq) aiRunning.value = false
+  }
+}
+
+function applyAiCover() {
+  if (!aiPreview.value) return
+  coverValue.value = aiPreview.value
+  aiDialog.value = false
+  ElMessage.success('已使用 AI 生成的封面')
+}
+
+// 平台托管模式下余额不足会被后端拦截，这里给出直达充值页的入口。
+const aiNeedRecharge = computed(() => /余额不足|额度不足/.test(aiError.value))
+
+function goRecharge() {
+  aiDialog.value = false
+  coverVisible.value = false
+  router.push('/billing/package')
+}
+
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  if (!kw) return market.value
-  return market.value.filter(
-    (item) =>
+  const list = market.value.filter((item) => {
+    if (installFilter.value === 'installed' && !item.installed) return false
+    if (installFilter.value === 'uninstalled' && item.installed) return false
+    if (!kw) return true
+    return (
       item.name.toLowerCase().includes(kw) ||
       item.summary.toLowerCase().includes(kw) ||
-      item.category.toLowerCase().includes(kw),
-  )
+      item.category.toLowerCase().includes(kw)
+    )
+  })
+  return list
+})
+
+// 当前页的应用卡片：筛选后数量变少时自动收敛到最后一页，避免出现空白页。
+const pagedApps = computed(() => {
+  const size = appPageSize.value
+  const maxPage = Math.max(1, Math.ceil(filtered.value.length / size))
+  const page = Math.min(appPage.value, maxPage)
+  return filtered.value.slice((page - 1) * size, page * size)
 })
 
 /** 应用清单是否声明了租户后台管理页（menus 中 admin: true）。 */
@@ -94,22 +186,47 @@ function openManage(item: AppView) {
   router.push({ name: 'TenantAppManage', params: { code: item.code } })
 }
 
+// 订单结果兼容两种返回：分页对象（新接口）或纯数组（旧服务端）。
+function applyOrders(res: { list: AppOrder[]; total: number } | AppOrder[]) {
+  if (Array.isArray(res)) {
+    orders.value = res
+    orderTotal.value = res.length
+    return
+  }
+  orders.value = res.list || []
+  orderTotal.value = res.total || 0
+}
+
 async function load() {
   loading.value = true
   try {
-    const [marketList, orderList, summary] = await Promise.all([
+    const [marketList, orderPageData, summary] = await Promise.all([
       appApi.market(),
-      appApi.myOrders(),
+      appApi.myOrdersPage({ page: orderPage.value, pageSize: orderPageSize.value }),
       billingApi.summary().catch(() => null),
     ])
     market.value = marketList
-    orders.value = orderList
+    applyOrders(orderPageData)
     walletBalance.value = summary?.wallet?.balance || 0
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '加载失败')
   } finally {
     loading.value = false
   }
+}
+
+// 只刷新订单页，避免翻页时重新拉整个应用市场。
+async function reloadOrders() {
+  try {
+    applyOrders(await appApi.myOrdersPage({ page: orderPage.value, pageSize: orderPageSize.value }))
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '订单加载失败')
+  }
+}
+
+function changeOrderPageSize() {
+  orderPage.value = 1
+  void reloadOrders()
 }
 
 function openConfig(row: AppView) {
@@ -243,16 +360,29 @@ onMounted(load)
         <h2>应用市场</h2>
         <p class="sub">安装官方应用并配置参数；已安装应用点击图标即可设置封面，启用后可在站点前台使用。</p>
       </div>
-      <el-input v-if="activeTab === 'market'" v-model="keyword" placeholder="搜索应用" clearable class="search" />
     </div>
 
     <el-tabs v-model="activeTab">
       <el-tab-pane label="全部应用" name="market">
+        <div class="filter-row">
+          <el-radio-group v-model="installFilter" size="small" @change="appPage = 1">
+            <el-radio-button value="all">全部</el-radio-button>
+            <el-radio-button value="installed">已安装</el-radio-button>
+            <el-radio-button value="uninstalled">未安装</el-radio-button>
+          </el-radio-group>
+          <el-input
+            v-model="keyword"
+            placeholder="搜索应用"
+            clearable
+            class="search"
+            @input="appPage = 1"
+          />
+        </div>
         <el-skeleton v-if="loading" :rows="4" animated />
         <template v-else>
-          <div v-if="!filtered.length" class="empty">暂无上架应用。</div>
+          <div v-if="!filtered.length" class="empty">暂无符合条件的应用。</div>
           <div class="grid">
-            <article v-for="item in filtered" :key="item.id" class="card">
+            <article v-for="item in pagedApps" :key="item.id" class="card">
               <div class="card-head">
                 <div
                   class="icon"
@@ -326,10 +456,20 @@ onMounted(load)
               </div>
             </article>
           </div>
+          <div v-if="filtered.length > appPageSize" class="pager">
+            <el-pagination
+              v-model:current-page="appPage"
+              v-model:page-size="appPageSize"
+              :total="filtered.length"
+              :page-sizes="[15, 30, 45, 60]"
+              layout="total, sizes, prev, pager, next"
+              background
+            />
+          </div>
         </template>
       </el-tab-pane>
 
-      <el-tab-pane :label="`购买订单（${orders.length}）`" name="orders">
+      <el-tab-pane :label="`购买订单（${orderTotal}）`" name="orders">
         <el-table :data="orders" size="small" empty-text="暂无应用订单">
           <el-table-column prop="orderNo" label="订单号" min-width="190" />
           <el-table-column prop="appName" label="应用" width="140" />
@@ -348,6 +488,18 @@ onMounted(load)
           </el-table-column>
           <el-table-column prop="createdAt" label="下单时间" width="180" />
         </el-table>
+        <div v-if="orderTotal > orderPageSize" class="pager">
+          <el-pagination
+            v-model:current-page="orderPage"
+            v-model:page-size="orderPageSize"
+            :total="orderTotal"
+            :page-sizes="[12, 24, 48, 96]"
+            layout="total, sizes, prev, pager, next"
+            background
+            @current-change="reloadOrders"
+            @size-change="changeOrderPageSize"
+          />
+        </div>
       </el-tab-pane>
     </el-tabs>
 
@@ -407,9 +559,48 @@ onMounted(load)
       <p class="dialog-desc">支持 JPG、PNG、WebP、GIF，点击图片可放大查看；留空保存则恢复平台默认封面。</p>
       <p v-if="coverInherited && coverValue === (coverApp?.cover || '')" class="dialog-desc">当前展示的是平台默认封面，替换后将以本租户封面优先展示。</p>
       <MediaPicker v-model="coverValue" kind="image" :show-fit="false" preview-width="100%" preview-aspect="1 / 1" />
+      <div class="cover-ai">
+        <el-button size="small" @click="openAiCover">AI 生成</el-button>
+      </div>
       <template #footer>
         <el-button @click="coverVisible = false">取消</el-button>
         <el-button type="primary" :loading="coverSaving" @click="saveCover">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="aiDialog" title="AI 生成应用封面" width="560px" append-to-body>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="画面描述">
+          <el-input
+            v-model="aiPrompt"
+            type="textarea"
+            :rows="4"
+            maxlength="500"
+            show-word-limit
+            placeholder="描述画面主体、风格与构图，例如：电商工具应用封面，蓝紫渐变背景，扁平插画风格"
+          />
+        </el-form-item>
+        <el-form-item label="画面比例">
+          <el-radio-group v-model="aiSize">
+            <el-radio-button value="1024x1024">1:1 方形</el-radio-button>
+            <el-radio-button value="1536x864">16:9 横版</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <div class="ai-cover-preview">
+        <img v-if="aiPreview" :src="aiPreview" alt="" />
+        <div v-else class="ai-cover-empty">
+          {{ aiRunning ? '正在生成，通常需要几十秒…' : '生成结果会显示在这里' }}
+        </div>
+      </div>
+      <p v-if="aiError" class="ai-cover-error">{{ aiError }}</p>
+      <template #footer>
+        <el-button v-if="aiNeedRecharge" type="warning" plain @click="goRecharge">去充值</el-button>
+        <el-button @click="aiDialog = false">取消</el-button>
+        <el-button :disabled="!aiPreview" @click="applyAiCover">使用这张</el-button>
+        <el-button type="primary" :loading="aiRunning" @click="generateCover">
+          {{ aiPreview ? '重新生成' : '开始生成' }}
+        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -525,6 +716,47 @@ onMounted(load)
   padding: 40px;
   text-align: center;
   color: var(--el-text-color-secondary);
+}
+.filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.cover-ai {
+  margin-top: 8px;
+}
+.ai-cover-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  border: 1px dashed var(--el-border-color);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--el-fill-color-lighter);
+}
+.ai-cover-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.ai-cover-empty {
+  padding: 24px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.ai-cover-error {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--el-color-danger);
 }
 .dialog-desc {
   margin: 0 0 12px;

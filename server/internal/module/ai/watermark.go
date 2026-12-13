@@ -85,9 +85,8 @@ func (s *Service) watermarkFor(ctx context.Context, task GenerationTask) waterma
 	text = strings.ReplaceAll(text, "{site}", row.Name)
 	text = strings.ReplaceAll(text, "{date}", nowUTC().Format("2006-01-02"))
 	decision.text = text
-	// 非 C 端用户（后台/管理员）生成的图片一律显示水印。
+	// 后台（平台与租户管理员）自己生成的图片不叠加显式水印，仅保留隐式标识。
 	if task.UserType != "end_user" || task.UserID == "" {
-		decision.showExplicit = true
 		return decision
 	}
 	member := s.isClientMember(ctx, tc.ID, task.UserID)

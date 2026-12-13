@@ -25,7 +25,8 @@ const apps = ref<MarketApp[]>([])
 const categories = ref<MarketCategory[]>([])
 const activeCategory = ref('')
 const keyword = ref('')
-const sort = ref('hot')
+// 默认按最新排序：新上架的应用优先展示。
+const sort = ref('new')
 const page = ref(1)
 const total = ref(0)
 const shelfCount = ref(0)
@@ -487,6 +488,16 @@ function editionOriginalPrice(app: MarketApp | null, edition: MarketEdition): nu
     : Number(app.original_price || 0)
 }
 
+// 免费版本不走下单流程：直接安装授权版 / 下载源码包，确认订单里也不展示免费版本。
+function isPaidEdition(app: MarketApp | null, edition: MarketEdition): boolean {
+  return editionPrice(app, edition) > 0
+}
+
+function hasPaidEdition(app: MarketApp | null): boolean {
+  if (!app) return false
+  return Number(app.price || 0) > 0 || (Boolean(app.source_enabled) && Number(app.source_price || 0) > 0)
+}
+
 function ensureLogin(): boolean {
   if (!marketUser.value) {
     openAuth()
@@ -499,6 +510,11 @@ function ensureLogin(): boolean {
 async function openOrder(app: MarketApp | null, edition: MarketEdition = 'license') {
   if (!app) return
   if (!ensureLogin()) return
+  // 免费版本无需下单：自动切到付费版本，两个版本都免费时不弹确认订单。
+  if (!isPaidEdition(app, edition)) {
+    edition = isPaidEdition(app, 'license') ? 'license' : 'source'
+    if (!isPaidEdition(app, edition)) return
+  }
   orderDialog.app = app
   orderDialog.edition = edition
   orderDialog.agree = false
@@ -1171,29 +1187,29 @@ onBeforeUnmount(() => {
             领取试用
           </el-button>
           <el-button :disabled="installing" @click="viewLicense(detailDialog.app)">查看授权码</el-button>
-          <el-button :loading="installing" :disabled="installing" @click="installNow(detailDialog.app)">
-            {{ installing ? '安装中…' : '安装并获取授权码' }}
+          <el-button type="primary" :loading="installing" :disabled="installing" @click="installNow(detailDialog.app)">
+            {{ installing ? '安装中…' : '安装授权版' }}
           </el-button>
-          <el-button v-if="detailDialog.app.source_enabled" :disabled="installing" @click="downloadSource(detailDialog.app)">
+          <el-button
+            v-if="detailDialog.app.source_enabled"
+            type="primary"
+            :disabled="installing"
+            @click="downloadSource(detailDialog.app)"
+          >
             下载源码包
           </el-button>
         </div>
 
-        <div class="detail-footer">
+        <div v-if="hasPaidEdition(detailDialog.app)" class="detail-footer">
           <div class="buy-actions">
-            <el-button v-if="detailDialog.app.source_enabled" @click="openOrder(detailDialog.app, 'source')">
-              {{
-                Number(detailDialog.app.source_price || 0) > 0
-                  ? `购买源码版 ${money(detailDialog.app.source_price)}`
-                  : '免费获取源码版'
-              }}
+            <el-button
+              v-if="detailDialog.app.source_enabled && Number(detailDialog.app.source_price || 0) > 0"
+              @click="openOrder(detailDialog.app, 'source')"
+            >
+              购买源码版 {{ money(detailDialog.app.source_price) }}
             </el-button>
-            <el-button type="primary" @click="openOrder(detailDialog.app, 'license')">
-              {{
-                detailDialog.app.price > 0
-                  ? `购买授权版 ${money(detailDialog.app.price)}`
-                  : '免费领取授权版'
-              }}
+            <el-button v-if="Number(detailDialog.app.price || 0) > 0" type="primary" @click="openOrder(detailDialog.app, 'license')">
+              购买授权版 {{ money(detailDialog.app.price) }}
             </el-button>
           </div>
         </div>
@@ -1224,7 +1240,7 @@ onBeforeUnmount(() => {
         </div>
 
         <el-radio-group
-          v-if="orderDialog.app.source_enabled"
+          v-if="orderDialog.app.source_enabled && isPaidEdition(orderDialog.app, 'license') && isPaidEdition(orderDialog.app, 'source')"
           v-model="orderDialog.edition"
           class="edition-group"
           :disabled="Boolean(orderDialog.pay)"
