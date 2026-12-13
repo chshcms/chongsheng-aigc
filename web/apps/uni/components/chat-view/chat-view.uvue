@@ -1090,6 +1090,8 @@ export default {
 }
 
 .welcome {
+  max-width: 90%;
+  margin: 0 auto;
   margin-top: 80rpx;
   padding: 44rpx;
   border-radius: 32rpx;
