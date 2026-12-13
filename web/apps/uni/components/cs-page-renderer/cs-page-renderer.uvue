@@ -149,6 +149,10 @@
         </view>
 
         <text v-if="appsLoaded && appItemsOf(n).length == 0" class="muted">{{ tr('暂无已启用的应用') }}</text>
+        <!-- 上拉自动追加下一页，点击也可手动加载 -->
+        <view v-if="appsLoaded && appHasMore(n)" class="list-more" @click="loadMoreApps(n)">
+          <text class="list-more-text">{{ tr('上拉加载更多') }}</text>
+        </view>
       </view>
 
       <!-- 作品瀑布流 -->
@@ -849,6 +853,8 @@ export default {
       appsLoaded: false,
       // 应用列表请求进行中，避免重复调用 site/apps。
       appsLoading: false,
+      // 应用列表已展示数量：0 表示只展示第一页，触底后按页追加。
+      appsShown: 0,
       narrow: false,
       // 底部安全区同步取值：首帧就带上，避免挂载后再赋值导致底部导航高度跳变。
       safeBottom: getSafeAreaBottom(),
@@ -1459,6 +1465,28 @@ export default {
       if (isNaN(size)) return 8
       return Math.min(Math.max(size, 1), 60)
     },
+    // 已展示的应用数量：0 表示首屏只展示一页，触底后按页累加。
+    appVisibleSize(block: any): number {
+      if (this.appsShown > 0) return this.appsShown
+      return this.appPageSize(block)
+    },
+    // 是否还有未展示的应用：手动配置的应用不分页。
+    appHasMore(block: any): boolean {
+      if (this.str(block, 'source') == 'manual') return false
+      return this.apps.length > this.appVisibleSize(block)
+    },
+    loadMoreApps(block: any) {
+      if (!this.appHasMore(block)) return
+      this.appsShown = this.appVisibleSize(block) + this.appPageSize(block)
+    },
+    // 页面上的第一个应用列表区块：触底加载时按它的每页数量追加。
+    firstAppsBlock(): any {
+      for (var i = 0; i < this.blocks.length; i++) {
+        const b = this.blocks[i]
+        if (b != null && b.type == 'apps') return b
+      }
+      return null
+    },
     // 应用数据：手动指定优先，否则用已上架应用。
     appItemsOf(block: any): any[] {
       const out: any[] = []
@@ -1479,7 +1507,7 @@ export default {
         }
         return out
       }
-      const size = this.appPageSize(block)
+      const size = this.appVisibleSize(block)
       for (var j = 0; j < this.apps.length && j < size; j++) {
         const a = this.apps[j]
         const group = a.group != null ? '' + a.group : ''
@@ -1586,6 +1614,8 @@ export default {
           })
         }
         this.apps = out
+        // 重新拉取后回到第一页，避免沿用上一次的已展示数量。
+        this.appsShown = 0
       } catch (e) {
         this.apps = [] as any[]
       } finally {
@@ -1828,10 +1858,13 @@ export default {
       this.autoLoadMore()
       // #endif
     },
-    // 触底加载下一页：作品列表与我的资产各自按分页状态判断。
+    // 触底加载下一页：作品列表、我的资产与应用列表各自按分页状态判断。
     autoLoadMore() {
       // 已卸载的旧实例不再响应其它页面的触底事件。
       if (!this.alive) return
+      // 应用列表是公开数据，未登录也支持上拉加载更多。
+      const appsBlock = this.firstAppsBlock()
+      if (appsBlock != null && this.appHasMore(appsBlock)) this.loadMoreApps(appsBlock)
       if (!this.isLoggedIn()) return
       if (this.worksHasMore && !this.worksLoadingMore) this.loadMoreWorks()
       if (this.assetsHasMore && !this.assetsLoadingMore) this.loadMoreAssets()

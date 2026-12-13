@@ -153,6 +153,8 @@ onBeforeUnmount(() => {
     clearInterval(clockTimer)
     clockTimer = null
   }
+  appsObserver?.disconnect()
+  appsObserver = null
   document.removeEventListener('scroll', updateScrolled, true)
   window.removeEventListener('resize', updateScrolled)
 })
@@ -729,8 +731,13 @@ interface AppCard {
   group?: string
 }
 
-function appItems(): AppCard[] {
-  const pageSize = Math.min(Math.max(Number(s('pageSize')) || 8, 1), 60)
+// 每页数量：装修里配置的每页应用数，超出部分按页追加。
+function appPageSize(): number {
+  return Math.min(Math.max(Number(s('pageSize')) || 8, 1), 60)
+}
+
+// 完整应用数据源：手动指定用配置项，自动获取用站点已启用应用，装修态用示例占位。
+function appSource(): AppCard[] {
   if (s('source') === 'manual') {
     const manual = items('items')
       .map((item) => ({
@@ -764,9 +771,8 @@ function appItems(): AppCard[] {
         }
       })
       .filter((app) => app.name)
-      .slice(0, pageSize)
   }
-  const count = pageSize
+  const count = appPageSize()
   // 装修态按示例分组轮换，便于直接看到分组标题与组间距。
   const sampleGroups = ['AI 创作', '效率工具', '音频处理']
   return Array.from({ length: count }, (_, index) => ({
@@ -775,6 +781,56 @@ function appItems(): AppCard[] {
     group: sampleGroups[index % sampleGroups.length],
   }))
 }
+
+// 应用列表分页：先渲染每页数量，滚动到底部继续追加，避免一次渲染全部应用。
+const appShown = ref(0)
+const appsMoreEl = ref<HTMLElement | null>(null)
+let appsObserver: IntersectionObserver | null = null
+
+function appItems(): AppCard[] {
+  const all = appSource()
+  // 手动配置的应用数量由运营自己控制，不做分页截断。
+  if (s('source') === 'manual' && all.length) return all
+  return all.slice(0, appShown.value > 0 ? appShown.value : appPageSize())
+}
+
+function appHasMore(): boolean {
+  return appSource().length > appItems().length
+}
+
+// 每次追加一页；哨兵按钮进入视口时由观察器自动触发，点击则作为兜底。
+function loadMoreApps() {
+  if (!appHasMore()) return
+  appShown.value = appItems().length + appPageSize()
+}
+
+function syncAppsObserver() {
+  appsObserver?.disconnect()
+  appsObserver = null
+  const el = appsMoreEl.value
+  if (!el || props.editing || !appHasMore() || typeof IntersectionObserver === 'undefined') return
+  appsObserver = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMoreApps()
+    },
+    // 提前一屏开始加载，缩短滚动到列表底部时的等待。
+    { rootMargin: '0px 0px 200px 0px' },
+  )
+  appsObserver.observe(el)
+}
+
+// 切换区块或应用数量变化时回到第一页，避免沿用上一次已加载的数量。
+watch(
+  () => `${props.block?.id || ''}|${props.block?.type || ''}|${appSource().length}`,
+  () => {
+    appShown.value = 0
+  },
+)
+watch(
+  () => `${props.block?.type || ''}|${appHasMore()}|${appItems().length}`,
+  syncAppsObserver,
+  { flush: 'post' },
+)
 
 // 按分组展示：按应用分类聚合，保持配置顺序。
 function appGroups(): Array<{ name: string; items: AppCard[] }> {
@@ -1165,6 +1221,11 @@ function clock() {
           <p :style="es('cardDesc')">{{ app.summary }}</p>
         </div>
       </div>
+
+      <!-- 触底自动追加下一页，按钮同时作为手动兜底 -->
+      <button v-if="appHasMore()" ref="appsMoreEl" type="button" class="pv-apps-more" @click="loadMoreApps">
+        加载更多
+      </button>
 
       <p v-if="editing" class="pv-muted pv-apps__hint">发布后自动获取站点已启用的应用，并按每页数量展示。</p>
     </div>
@@ -3445,6 +3506,25 @@ input.pv-ai__input:focus {
 .pv-apps__hint {
   margin: 10px 0 0;
   font-size: 11px;
+}
+
+/* 应用列表加载更多：触底自动加载时的兜底按钮，与列表同宽居中 */
+.pv-apps-more {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  padding: 9px 16px;
+  border: 1px solid var(--site-line, rgba(120, 130, 150, 0.28));
+  border-radius: 10px;
+  background: var(--site-surface-soft, rgba(255, 255, 255, 0.7));
+  color: var(--site-muted, #6b7280);
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.pv-apps-more:hover {
+  color: var(--site-brand, #2f6bff);
+  border-color: var(--site-brand, #2f6bff);
 }
 
 /* 个人信息：居中大头像 / 左侧卡片 / 封面大图 / 极简一行 */

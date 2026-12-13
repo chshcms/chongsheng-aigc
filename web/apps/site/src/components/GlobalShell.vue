@@ -49,6 +49,27 @@ const narrow = ref(false)
 let narrowMql: MediaQueryList | null = null
 let narrowMqlHandler: ((event: MediaQueryListEvent) => void) | null = null
 
+// 小屏隐藏了侧边栏，用浮动菜单按钮 + 抽屉补回导航入口。
+const drawerOpen = ref(false)
+
+function openDrawer() {
+  drawerOpen.value = true
+}
+
+function closeDrawer() {
+  drawerOpen.value = false
+}
+
+function onDrawerNavigate(link: string, mode?: 'page' | 'modal') {
+  drawerOpen.value = false
+  go(link, mode)
+}
+
+// 回到宽屏后抽屉失去意义，直接关闭避免残留遮罩。
+watch(narrow, (value) => {
+  if (!value) drawerOpen.value = false
+})
+
 onMounted(() => {
   if (typeof window === 'undefined' || !window.matchMedia) return
   sidebarMql = window.matchMedia(SIDEBAR_AUTO_COLLAPSE_QUERY)
@@ -304,6 +325,28 @@ watch(siteTerminal, () => {
       :localize="transText"
       @navigate="go"
     />
+
+    <!-- 小屏导航入口：浮动菜单按钮 + 左侧抽屉侧边栏 -->
+    <template v-if="narrow && sidebars.length">
+      <button class="g-shell__fab" type="button" :aria-label="locale === 'en' ? 'Menu' : '菜单'" @click="openDrawer">
+        <span class="g-shell__fab-line" />
+        <span class="g-shell__fab-line" />
+        <span class="g-shell__fab-line" />
+      </button>
+      <div v-if="drawerOpen" class="g-shell__mask" @click="closeDrawer" />
+      <aside class="g-shell__drawer" :class="{ 'is-open': drawerOpen }">
+        <DecoBlockView
+          v-for="block in sidebars"
+          :key="block.type"
+          :block="block"
+          :current-path="route.path"
+          :locale="locale"
+          :localize="transText"
+          :collapsed="false"
+          @navigate="onDrawerNavigate"
+        />
+      </aside>
+    </template>
   </div>
 </template>
 
@@ -335,5 +378,70 @@ watch(siteTerminal, () => {
   width: 100%;
   margin-left: auto;
   margin-right: auto;
+}
+
+/* 小屏浮动菜单按钮：放在右下角，避免压住导航栏 logo 与搜索 */
+.g-shell__fab {
+  position: fixed;
+  right: 18px;
+  bottom: 22px;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: 48px;
+  height: 48px;
+  padding: 0 13px;
+  border: 1px solid var(--site-line, rgba(120, 130, 150, 0.28));
+  border-radius: 50%;
+  background: var(--site-bg, #fff);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  cursor: pointer;
+}
+
+.g-shell__fab-line {
+  display: block;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--site-ink, #1f2430);
+}
+
+.g-shell__mask {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+/* 抽屉内的侧边栏改由容器定位，宽度取配置宽度 */
+.g-shell__drawer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 81;
+  display: flex;
+  max-width: 82vw;
+  overflow-y: auto;
+  background: var(--site-bg, #fff);
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.24);
+  transform: translateX(-100%);
+  visibility: hidden;
+  transition: transform 0.22s ease, visibility 0.22s ease;
+}
+
+.g-shell__drawer.is-open {
+  transform: translateX(0);
+  visibility: visible;
+}
+
+.g-shell__drawer :deep(.pv--sidebar-fixed) {
+  position: relative;
+  top: auto;
+  bottom: auto;
+  left: auto;
+  z-index: auto;
+  height: 100%;
 }
 </style>
