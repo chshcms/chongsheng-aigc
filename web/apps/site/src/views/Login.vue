@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { setToken } from '@cs/shared'
+import { setRefreshToken, setToken } from '@cs/shared'
 import { clientAuthApi } from '@cs/api-sdk'
 import { siteState } from '../utils/site'
 import { t } from '../utils/i18n'
@@ -95,6 +95,8 @@ async function submitLogin() {
   try {
     const res = await clientAuthApi.login({ ...loginForm })
     setToken(res.accessToken)
+    // 保存刷新令牌，access token 过期后可静默续期，最长 14 天免登录。
+    setRefreshToken(res.refreshToken || '')
     ElMessage.success(t('login.msgSuccess'))
     const redirect = (route.query.redirect as string) || '/'
     router.push(redirect)
@@ -134,6 +136,8 @@ async function submitRegister() {
       inviteCode: inviteCode.value || undefined,
     })
     setToken(res.accessToken)
+    // 保存刷新令牌，access token 过期后可静默续期，最长 14 天免登录。
+    setRefreshToken(res.refreshToken || '')
     try {
       localStorage.removeItem(INVITE_STORAGE_KEY)
     } catch {

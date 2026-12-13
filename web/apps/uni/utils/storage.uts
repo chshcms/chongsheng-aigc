@@ -31,6 +31,28 @@ export function setToken(token: string) {
   writeString(STORAGE_TOKEN, token)
 }
 
+export function setRefreshToken(token: string) {
+  if (token == '') return
+  writeString(STORAGE_REFRESH, token)
+}
+
+// access token 最近一次签发 / 续期时间：超过 90 分钟就主动静默换新。
+const STORAGE_RENEW = 'cs:uni:renewed-at'
+const RENEW_AFTER_MS = 90 * 60 * 1000
+
+export function markTokenRenewed() {
+  writeString(STORAGE_RENEW, '' + Date.now())
+}
+
+/** 到续期窗口（或老登录态没有记录）时返回 true。 */
+export function tokenRenewDue(): boolean {
+  const raw = readString(STORAGE_RENEW)
+  if (raw == '') return true
+  const last = parseInt(raw)
+  if (isNaN(last) || last <= 0) return true
+  return Date.now() - last >= RENEW_AFTER_MS
+}
+
 export function getRefreshToken(): string {
   return readString(STORAGE_REFRESH)
 }
@@ -48,6 +70,7 @@ export function getStoredUser(): any {
 export function saveAuth(token: string, refreshToken: string, user: any) {
   writeString(STORAGE_TOKEN, token)
   writeString(STORAGE_REFRESH, refreshToken)
+  markTokenRenewed()
   if (user != null) {
     try {
       writeString(STORAGE_USER, JSON.stringify(user))
@@ -72,6 +95,7 @@ export function clearAuth() {
   removeKey(STORAGE_TOKEN)
   removeKey(STORAGE_REFRESH)
   removeKey(STORAGE_USER)
+  removeKey(STORAGE_RENEW)
   // 登出后同样通知页面清空登录态数据。
   emitAuthChanged()
 }

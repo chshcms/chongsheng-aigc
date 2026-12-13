@@ -1,5 +1,16 @@
 import axios, { type AxiosRequestConfig } from 'axios'
-import { clearAuth, getSiteCode, getTenantCode, getToken, isPlatform, isSite, portalAudience } from '@cs/shared'
+import {
+  clearAuth,
+  getRefreshToken,
+  getSiteCode,
+  getTenantCode,
+  getToken,
+  isPlatform,
+  isSite,
+  portalAudience,
+  setRefreshToken,
+  setToken,
+} from '@cs/shared'
 import type { ApiResponse } from './types'
 
 export class ApiError extends Error {
@@ -51,7 +62,55 @@ http.interceptors.request.use((config) => {
   return config
 })
 
-export async function request<T>(config: AxiosRequestConfig): Promise<T> {
+// 静默续期：并发请求同时 401 时只发一次刷新请求，成功后各自重放。
+let refreshPromise: Promise<string> | null = null
+
+async function refreshAccessToken(): Promise<string> {
+  const refreshToken = getRefreshToken()
+  if (!refreshToken) throw new ApiError(401, '缺少刷新令牌')
+  // 直接走 axios 实例绕开 request()，避免续期本身失败时递归触发登出。
+  // 端点按终端区分：站点 /client，租户后台 /admin，平台后台 /platform。
+  const res = await http.post<ApiResponse<{ accessToken: string; refreshToken?: string }>>(
+    `/${portalAudience}/auth/refresh`,
+    { refreshToken },
+  )
+  const body = res.data
+  if (body.code !== 0 || !body.data?.accessToken) {
+    throw new ApiError(body.code ?? 90000, body.message || '登录已过期，请重新登录')
+  }
+  setToken(body.data.accessToken)
+  if (body.data.refreshToken) setRefreshToken(body.data.refreshToken)
+  return body.data.accessToken
+}
+
+interface RetriableConfig extends AxiosRequestConfig {
+  /** 已续期并重放过，避免无限重试。 */
+  authRetried?: boolean
+}
+
+async function renewAndRetry<T>(config: RetriableConfig, usedToken: string): Promise<T | null> {
+  if (config.authRetried) return null
+  try {
+    if (!refreshPromise) {
+      const pending = refreshAccessToken()
+      refreshPromise = pending
+      void pending.finally(() => {
+        if (refreshPromise === pending) refreshPromise = null
+      }).catch(() => undefined)
+    }
+    await refreshPromise
+  } catch {
+    // 其他标签页可能刚续期成功并轮换了令牌，这里直接用新令牌重放即可。
+    if (getToken() && getToken() !== usedToken) {
+      return request<T>({ ...config, authRetried: true })
+    }
+    return null
+  }
+  return request<T>({ ...config, authRetried: true })
+}
+
+export async function request<T>(config: RetriableConfig): Promise<T> {
+  const usedToken = getToken()
   try {
     const res = await http.request<ApiResponse<T>>(config)
     const body = res.data
@@ -66,6 +125,9 @@ export async function request<T>(config: AxiosRequestConfig): Promise<T> {
     if (axios.isAxiosError(err)) {
       const body = err.response?.data as ApiResponse<unknown> | undefined
       if (err.response?.status === 401) {
+        // 先用刷新令牌静默续期并重放一次，续期不了才清理登录态跳登录页。
+        const renewed = await renewAndRetry<T>(config, usedToken)
+        if (renewed !== null) return renewed
         clearAuth()
         unauthorizedHandler?.()
       }

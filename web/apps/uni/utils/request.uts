@@ -1,5 +1,14 @@
 import { API_BASE, TERMINAL } from './config.uts'
-import { getToken, getRefreshToken, clearAuth, getSiteCode } from './storage.uts'
+import {
+  getToken,
+  getRefreshToken,
+  clearAuth,
+  getSiteCode,
+  setToken,
+  setRefreshToken,
+  markTokenRenewed,
+  tokenRenewDue,
+} from './storage.uts'
 import { isEmbedPreview } from './preview.uts'
 import { notifyHostLoginRequired } from './host.uts'
 
@@ -89,8 +98,70 @@ function baseHeader(): any {
   }
 }
 
+// access token 只有 2 小时，靠刷新令牌静默续期，避免到点被踢回登录页。
+const renewState: any = { pending: null }
+
+/** 用刷新令牌换新 access token；并发请求共用同一次续期。 */
+function renewToken(): Promise<boolean> {
+  if (renewState.pending != null) return renewState.pending
+  const pending = new Promise<boolean>((resolve) => {
+    const refresh = getRefreshToken()
+    if (refresh == '') {
+      resolve(false)
+      return
+    }
+    uni.request({
+      url: API_BASE + '/client/auth/refresh',
+      method: 'POST',
+      data: { refreshToken: refresh },
+      timeout: 15000,
+      header: baseHeader(),
+      success: (res: any) => {
+        const body: any = res.data
+        if (res.statusCode != 200 || body == null || body.code != 0 || body.data == null) {
+          resolve(false)
+          return
+        }
+        const next: string = body.data.accessToken != null ? '' + body.data.accessToken : ''
+        if (next == '') {
+          resolve(false)
+          return
+        }
+        setToken(next)
+        const rotated: string = body.data.refreshToken != null ? '' + body.data.refreshToken : ''
+        if (rotated != '') setRefreshToken(rotated)
+        markTokenRenewed()
+        resolve(true)
+      },
+      fail: (_err: any) => {
+        resolve(false)
+      },
+    })
+  })
+  renewState.pending = pending
+  pending.then((_ok: boolean) => {
+    renewState.pending = null
+  })
+  return pending
+}
+
+/** 进入续期窗口时先换新令牌；失败不阻断请求，后续 401 再走登录引导。 */
+function ensureFreshToken(): Promise<boolean> {
+  if (!tokenRenewDue()) {
+    return new Promise<boolean>((resolve) => {
+      resolve(true)
+    })
+  }
+  return renewToken()
+}
+
 // 统一请求：失败时抛出 Error，401 清理登录态。
 export function request(method: string, path: string, data: any, timeout: number): Promise<any> {
+  // 先确保令牌新鲜，再真正发请求。
+  return ensureFreshToken().then((_ready: boolean) => doRequest(method, path, data, timeout, true))
+}
+
+function doRequest(method: string, path: string, data: any, timeout: number, canRenew: boolean): Promise<any> {
   return new Promise<any>((resolve, reject) => {
     const options: any = {
       url: API_BASE + path,
@@ -100,6 +171,20 @@ export function request(method: string, path: string, data: any, timeout: number
       success: (res: any) => {
         const status: number = res.statusCode
         if (status == 401) {
+          // 先续期再重放一次，续期不了才清理登录态并引导登录。
+          if (canRenew) {
+            renewToken().then((ok: boolean) => {
+              if (!ok) {
+                handleUnauthorized()
+                reject(new Error('登录状态已失效，请重新登录'))
+                return
+              }
+              doRequest(method, path, data, timeout, false)
+                .then((value: any) => resolve(value))
+                .catch((err2: any) => reject(err2))
+            })
+            return
+          }
           handleUnauthorized()
           reject(new Error('登录状态已失效，请重新登录'))
           return
@@ -167,7 +252,7 @@ export function del(path: string): Promise<any> {
 // 文本 / SSE 响应：返回原始文本，兼容 uni 直接解析成字符串或对象。
 export function postText(path: string, data: any, timeout: number): any {
   const holder: any = { task: null, stopped: false }
-  holder.promise = new Promise<any>((resolve, reject) => {
+  holder.promise = ensureFreshToken().then((_ready: boolean) => new Promise<any>((resolve, reject) => {
     const options: any = {
       url: API_BASE + path,
       method: 'POST',
@@ -211,12 +296,16 @@ export function postText(path: string, data: any, timeout: number): any {
       },
     }
     holder.task = uni.request(options)
-  })
+  }))
   return holder
 }
 
 // 上传文件（头像、语音识别等），multipart/form-data。
 export function upload(path: string, filePath: string, formData: any): Promise<any> {
+  return ensureFreshToken().then((_ready: boolean) => doUpload(path, filePath, formData, true))
+}
+
+function doUpload(path: string, filePath: string, formData: any, canRenew: boolean): Promise<any> {
   return new Promise<any>((resolve, reject) => {
     const options: any = {
       url: API_BASE + path,
@@ -232,6 +321,19 @@ export function upload(path: string, filePath: string, formData: any): Promise<a
       success: (res: any) => {
         const status: number = res.statusCode
         if (status == 401) {
+          if (canRenew) {
+            renewToken().then((ok: boolean) => {
+              if (!ok) {
+                handleUnauthorized()
+                reject(new Error('登录状态已失效，请重新登录'))
+                return
+              }
+              doUpload(path, filePath, formData, false)
+                .then((value: any) => resolve(value))
+                .catch((err2: any) => reject(err2))
+            })
+            return
+          }
           handleUnauthorized()
           reject(new Error('登录状态已失效，请重新登录'))
           return
@@ -381,7 +483,7 @@ export function streamSse(path: string, data: any, timeout: number, onFrame: any
     if (holder.task != null) holder.task.abort()
     // #endif
   }
-  const promise = new Promise<SseResult>((resolve, reject) => {
+  const promise = ensureFreshToken().then((_ready: boolean) => new Promise<SseResult>((resolve, reject) => {
     // #ifdef H5
     const controller: any = new AbortController()
     holder.controller = controller
@@ -637,7 +739,7 @@ export function streamSse(path: string, data: any, timeout: number, onFrame: any
       }
     })
     // #endif
-  })
+  }))
   holder.promise = promise
   return { promise: promise, stop: stop }
 }

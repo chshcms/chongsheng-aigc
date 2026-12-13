@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { authApi, type LoginPayload, type LoginResult, type TenantInfo, type UserInfo } from '@cs/api-sdk'
-import { clearToken, getToken, setToken } from '@cs/shared'
+import { clearAuth, getToken, setRefreshToken, setToken } from '@cs/shared'
 
 export const useUserStore = defineStore('user', {
   state: () => ({
@@ -16,6 +16,8 @@ export const useUserStore = defineStore('user', {
     async login(payload: LoginPayload): Promise<LoginResult> {
       const result = await authApi.login(payload)
       setToken(result.accessToken)
+      // 保存刷新令牌，access token 过期后可静默续期，最长 14 天免登录。
+      setRefreshToken(result.refreshToken || '')
       this.user = result.user
       this.tenant = result.tenant ?? null
       this.loaded = true
@@ -40,7 +42,7 @@ export const useUserStore = defineStore('user', {
       this.reset()
     },
     reset(): void {
-      clearToken()
+      clearAuth()
       this.user = null
       this.tenant = null
       this.loaded = false
