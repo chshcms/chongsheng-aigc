@@ -43,8 +43,10 @@ export interface CommercialSummary {
 }
 
 export const commercialApi = {
-  status() {
-    return request<CommercialStatus>({ url: '/platform/commercial/status' })
+  // domain：当前访问域名，本地授权未绑域名时由后端据此向市场核对域名授权状态。
+  status(domain?: string) {
+    const query = domain ? `?domain=${encodeURIComponent(domain)}` : ''
+    return request<CommercialStatus>({ url: `/platform/commercial/status${query}` })
   },
   licenses() {
     return request<{ list: CommercialLicense[] }>({ url: '/platform/commercial/licenses' })

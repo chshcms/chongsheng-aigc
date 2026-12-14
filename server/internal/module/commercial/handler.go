@@ -12,9 +12,17 @@ type Handler struct {
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-// Status 当前实例的授权状态。
+// Status 当前实例的授权状态。带上当前访问域名，本地授权未绑域名时用它向市场核对。
+// 域名优先取前端显式传入的 ?domain=（开发代理会改写 Host），其次反向代理透传的 X-Forwarded-Host，最后取 Host。
 func (h *Handler) Status(c *gin.Context) {
-	view, err := h.svc.Status(c.Request.Context())
+	domain := c.Query("domain")
+	if domain == "" {
+		domain = c.GetHeader("X-Forwarded-Host")
+	}
+	if domain == "" {
+		domain = c.Request.Host
+	}
+	view, err := h.svc.Status(c.Request.Context(), domain)
 	if err != nil {
 		core.Fail(c, err)
 		return

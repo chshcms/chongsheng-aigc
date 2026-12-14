@@ -35,7 +35,8 @@ type StatusView struct {
 }
 
 // Status 取最新一条有效授权作为本实例的授权状态；域名授权是否有效以市场为准。
-func (s *Service) Status(ctx context.Context) (*StatusView, error) {
+// requestDomain 是当前访问域名，本地授权未绑定域名时用它向市场核对，保证仪表盘与市场侧一致。
+func (s *Service) Status(ctx context.Context, requestDomain string) (*StatusView, error) {
 	var rows []License
 	if err := s.db.WithContext(ctx).Order("created_at desc").Limit(100).Find(&rows).Error; err != nil {
 		return nil, core.Internal(err)
@@ -57,9 +58,13 @@ func (s *Service) Status(ctx context.Context) (*StatusView, error) {
 		if row.ExpiresAt != nil {
 			view.ExpiresAt = row.ExpiresAt.Local().Format("2006-01-02 15:04:05")
 		}
-		// 市场停用/过期域名授权后，本实例同步为未授权
-		if row.Domain != "" {
-			if authorized, ok := s.marketAuthorized(ctx, row.Domain); ok && !authorized {
+		// 市场停用/过期域名授权后，本实例同步为未授权；本地授权未绑域名时用当前访问域名核对。
+		domain := row.Domain
+		if domain == "" {
+			domain = normalizeDomain(requestDomain)
+		}
+		if domain != "" {
+			if authorized, known := s.marketAuthorized(ctx, domain); known && !authorized {
 				view.Authorized = false
 			}
 		}
@@ -68,8 +73,29 @@ func (s *Service) Status(ctx context.Context) (*StatusView, error) {
 	return view, nil
 }
 
-// marketAuthorized 查询市场侧的域名授权状态；ok=false 表示市场不可用（保持本地判断）。
-func (s *Service) marketAuthorized(ctx context.Context, domain string) (authorized bool, ok bool) {
+// normalizeDomain 归一域名：去掉协议、路径与端口，转小写。
+func normalizeDomain(raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
+	}
+	if i := strings.Index(value, "//"); i >= 0 {
+		value = value[i+2:]
+	}
+	if i := strings.IndexAny(value, "/?#"); i >= 0 {
+		value = value[:i]
+	}
+	// 只处理 host:port 形式，IPv6 字面量保持原样。
+	if strings.Count(value, ":") == 1 {
+		if i := strings.LastIndex(value, ":"); i > 0 {
+			value = value[:i]
+		}
+	}
+	return strings.ToLower(strings.TrimSpace(value))
+}
+
+// marketAuthorized 查询市场侧的域名授权状态；known=false 表示市场没有该域名的授权记录或不可用，保持本地判断。
+func (s *Service) marketAuthorized(ctx context.Context, domain string) (authorized bool, known bool) {
 	res, err := s.market.ProxyMarket(ctx, http.MethodGet,
 		"/api/open/commercial/summary?domain="+url.QueryEscape(domain), "", "", nil)
 	if err != nil || res.StatusCode >= 300 {
@@ -77,9 +103,20 @@ func (s *Service) marketAuthorized(ctx context.Context, domain string) (authoriz
 	}
 	var payload struct {
 		Authorized bool `json:"authorized"`
+		License    *struct {
+			Status string `json:"status"`
+			Active bool   `json:"active"`
+		} `json:"license"`
 	}
 	if err := json.Unmarshal(res.Body, &payload); err != nil {
 		return false, false
+	}
+	// 市场没有该域名的授权记录（license 为空）时无法判断，避免误判为未授权。
+	if payload.License == nil || payload.License.Status == "" {
+		return false, false
+	}
+	if !payload.License.Active && !strings.EqualFold(payload.License.Status, "active") {
+		return false, true
 	}
 	return payload.Authorized, true
 }

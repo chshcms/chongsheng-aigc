@@ -318,7 +318,7 @@ async function load() {
     billingApi.platformTrend(rangeDays.value),
     appApi.stats(),
     commercialApi.summary(),
-    commercialApi.status(),
+    commercialApi.status(window.location.hostname),
     systemApi.info(),
   ])
   if (overview.status === 'fulfilled') {
@@ -611,7 +611,7 @@ onBeforeUnmount(() => chartObserver?.disconnect())
             <el-input v-model="redeem.domain" placeholder="如 demo.example.com" clearable @keyup.enter="submitRedeem" />
           </el-form-item>
         </el-form>
-        <p class="redeem-tip">一个授权只绑定一个域名；如需更换域名，请联系市场管理员改绑。</p>
+        <p class="redeem-tip">一个授权只绑定一个域名；如需更换域名，请联系崇胜AIGC官方改绑。</p>
       </template>
       <template v-else>
         <el-alert
