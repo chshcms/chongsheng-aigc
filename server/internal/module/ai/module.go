@@ -425,7 +425,183 @@ func (m *Module) Migrations() []core.Migration {
 				return db.Migrator().AlterColumn(&ProviderCatalog{}, "Logo")
 			},
 		},
+		{
+			Module:  "ai",
+			Version: 32,
+			Name:    "provider_capability_adapters",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 补齐各家原生能力后，清理目录中无法接入的上游能力，避免目录宣告与适配器不一致。
+				if err := forceSeedCatalog(ctx, db); err != nil {
+					return err
+				}
+				return pruneProviderCapabilities(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 33,
+			Name:    "prune_unbacked_capabilities",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 百炼未接入数字人、likeadmin 仅接数字人，清理其余无法调用的能力宣告。
+				return pruneProviderCapabilities(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 34,
+			Name:    "reseed_capability_models",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 音频与音色复刻使用独立模型 key，先清理重复宣告再按内置目录补齐。
+				if err := pruneProviderCapabilities(ctx, db); err != nil {
+					return err
+				}
+				return forceSeedCatalog(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 35,
+			Name:    "prune_unbacked_capabilities_v2",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 目录补齐会合并能力，最后再按适配器实际支持范围收敛一次。
+				return pruneProviderCapabilities(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 36,
+			Name:    "reseed_audio_endpoint",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 方舟音频模型此前被误清理，按内置目录重新补齐目录与实例模型。
+				if err := pruneProviderCapabilities(ctx, db); err != nil {
+					return err
+				}
+				return forceSeedCatalog(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 37,
+			Name:    "kling_model_names",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 可灵旧版接口只接受旧枚举模型名，清理占位模型后按内置目录补齐。
+				if err := pruneProviderCapabilities(ctx, db); err != nil {
+					return err
+				}
+				return forceSeedCatalog(ctx, db)
+			},
+		},
 	}
+}
+
+// pruneCapabilities 目录中宣告但上游没有可用接口的能力，按厂商清理。
+var pruneCapabilities = map[string][]string{
+	"volcengine": {CapRerank, CapModerate, CapMusic},
+	"dashscope":  {CapModerate, CapDigitalHuman},
+	"likeadmin":  {CapASR, CapTTS, CapImage, CapVideo, CapMusic},
+}
+
+// pruneModels 上游已下线或未公开的模型，按厂商清理。
+var pruneModels = map[string][]string{
+	"volcengine": {"doubao-seed-music", "seed-audio-1.0"},
+	"minimax":    {"Speech-to-Text"},
+	"kling":      {"kling-4.0"},
+}
+
+// pruneProviderCapabilities 移除目录与实例中无法接入的能力与模型。
+func pruneProviderCapabilities(ctx context.Context, db *gorm.DB) error {
+	now := nowUTC()
+	pdb := db.WithContext(core.WithPlatform(ctx))
+	var cats []ProviderCatalog
+	if err := pdb.Find(&cats).Error; err != nil {
+		return err
+	}
+	for _, row := range cats {
+		updates := map[string]any{}
+		caps := decodeStrings(row.CapabilitiesJSON)
+		if pruned := dropStrings(caps, pruneCapabilities[row.ProviderKey]); len(pruned) != len(caps) {
+			raw, _ := json.Marshal(pruned)
+			updates["capabilities_json"] = string(raw)
+		}
+		meta := decodeMeta(row.SpecsJSON)
+		if models := dropModels(meta.Models, pruneModels[row.ProviderKey]); len(models) != len(meta.Models) {
+			meta.Models = models
+			raw, _ := json.Marshal(meta)
+			updates["specs_json"] = string(raw)
+		}
+		if len(updates) == 0 {
+			continue
+		}
+		updates["updated_at"] = now
+		if err := pdb.Model(&ProviderCatalog{}).Where("id = ?", row.ID).Updates(updates).Error; err != nil {
+			return err
+		}
+	}
+	var instances []ProviderInstance
+	if err := pdb.Find(&instances).Error; err != nil {
+		return err
+	}
+	for _, row := range instances {
+		updates := map[string]any{}
+		caps := decodeStrings(row.CapabilitiesJSON)
+		if pruned := dropStrings(caps, pruneCapabilities[row.ProviderKey]); len(pruned) != len(caps) {
+			raw, _ := json.Marshal(pruned)
+			updates["capabilities_json"] = string(raw)
+		}
+		models := decodeModels(row.ModelsJSON)
+		if pruned := dropModels(models, pruneModels[row.ProviderKey]); len(pruned) != len(models) {
+			raw, _ := json.Marshal(pruned)
+			updates["models_json"] = string(raw)
+		}
+		// MiniMax 旧域名已停止维护，历史实例统一迁移到国内新域名。
+		if row.ProviderKey == "minimax" && strings.TrimSpace(row.BaseURL) == "https://api.minimax.chat/v1" {
+			updates["base_url"] = "https://api.minimax.cn/v1"
+		}
+		if len(updates) == 0 {
+			continue
+		}
+		updates["updated_at"] = now
+		if err := pdb.Model(&ProviderInstance{}).Where("id = ?", row.ID).Updates(updates).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dropStrings 从列表中移除指定值。
+func dropStrings(list []string, remove []string) []string {
+	if len(remove) == 0 {
+		return list
+	}
+	drop := make(map[string]bool, len(remove))
+	for _, item := range remove {
+		drop[item] = true
+	}
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		if !drop[item] {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// dropModels 按模型 key 移除指定模型。
+func dropModels(models []ModelSpec, remove []string) []ModelSpec {
+	if len(remove) == 0 {
+		return models
+	}
+	drop := make(map[string]bool, len(remove))
+	for _, item := range remove {
+		drop[item] = true
+	}
+	out := make([]ModelSpec, 0, len(models))
+	for _, m := range models {
+		if !drop[m.Key] {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // fixCosyVoiceModels 修正存量 CosyVoice 模型的请求地址与不兼容的系统音色配置。
@@ -837,6 +1013,11 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/audio/speech/preview", h.PreviewSpeech)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/audio/transcriptions", h.Transcribe)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/music/generations", h.GenerateMusic)
+	r.Add(core.AudienceClient, http.MethodPost, "/ai/embeddings", h.Embeddings)
+	r.Add(core.AudienceClient, http.MethodPost, "/ai/rerank", h.Rerank)
+	r.Add(core.AudienceClient, http.MethodPost, "/ai/moderations", h.Moderations)
+	r.Add(core.AudienceClient, http.MethodPost, "/ai/audio/generations", h.GenerateAudio)
+	r.Add(core.AudienceClient, http.MethodPost, "/ai/voices/clone", h.CloneVoice)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/auto", h.AutoCreate)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/auto/stream", h.AutoStream)
 	r.Add(core.AudienceClient, http.MethodGet, "/ai/tasks", h.ListTasks)

@@ -1023,7 +1023,7 @@ func (s *Service) resolve(ctx context.Context, capability, providerKey, model st
 		return resolvedProvider{}, core.TenantRequired()
 	}
 	if tc.AIMode == "byok" {
-		row, ok, err := s.pickInstance(ctx, s.conn(ctx), capability, providerKey)
+		row, ok, err := s.pickInstance(ctx, s.conn(ctx), capability, providerKey, model)
 		if err != nil {
 			return resolvedProvider{}, err
 		}
@@ -1032,7 +1032,7 @@ func (s *Service) resolve(ctx context.Context, capability, providerKey, model st
 		}
 		return s.toResolved(ctx, row, capability, model)
 	}
-	row, ok, err := s.pickInstance(ctx, s.db.WithContext(core.WithPlatform(ctx)).Where("tenant_id = ?", PlatformTenantID), capability, providerKey)
+	row, ok, err := s.pickInstance(ctx, s.db.WithContext(core.WithPlatform(ctx)).Where("tenant_id = ?", PlatformTenantID), capability, providerKey, model)
 	if err != nil {
 		return resolvedProvider{}, err
 	}
@@ -1046,7 +1046,7 @@ func (s *Service) resolve(ctx context.Context, capability, providerKey, model st
 	return s.toResolved(ctx, row, capability, model)
 }
 
-func (s *Service) pickInstance(ctx context.Context, db *gorm.DB, capability, providerKey string) (ProviderInstance, bool, error) {
+func (s *Service) pickInstance(ctx context.Context, db *gorm.DB, capability, providerKey, model string) (ProviderInstance, bool, error) {
 	var rows []ProviderInstance
 	q := db.Where("enabled = ?", true)
 	if providerKey != "" {
@@ -1054,6 +1054,26 @@ func (s *Service) pickInstance(ctx context.Context, db *gorm.DB, capability, pro
 	}
 	if err := q.Order("updated_at desc").Find(&rows).Error; err != nil {
 		return ProviderInstance{}, false, core.Internal(err)
+	}
+	// 指定了模型时优先选择已配置该模型的厂商实例（如应用封面首选的 gpt-image-2.6-flare）；
+	// 没有实例配置该模型时继续走默认选择，由 toResolved 回退到默认模型。
+	if providerKey == "" {
+		if key := strings.TrimSpace(model); key != "" {
+			for _, row := range rows {
+				if !contains(decodeStrings(row.CapabilitiesJSON), capability) {
+					continue
+				}
+				models, _ := s.effectiveModels(ctx, row)
+				if _, ok := findModelSpec(models, key); !ok {
+					continue
+				}
+				// 跳过没有可用密钥的实例，避免选中后调用失败。
+				if _, err := s.resolveAPIKey(row, capability); err != nil {
+					continue
+				}
+				return row, true, nil
+			}
+		}
 	}
 	// 未指定厂商时优先选择把该能力模型标记为默认的厂商，保证默认模型优先。
 	if providerKey == "" {
@@ -1123,6 +1143,15 @@ func (s *Service) toResolved(ctx context.Context, row ProviderInstance, capabili
 		return resolvedProvider{}, err
 	}
 	models, catModels := s.effectiveModels(ctx, row)
+	// 生图请求指定的模型未在该实例配置中时回退到默认模型：调用方可以固定偏好某个模型
+	// （如应用封面优先 gpt-image-2.6-flare 生成动图），未配置该模型时自动改用其他可用模型。
+	if capability == CapImage {
+		if requested := strings.TrimSpace(model); requested != "" && len(models) > 0 {
+			if _, ok := findModelSpec(models, requested); !ok {
+				model = ""
+			}
+		}
+	}
 	modelKey := defaultModelOf(models, capability, model)
 	// 请求地址与参数跟随模型：实例模型 > 厂商目录 > 内置目录默认。
 	spec, _ := findModelSpec(models, modelKey)
@@ -1665,6 +1694,8 @@ type CreateImageInput struct {
 	UserType    string
 	UserID      string
 	WebhookURL  string
+	// OutputFormat 期望输出格式：gif 表示生成动图，未配置支持动图的模型时按静态图生成。
+	OutputFormat string
 	// RefImage 参考图（data URL 或公网地址），用于参考生图/改图。
 	RefImage string
 	// RefImages 参考图列表，优先于 RefImage。
@@ -2676,6 +2707,12 @@ func (s *Service) CreateImageTask(ctx context.Context, in CreateImageInput) (*Ta
 	if err != nil {
 		return nil, false, err
 	}
+	// 动图输出只在请求的模型被真正采用时生效：未配置该模型、已回退到其他模型时按普通静态图生成。
+	outputFormat := strings.ToLower(strings.TrimSpace(in.OutputFormat))
+	requestedModel := strings.TrimSpace(in.Model)
+	if outputFormat == "gif" && (requestedModel == "" || !strings.EqualFold(requestedModel, rp.Model)) {
+		outputFormat = ""
+	}
 	// 参考图：优先使用多图列表，兼容旧的单图字段。
 	refs := make([]string, 0, len(in.RefImages)+1)
 	for _, ref := range in.RefImages {
@@ -2703,6 +2740,9 @@ func (s *Service) CreateImageTask(ctx context.Context, in CreateImageInput) (*Ta
 		return nil, false, core.BadRequest("参考图处理失败: " + err.Error())
 	}
 	paramMap := map[string]any{"prompt": prompt, "size": in.Size, "n": in.N}
+	if outputFormat == "gif" {
+		paramMap["output_format"] = "gif"
+	}
 	if len(stagedRefs) > 0 {
 		paramMap["ref_images"] = stagedRefs
 	}
@@ -2778,11 +2818,12 @@ func (s *Service) executeImage(ctx context.Context, taskID string) {
 	}
 
 	var params struct {
-		Prompt    string   `json:"prompt"`
-		Size      string   `json:"size"`
-		N         int      `json:"n"`
-		RefImage  string   `json:"ref_image"`
-		RefImages []string `json:"ref_images"`
+		Prompt       string   `json:"prompt"`
+		Size         string   `json:"size"`
+		N            int      `json:"n"`
+		OutputFormat string   `json:"output_format"`
+		RefImage     string   `json:"ref_image"`
+		RefImages    []string `json:"ref_images"`
 	}
 	_ = json.Unmarshal([]byte(task.ParamsJSON), &params)
 	if params.N <= 0 {
@@ -2812,7 +2853,7 @@ func (s *Service) executeImage(ctx context.Context, taskID string) {
 		s.failTask(ctx, taskID, core.CodeAIUnavailable, err.Error())
 		return
 	}
-	imageReq := ImageRequest{Model: rp.Model, Prompt: params.Prompt, Size: params.Size, N: params.N, RefImages: refs}
+	imageReq := ImageRequest{Model: rp.Model, Prompt: params.Prompt, Size: params.Size, N: params.N, OutputFormat: params.OutputFormat, RefImages: refs}
 	// 同一厂商模型限制并发生图数，避免批量任务同时提交触发上游 429；
 	// 恢复轮询走查询接口，不占用提交槽位。
 	slotKey := task.Provider + "|" + rp.Model
@@ -2850,6 +2891,27 @@ func (s *Service) executeImage(ctx context.Context, taskID string) {
 		}
 		s.failTask(ctx, taskID, core.CodeAIUnavailable, err.Error())
 		return
+	}
+	// 动图封面：上游部分渠道会静默回退成静态图，追加动图指令重试，直到拿到 GIF 或达到次数上限。
+	if !resume && strings.EqualFold(params.OutputFormat, "gif") {
+		for attempt := 1; attempt < gifCoverMaxAttempts && !s.imageResultHasGIF(ctx, result); attempt++ {
+			retryReq := imageReq
+			retryReq.Prompt = params.Prompt + "\n\n输出要求：必须是循环播放的 GIF 动图（animated GIF, seamless loop），不要输出静态图片。"
+			var more *ImageResult
+			if jp, ok := provider.(imageJobProvider); ok {
+				more, err = jp.GenerateWithJob(ctx, retryReq, func(id string) {
+					jobID = id
+					_ = s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", taskID).
+						Updates(map[string]any{"upstream_job_id": id, "updated_at": nowUTC()}).Error
+				})
+			} else {
+				more, err = provider.Generate(ctx, retryReq)
+			}
+			if err != nil {
+				break
+			}
+			result = more
+		}
 	}
 	// 部分图片模型单次只返回一张（会忽略 n），按请求数量继续补齐，保证「生成数量」有效。
 	for attempt := 0; params.N > 1 && len(result.Outputs) < params.N && attempt < params.N-1; attempt++ {
@@ -2936,6 +2998,91 @@ func (s *Service) executeImage(ctx context.Context, taskID string) {
 	_ = s.recordUsage(ctx, row)
 }
 
+// gifMinFrameDelayCs 动图最小单帧时长（1/100 秒）。上游默认约 220ms，播放明显偏快，
+// 入库前把过快的帧统一放慢到 500ms，让循环播放更自然。
+const gifMinFrameDelayCs = 50
+
+// slowGIFPlayback 按 GIF 结构逐块解析，把单帧间隔小于 minCs 的帧改慢；不重新编码，画质无损。
+func slowGIFPlayback(data []byte, minCs int) []byte {
+	if len(data) < 13 || !bytes.HasPrefix(data, []byte("GIF8")) {
+		return data
+	}
+	out := append([]byte(nil), data...)
+	pos := 13
+	// 全局颜色表：存在时按位深跳过。
+	if out[10]&0x80 != 0 {
+		pos += 3 * (1 << ((out[10] & 0x07) + 1))
+	}
+	for pos < len(out) {
+		switch out[pos] {
+		case 0x21: // 扩展块：0x21 + 标签 + 子块序列
+			if pos+1 >= len(out) {
+				return out
+			}
+			label := out[pos+1]
+			pos += 2
+			// 图形控制扩展：size(1) + packed(1) + delay(2) + 透明色索引(1) + 终止符(1)。
+			if label == 0xF9 && pos < len(out) && out[pos] == 4 && pos+5 < len(out) {
+				delayPos := pos + 2
+				delay := int(out[delayPos]) | int(out[delayPos+1])<<8
+				if delay < minCs {
+					out[delayPos] = byte(minCs)
+					out[delayPos+1] = byte(minCs >> 8)
+				}
+			}
+			pos = skipGIFSubBlocks(out, pos)
+		case 0x2C: // 图像描述符：9 字节 + 可选局部颜色表 + LZW 数据
+			if pos+10 > len(out) {
+				return out
+			}
+			packed := out[pos+9]
+			pos += 10
+			if packed&0x80 != 0 {
+				pos += 3 * (1 << ((packed & 0x07) + 1))
+			}
+			pos++ // LZW 最小码长
+			pos = skipGIFSubBlocks(out, pos)
+		case 0x3B: // 文件结束
+			return out
+		default:
+			return out
+		}
+	}
+	return out
+}
+
+// skipGIFSubBlocks 跳过 GIF 子块序列，返回终止符之后的位置。
+func skipGIFSubBlocks(data []byte, pos int) int {
+	for pos < len(data) {
+		size := int(data[pos])
+		pos++
+		if size == 0 {
+			return pos
+		}
+		pos += size
+	}
+	return pos
+}
+
+// gifCoverMaxAttempts 动图封面单任务最多尝试次数：上游部分渠道会静默返回静态图。
+const gifCoverMaxAttempts = 3
+
+// imageResultHasGIF 判断生图结果是否包含 GIF 动图；外链结果先下载到内存，落盘时直接复用。
+func (s *Service) imageResultHasGIF(ctx context.Context, result *ImageResult) bool {
+	for i := range result.Outputs {
+		out := &result.Outputs[i]
+		if len(out.Data) == 0 && strings.TrimSpace(out.URL) != "" {
+			if data, mime, err := downloadImage(ctx, out.URL); err == nil {
+				out.Data, out.Mime = data, mime
+			}
+		}
+		if bytes.HasPrefix(out.Data, []byte("GIF8")) || strings.Contains(strings.ToLower(out.Mime), "gif") {
+			return true
+		}
+	}
+	return false
+}
+
 // imageExt 按 MIME 推断图片扩展名。
 func imageExt(mime string) string {
 	m := strings.ToLower(mime)
@@ -2968,6 +3115,10 @@ func (s *Service) saveImageAsset(ctx context.Context, task GenerationTask, out I
 	mime := out.Mime
 	if mime == "" {
 		mime = "image/png"
+	}
+	// 动图封面：把过快的帧间隔放慢，避免循环播放显得急促（只改时间字段，不重新编码）。
+	if len(out.Data) > 0 && strings.Contains(strings.ToLower(mime), "gif") {
+		out.Data = slowGIFPlayback(out.Data, gifMinFrameDelayCs)
 	}
 	// 合规水印：显式文字绘制到图片像素，隐式标识写入文件元数据（JPEG XMP / PNG iTXt）。
 	decision := s.watermarkFor(ctx, task)

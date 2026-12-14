@@ -219,7 +219,7 @@ func builtinCatalog() []catalogSeed {
 		},
 		{
 			Key: "dashscope", Name: "阿里通义（百炼）", Adapter: "openai-compat", BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-			Capabilities: []string{CapChat, CapImage, CapVideo, CapTTS, CapASR, CapAudio, CapEmbedding, CapRerank, CapModerate, CapDigitalHuman, CapVoiceClone},
+			Capabilities: []string{CapChat, CapImage, CapVideo, CapTTS, CapASR, CapAudio, CapEmbedding, CapRerank, CapVoiceClone},
 			BYOK:         true,
 			Notes:        "百炼 OpenAI 兼容端点，Qwen / 万相 / CosyVoice / Qwen-Audio。",
 			Models: []ModelSpec{
@@ -362,9 +362,9 @@ func builtinCatalog() []catalogSeed {
 		},
 		{
 			Key: "volcengine", Name: "字节火山方舟", Adapter: "openai-compat", BaseURL: "https://ark.cn-beijing.volces.com/api/v3",
-			Capabilities: []string{CapChat, CapImage, CapVideo, CapTTS, CapASR, CapMusic, CapAudio, CapEmbedding, CapRerank, CapModerate},
+			Capabilities: []string{CapChat, CapImage, CapVideo, CapTTS, CapASR, CapAudio, CapEmbedding},
 			BYOK:         true,
-			Notes:        "豆包、Seedream、Seedance、Seed-Music 与音频生成统一经方舟接入。",
+			Notes:        "豆包、Seedream、Seedance 与 Seed-Audio 统一经方舟接入；音频生成可输出歌曲与 BGM。",
 			Models: []ModelSpec{
 				{
 					Key: "doubao-seed-2-1-pro-260915", Name: "豆包 2.1 Pro", Capability: CapChat, Unit: "1K tokens", Default: true,
@@ -385,10 +385,8 @@ func builtinCatalog() []catalogSeed {
 					Key: "doubao-seed-asr", Name: "豆包语音识别", Capability: CapASR, Unit: "分钟", Default: true,
 				},
 				{
-					Key: "doubao-seed-music", Name: "Seed-Music", Capability: CapMusic, Unit: "秒", Default: true,
-				},
-				{
-					Key: "seed-audio-1.0", Name: "豆包音频生成", Capability: CapAudio, Unit: "秒", Default: true,
+					Key: "doubao-seed-audio-1-5-261128", Name: "豆包音频生成", Capability: CapAudio, Unit: "秒", Default: true,
+					Spec: "提示词生成歌曲 / BGM / 配音",
 				},
 			},
 		},
@@ -418,13 +416,16 @@ func builtinCatalog() []catalogSeed {
 			Key: "kling", Name: "可灵 Kling", Adapter: "kling", BaseURL: "https://api-beijing.klingai.com",
 			Capabilities: []string{CapImage, CapVideo},
 			BYOK:         true,
-			Notes:        "可图 Kolors 图像与可灵视频（首尾帧、运镜）。",
+			Notes:        "AK/SK 鉴权，可图图像与可灵视频（首尾帧、运镜）。",
 			Models: []ModelSpec{
 				{
-					Key: "kling-4.0", Name: "可灵 V4.0", Capability: CapVideo, Unit: "秒", Default: true,
+					Key: "kling-v2-1", Name: "可灵 V2.1", Capability: CapVideo, Unit: "秒", Default: true,
 				},
 				{
-					Key: "kling-4.0", Name: "可图 V4.0", Capability: CapImage, Unit: "张", Default: true,
+					Key: "kling-v2-master", Name: "可灵 V2 Master", Capability: CapVideo, Unit: "秒",
+				},
+				{
+					Key: "kling-v3", Name: "可图 V3", Capability: CapImage, Unit: "张", Default: true,
 				},
 			},
 		},
@@ -450,6 +451,9 @@ func builtinCatalog() []catalogSeed {
 				},
 				{
 					Key: "rerank", Name: "GLM Rerank", Capability: CapRerank, Unit: "次", Default: true,
+				},
+				{
+					Key: "moderation", Name: "GLM 内容审核", Capability: CapModerate, Unit: "次", Default: true,
 				},
 			},
 		},
@@ -488,9 +492,9 @@ func builtinCatalog() []catalogSeed {
 		},
 		{
 			Key: "minimax", Name: "MiniMax", Adapter: "openai-compat", BaseURL: "https://api.minimax.cn/v1",
-			Capabilities: []string{CapChat, CapImage, CapVideo, CapTTS, CapASR},
+			Capabilities: []string{CapChat, CapImage, CapVideo, CapTTS, CapASR, CapVoiceClone},
 			BYOK:         true,
-			Notes:        "文本、海螺视频、图像、语音合成与语音识别。",
+			Notes:        "文本、海螺视频、图像、语音合成、语音识别与音色复刻。",
 			Models: []ModelSpec{
 				{
 					Key: "MiniMax-M3.1-Flash", Name: "MiniMax Flash Pro", Capability: CapChat, Unit: "1K tokens", Default: true,
@@ -514,7 +518,10 @@ func builtinCatalog() []catalogSeed {
 					Key: "speech-2.8-turbo", Name: "Speech 2.8 Turbo", Capability: CapTTS, Unit: "千字符", Default: true,
 				},
 				{
-					Key: "Speech-to-Text", Name: "Speech to Text", Capability: CapASR, Unit: "分钟", Default: true,
+					Key: "asr-1.0", Name: "Speech to Text", Capability: CapASR, Unit: "分钟", Default: true,
+				},
+				{
+					Key: "voice-clone", Name: "音色复刻", Capability: CapVoiceClone, Unit: "次", Default: true,
 				},
 			},
 		},
@@ -956,7 +963,7 @@ func builtinCatalog() []catalogSeed {
 		},
 		{
 			Key: "likeadmin", Name: "算力超市 / likeadmin", Adapter: "image-human", BaseURL: "https://api.likeadmin.cn",
-			Capabilities: []string{CapDigitalHuman, CapASR, CapTTS, CapImage, CapVideo, CapMusic},
+			Capabilities: []string{CapDigitalHuman},
 			BYOK:         true,
 			Notes:        "数字人：上传一张形象图片，文本或音频驱动口型，按音频/视频时长（秒）计费。",
 			Models: []ModelSpec{

@@ -461,6 +461,8 @@ func (h *Handler) GenerateImage(c *gin.Context) {
 		RequestID   string `json:"requestId"`
 		N           int    `json:"n"`
 		WebhookURL  string `json:"webhookUrl"`
+		// OutputFormat 期望输出格式：gif 表示生成动图，仅支持动图的模型生效。
+		OutputFormat string `json:"outputFormat"`
 		// RefImage 参考图：支持 data URL 或公网图片地址，用于参考生图/改图。
 		RefImage string `json:"refImage"`
 		// RefImages 参考图列表，支持多图参考生图。
@@ -475,18 +477,19 @@ func (h *Handler) GenerateImage(c *gin.Context) {
 	}
 	auth := core.AuthFrom(c.Request.Context())
 	view, _, err := h.svc.CreateImageTask(c.Request.Context(), CreateImageInput{
-		Prompt:      req.Prompt,
-		ProviderKey: req.ProviderKey,
-		Model:       req.Model,
-		Size:        req.Size,
-		Scene:       req.Scene,
-		RequestID:   req.RequestID,
-		N:           req.N,
-		UserType:    userTypeOf(auth),
-		UserID:      userIDOf(auth),
-		WebhookURL:  req.WebhookURL,
-		RefImage:    req.RefImage,
-		RefImages:   req.RefImages,
+		Prompt:       req.Prompt,
+		ProviderKey:  req.ProviderKey,
+		Model:        req.Model,
+		Size:         req.Size,
+		Scene:        req.Scene,
+		RequestID:    req.RequestID,
+		N:            req.N,
+		UserType:     userTypeOf(auth),
+		UserID:       userIDOf(auth),
+		WebhookURL:   req.WebhookURL,
+		OutputFormat: req.OutputFormat,
+		RefImage:     req.RefImage,
+		RefImages:    req.RefImages,
 	})
 	if err != nil {
 		core.Fail(c, err)
@@ -1152,6 +1155,211 @@ func requestID(c *gin.Context) string {
 		return id
 	}
 	return core.NewID()
+}
+
+// stringListOf 兼容字符串与字符串数组两种入参写法。
+func stringListOf(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var one string
+	if err := json.Unmarshal(raw, &one); err == nil {
+		return []string{one}
+	}
+	var many []string
+	if err := json.Unmarshal(raw, &many); err == nil {
+		return many
+	}
+	return nil
+}
+
+// Embeddings 文本向量化。
+func (h *Handler) Embeddings(c *gin.Context) {
+	var req struct {
+		Input       json.RawMessage `json:"input" binding:"required"`
+		ProviderKey string          `json:"providerKey"`
+		Model       string          `json:"model"`
+		Scene       string          `json:"scene"`
+		RequestID   string          `json:"requestId"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		core.Fail(c, core.BadRequest("参数错误: "+err.Error()))
+		return
+	}
+	if req.RequestID == "" {
+		req.RequestID = requestID(c)
+	}
+	auth := core.AuthFrom(c.Request.Context())
+	view, err := h.svc.EmbedTexts(c.Request.Context(), EmbeddingInput{
+		Input:       stringListOf(req.Input),
+		ProviderKey: req.ProviderKey,
+		Model:       req.Model,
+		Scene:       req.Scene,
+		RequestID:   req.RequestID,
+		UserType:    userTypeOf(auth),
+		UserID:      userIDOf(auth),
+	})
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
+// Rerank 文本重排。
+func (h *Handler) Rerank(c *gin.Context) {
+	var req struct {
+		Query       string   `json:"query" binding:"required"`
+		Documents   []string `json:"documents" binding:"required"`
+		TopN        int      `json:"topN"`
+		ProviderKey string   `json:"providerKey"`
+		Model       string   `json:"model"`
+		Scene       string   `json:"scene"`
+		RequestID   string   `json:"requestId"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		core.Fail(c, core.BadRequest("参数错误: "+err.Error()))
+		return
+	}
+	if req.RequestID == "" {
+		req.RequestID = requestID(c)
+	}
+	auth := core.AuthFrom(c.Request.Context())
+	view, err := h.svc.Rerank(c.Request.Context(), RerankInput{
+		Query:       req.Query,
+		Documents:   req.Documents,
+		TopN:        req.TopN,
+		ProviderKey: req.ProviderKey,
+		Model:       req.Model,
+		Scene:       req.Scene,
+		RequestID:   req.RequestID,
+		UserType:    userTypeOf(auth),
+		UserID:      userIDOf(auth),
+	})
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
+// Moderations 内容审核。
+func (h *Handler) Moderations(c *gin.Context) {
+	var req struct {
+		Input       json.RawMessage `json:"input" binding:"required"`
+		ProviderKey string          `json:"providerKey"`
+		Model       string          `json:"model"`
+		Scene       string          `json:"scene"`
+		RequestID   string          `json:"requestId"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		core.Fail(c, core.BadRequest("参数错误: "+err.Error()))
+		return
+	}
+	if req.RequestID == "" {
+		req.RequestID = requestID(c)
+	}
+	auth := core.AuthFrom(c.Request.Context())
+	view, err := h.svc.Moderate(c.Request.Context(), ModerationInput{
+		Input:       stringListOf(req.Input),
+		ProviderKey: req.ProviderKey,
+		Model:       req.Model,
+		Scene:       req.Scene,
+		RequestID:   req.RequestID,
+		UserType:    userTypeOf(auth),
+		UserID:      userIDOf(auth),
+	})
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
+// GenerateAudio 音频生成。
+func (h *Handler) GenerateAudio(c *gin.Context) {
+	var req struct {
+		Text        string `json:"text" binding:"required"`
+		Voice       string `json:"voice"`
+		Format      string `json:"format"`
+		Instruct    string `json:"instruct"`
+		ProviderKey string `json:"providerKey"`
+		Model       string `json:"model"`
+		Scene       string `json:"scene"`
+		RequestID   string `json:"requestId"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		core.Fail(c, core.BadRequest("参数错误: "+err.Error()))
+		return
+	}
+	if req.RequestID == "" {
+		req.RequestID = requestID(c)
+	}
+	auth := core.AuthFrom(c.Request.Context())
+	view, err := h.svc.GenerateAudio(c.Request.Context(), AudioGenInput{
+		Text:        req.Text,
+		Voice:       req.Voice,
+		Format:      req.Format,
+		Instruct:    req.Instruct,
+		ProviderKey: req.ProviderKey,
+		Model:       req.Model,
+		Scene:       req.Scene,
+		RequestID:   req.RequestID,
+		UserType:    userTypeOf(auth),
+		UserID:      userIDOf(auth),
+	})
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
+// CloneVoice 音色复刻：multipart 上传样音。
+func (h *Handler) CloneVoice(c *gin.Context) {
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		core.Fail(c, core.BadRequest("请上传音色样音"))
+		return
+	}
+	if fileHeader.Size > 10<<20 {
+		core.Fail(c, core.BadRequest("样音文件不能超过 10MB"))
+		return
+	}
+	file, err := fileHeader.Open()
+	if err != nil {
+		core.Fail(c, core.Internal(err))
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 10<<20))
+	if err != nil {
+		core.Fail(c, core.Internal(err))
+		return
+	}
+	reqID := c.PostForm("requestId")
+	if reqID == "" {
+		reqID = requestID(c)
+	}
+	auth := core.AuthFrom(c.Request.Context())
+	view, err := h.svc.CloneVoice(c.Request.Context(), VoiceCloneInput{
+		Name:        c.PostForm("name"),
+		Text:        c.PostForm("text"),
+		Filename:    fileHeader.Filename,
+		Mime:        fileHeader.Header.Get("Content-Type"),
+		Audio:       data,
+		ProviderKey: c.PostForm("providerKey"),
+		Model:       c.PostForm("model"),
+		Scene:       c.PostForm("scene"),
+		RequestID:   reqID,
+		UserType:    userTypeOf(auth),
+		UserID:      userIDOf(auth),
+	})
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
 }
 
 func contextWithoutCancel(c *gin.Context) context.Context {

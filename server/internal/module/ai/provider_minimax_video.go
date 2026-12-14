@@ -3,13 +3,14 @@ package ai
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -123,7 +124,7 @@ func (m *minimaxVideo) SubmitVideo(ctx context.Context, req VideoRequest) (strin
 			if i >= 3 {
 				break
 			}
-			mediaURL, err := minimaxMediaURL(ctx, "video", raw, req.Upload)
+			mediaURL, err := minimaxRefMedia(ctx, "video", raw, req.Upload)
 			if err != nil {
 				return "", err
 			}
@@ -140,16 +141,12 @@ func (m *minimaxVideo) SubmitVideo(ctx context.Context, req VideoRequest) (strin
 			if i >= 3 {
 				break
 			}
-			mediaURL, err := minimaxMediaURL(ctx, "audio", raw, req.Upload)
+			mediaURL, err := minimaxRefMedia(ctx, "audio", raw, req.Upload)
 			if err != nil {
 				// 参考音频只影响音色，失败不阻塞整条视频。
 				continue
 			}
 			if mediaURL == "" {
-				continue
-			}
-			mediaURL, keep := minimaxAudioRef(mediaURL)
-			if !keep || mediaURL == "" {
 				continue
 			}
 			content = append(content, map[string]any{
@@ -453,41 +450,100 @@ func minimaxMediaURL(ctx context.Context, kind, raw string, up MediaUploadFunc) 
 	return raw, nil
 }
 
-// minimaxAudioRef 校验并裁剪内联 WAV 参考音频：接口要求 2~15 秒，超长会被直接拒绝。
-// keep=false 表示这段音频不满足要求应当跳过；非 WAV 素材原样返回交给上游校验。
-func minimaxAudioRef(raw string) (string, bool) {
-	lower := strings.ToLower(raw)
-	if !strings.HasPrefix(lower, "data:") || !strings.Contains(lower, "wav") {
-		return raw, true
+// 海螺多模态参考素材的时长限制：上游要求 2000~15000 毫秒，超长会直接拒绝任务。
+const (
+	minimaxRefMinSeconds = 2.0
+	minimaxRefMaxSeconds = 15.0
+	// minimaxRefTrimSeconds 裁剪目标略小于 15 秒，避免容器时长取整后被判超限。
+	minimaxRefTrimSeconds = "14.9"
+)
+
+// minimaxRefMedia 参考视频/音频统一入口：内联素材先按 2~15 秒裁剪，再转存为公网地址；
+// 已是公网地址的素材没有本地文件可裁剪，直接透传交给上游校验。
+func minimaxRefMedia(ctx context.Context, kind, raw string, up MediaUploadFunc) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
 	}
-	data, _, err := decodeRefDataURL(raw)
-	if err != nil || len(data) < 44 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" || string(data[36:40]) != "data" {
-		return raw, true
+	if !strings.HasPrefix(strings.ToLower(raw), "data:") {
+		return minimaxMediaURL(ctx, kind, raw, up)
 	}
-	channels := int(binary.LittleEndian.Uint16(data[22:24]))
-	rate := int(binary.LittleEndian.Uint32(data[24:28]))
-	bits := int(binary.LittleEndian.Uint16(data[34:36]))
-	if channels <= 0 || rate <= 0 || bits != 16 {
-		return raw, true
+	data, mime, err := decodeRefDataURL(raw)
+	if err != nil {
+		return "", fmt.Errorf("%s解析失败: %w", minimaxMediaKindLabel(kind), err)
 	}
-	blockAlign := channels * bits / 8
-	pcm := data[44:]
-	seconds := float64(len(pcm)) / float64(rate*blockAlign)
-	if seconds < 2 {
-		return "", false
+	data, mime, keep, err := trimRefMedia(ctx, kind, data, mime)
+	if err != nil {
+		return "", err
 	}
-	if seconds <= 15 {
-		return raw, true
+	if !keep {
+		return "", nil
 	}
-	if maxBytes := rate * 15 * blockAlign; maxBytes < len(pcm) {
-		pcm = pcm[:maxBytes]
+	if up == nil {
+		return "", fmt.Errorf("参考%s需要上传为公网地址后提交，请配置可公网访问的存储", minimaxMediaKindLabel(kind))
 	}
-	out := make([]byte, 44+len(pcm))
-	copy(out, data[:44])
-	copy(out[44:], pcm)
-	binary.LittleEndian.PutUint32(out[4:8], uint32(36+len(pcm)))
-	binary.LittleEndian.PutUint32(out[40:44], uint32(len(pcm)))
-	return "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(out), true
+	pub, err := up(ctx, kind, data, mime)
+	if err != nil {
+		return "", err
+	}
+	if !isHTTPMediaURL(pub) {
+		return "", fmt.Errorf("参考%s上传后未获得公网地址，请配置站点存储的公网地址", minimaxMediaKindLabel(kind))
+	}
+	return pub, nil
+}
+
+// trimRefMedia 用 ffprobe/ffmpeg 把超长素材裁剪到海螺允许的时长：
+// keep=false 表示素材短于下限、应当跳过；缺少 ffmpeg 或探测失败时原样返回交给上游校验。
+func trimRefMedia(ctx context.Context, kind string, data []byte, mime string) ([]byte, string, bool, error) {
+	label := minimaxMediaKindLabel(kind)
+	if len(data) == 0 {
+		return nil, mime, false, nil
+	}
+	ffprobe, ffmpeg := resolveFFprobe(), resolveFFmpeg()
+	if ffprobe == "" {
+		return data, mime, true, nil
+	}
+	dir, err := os.MkdirTemp("", "minimax-ref-*")
+	if err != nil {
+		return data, mime, true, nil
+	}
+	defer os.RemoveAll(dir)
+	in := filepath.Join(dir, "in"+refFileExt(kind, mime))
+	if err := os.WriteFile(in, data, 0o600); err != nil {
+		return data, mime, true, nil
+	}
+	seconds, err := probeDuration(ffprobe, in)
+	if err != nil || seconds <= 0 {
+		return data, mime, true, nil
+	}
+	if seconds < minimaxRefMinSeconds {
+		return nil, mime, false, fmt.Errorf("%s只有 %.1f 秒，海螺要求 2~15 秒", label, seconds)
+	}
+	if seconds <= minimaxRefMaxSeconds || ffmpeg == "" {
+		return data, mime, true, nil
+	}
+	out := filepath.Join(dir, "out.mp4")
+	args := []string{"-y", "-i", in, "-t", minimaxRefTrimSeconds}
+	outMime := "video/mp4"
+	if kind == "audio" {
+		out = filepath.Join(dir, "out.mp3")
+		outMime = "audio/mpeg"
+		args = append(args, "-vn", "-c:a", "libmp3lame", "-b:a", "128k", out)
+	} else {
+		args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "128k", out)
+	}
+	if output, err := exec.CommandContext(ctx, ffmpeg, args...).CombinedOutput(); err != nil {
+		msg := strings.TrimSpace(string(output))
+		if i := strings.IndexByte(msg, '\n'); i > 0 {
+			msg = msg[:i]
+		}
+		return nil, mime, false, fmt.Errorf("%s裁剪失败: %s", label, msg)
+	}
+	trimmed, err := os.ReadFile(out)
+	if err != nil || len(trimmed) == 0 {
+		return nil, mime, false, fmt.Errorf("%s裁剪失败", label)
+	}
+	return trimmed, outMime, true, nil
 }
 
 func minimaxMediaKindLabel(kind string) string {

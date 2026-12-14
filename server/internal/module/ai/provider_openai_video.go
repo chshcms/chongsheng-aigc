@@ -1,0 +1,507 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// openAIVideo OpenAI 兼容视频接口（/videos 创建、/videos/{id} 查询、/videos/{id}/content 取文件）。
+// 三方中转（如 a6api）普遍按这套协议实现视频生成，字段兼容 duration/width/height 写法。
+type openAIVideo struct {
+	baseURL  string
+	apiKey   string
+	endpoint string
+	params   map[string]any
+	// strictOpenAI 为 true 时按官方 Sora 字段（seconds + size）提交，聚合站按 new-api 字段提交。
+	strictOpenAI bool
+	// jsonBody 为 true 时按聚合站的 JSON 协议提交（images / reference_videos /
+	// reference_audios + metadata），部分中转站只接受 JSON，multipart 会被判为格式不完整。
+	jsonBody bool
+}
+
+func (m *openAIVideo) Name() string { return "openai-video" }
+
+func (m *openAIVideo) apiBase() string {
+	base := strings.TrimSpace(paramText(m.params, "base_url"))
+	if base == "" {
+		base = strings.TrimSpace(m.baseURL)
+	}
+	if base == "" {
+		return "https://api.openai.com/v1"
+	}
+	base = strings.TrimRight(base, "/")
+	lower := strings.ToLower(base)
+	if strings.HasSuffix(lower, "/v1") || strings.HasSuffix(lower, "/v4") {
+		return base
+	}
+	return base + "/v1"
+}
+
+func (m *openAIVideo) createURL() string {
+	if ep := strings.TrimSpace(m.endpoint); strings.HasPrefix(ep, "http://") || strings.HasPrefix(ep, "https://") {
+		return ep
+	}
+	return m.apiBase() + "/videos"
+}
+
+func (m *openAIVideo) queryURL(taskID string) string {
+	return m.apiBase() + "/videos/" + url.PathEscape(taskID)
+}
+
+func (m *openAIVideo) contentURL(taskID string) string {
+	return m.apiBase() + "/videos/" + url.PathEscape(taskID) + "/content"
+}
+
+func (m *openAIVideo) GenerateVideo(ctx context.Context, req VideoRequest) (*VideoResult, error) {
+	return m.GenerateVideoWithJob(ctx, req, nil)
+}
+
+func (m *openAIVideo) GenerateVideoWithJob(ctx context.Context, req VideoRequest, onJob func(string)) (*VideoResult, error) {
+	taskID, err := m.SubmitVideo(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if onJob != nil {
+		onJob(taskID)
+	}
+	return m.PollVideoTask(ctx, taskID, req.Duration)
+}
+
+// SubmitVideo 以 multipart 提交视频任务：图片作为参考首帧，音视频参考按聚合站扩展字段附带。
+func (m *openAIVideo) SubmitVideo(ctx context.Context, req VideoRequest) (string, error) {
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		return "", fmt.Errorf("视频提示词不能为空")
+	}
+	if m.strictOpenAI && (len(req.RefVideos) > 0 || len(req.RefAudios) > 0) {
+		return "", fmt.Errorf("OpenAI Sora 不支持参考视频与参考音频，请改用支持全模态参考的视频模型")
+	}
+	model := strings.TrimSpace(req.Model)
+	if model == "" {
+		return "", fmt.Errorf("视频模型不能为空")
+	}
+
+	if m.jsonBody {
+		return m.submitJSON(ctx, req, model, prompt)
+	}
+
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	writeField := func(key, value string) error {
+		if strings.TrimSpace(value) == "" {
+			return nil
+		}
+		return writer.WriteField(key, value)
+	}
+	if err := writeField("model", model); err != nil {
+		return "", err
+	}
+	if err := writeField("prompt", prompt); err != nil {
+		return "", err
+	}
+	width, height := mediaSizeWH(req.Size)
+	if m.strictOpenAI {
+		if err := writeField("seconds", strconv.Itoa(openAIVideoSeconds(req.Duration))); err != nil {
+			return "", err
+		}
+		if err := writeField("size", openAIVideoSize(width, height)); err != nil {
+			return "", err
+		}
+	} else {
+		if err := writeField("duration", strconv.Itoa(req.Duration)); err != nil {
+			return "", err
+		}
+		if err := writeField("width", strconv.Itoa(width)); err != nil {
+			return "", err
+		}
+		if err := writeField("height", strconv.Itoa(height)); err != nil {
+			return "", err
+		}
+		if err := writeField("fps", "30"); err != nil {
+			return "", err
+		}
+		if err := writeField("n", "1"); err != nil {
+			return "", err
+		}
+		if err := writeField("response_format", "url"); err != nil {
+			return "", err
+		}
+	}
+	if len(req.RefImages) > 0 {
+		// 图片允许 Base64 内联，聚合站普遍支持；视频与音频必须是公网地址。
+		imageURL, err := vendorMediaURL(ctx, "image", req.RefImages[0], req.Upload, true)
+		if err != nil {
+			return "", err
+		}
+		if err := writeField("image", imageURL); err != nil {
+			return "", err
+		}
+	}
+	// 聚合站的扩展参考素材：不支持的实现会忽略未知表单字段。
+	if !m.strictOpenAI {
+		for _, raw := range req.RefVideos {
+			mediaURL, err := vendorMediaURL(ctx, "video", raw, req.Upload, false)
+			if err != nil {
+				return "", err
+			}
+			if mediaURL == "" {
+				continue
+			}
+			if err := writer.WriteField("video_urls", mediaURL); err != nil {
+				return "", err
+			}
+		}
+		for _, raw := range req.RefAudios {
+			mediaURL, err := vendorMediaURL(ctx, "audio", raw, req.Upload, false)
+			if err != nil {
+				return "", err
+			}
+			if mediaURL == "" {
+				continue
+			}
+			if err := writer.WriteField("audio_urls", mediaURL); err != nil {
+				return "", err
+			}
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return "", err
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, m.createURL(), &buf)
+	if err != nil {
+		return "", err
+	}
+	httpReq.Header.Set("Content-Type", writer.FormDataContentType())
+	if m.apiKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+m.apiKey)
+	}
+	resp, err := httpClient.Do(httpReq)
+	if err != nil {
+		return "", fmt.Errorf("视频任务提交失败: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return "", err
+	}
+	return parseOpenAIVideoCreate(resp.StatusCode, raw)
+}
+
+// submitJSON 按聚合站文档的 JSON 协议提交视频任务：POST /v1/videos，
+// body 只包含 model/prompt/duration/size/images/reference_videos 等已声明字段；
+// 参考音频、fps、n、response_format 等字段不被支持，提交会被判为参数不正确。
+func (m *openAIVideo) submitJSON(ctx context.Context, req VideoRequest, model, prompt string) (string, error) {
+	body := map[string]any{"model": model, "prompt": prompt}
+	if req.Duration > 0 {
+		body["duration"] = openAIVideoJSONSeconds(model, req.Duration)
+	}
+	if size := strings.TrimSpace(req.Size); size != "" {
+		body["size"] = size
+	}
+	images := make([]string, 0, len(req.RefImages))
+	for _, raw := range req.RefImages {
+		// 图片允许 Base64 内联，聚合站文档声明支持 URL 与 Base64。
+		url, err := vendorMediaURL(ctx, "image", raw, req.Upload, true)
+		if err != nil {
+			return "", err
+		}
+		if url != "" {
+			images = append(images, url)
+		}
+	}
+	if len(images) > 0 {
+		body["images"] = images
+	}
+	videos := make([]string, 0, len(req.RefVideos))
+	for _, raw := range req.RefVideos {
+		url, err := vendorMediaURL(ctx, "video", raw, req.Upload, false)
+		if err != nil {
+			return "", err
+		}
+		if url != "" {
+			videos = append(videos, url)
+		}
+	}
+	if len(videos) > 0 {
+		body["reference_videos"] = videos
+	}
+	body["generate_audio"] = true
+	// 厂商扩展参数（如 negative_prompt、resolution）统一放进 metadata。
+	metadata := map[string]any{}
+	for k, v := range m.params {
+		switch k {
+		case "base_url", "duration", "size", "generate_audio":
+			continue
+		}
+		metadata[k] = v
+	}
+	if len(metadata) > 0 {
+		body["metadata"] = metadata
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return "", err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, m.createURL(), bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if m.apiKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+m.apiKey)
+	}
+	resp, err := httpClient.Do(httpReq)
+	if err != nil {
+		return "", fmt.Errorf("视频任务提交失败: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return "", err
+	}
+	return parseOpenAIVideoCreate(resp.StatusCode, raw)
+}
+
+// parseOpenAIVideoCreate 解析创建任务响应，返回任务 ID（id 优先，兼容 task_id）。
+func parseOpenAIVideoCreate(status int, raw []byte) (string, error) {
+	var out struct {
+		ID     string `json:"id"`
+		TaskID string `json:"task_id"`
+		Error  struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return "", fmt.Errorf("视频任务提交失败: 响应解析错误 %w", err)
+	}
+	if status < 200 || status >= 300 {
+		return "", fmt.Errorf("视频任务提交失败: %s", openAIVideoFailText(out.Error.Message, out.Message, status, raw))
+	}
+	taskID := strings.TrimSpace(out.ID)
+	if taskID == "" {
+		taskID = strings.TrimSpace(out.TaskID)
+	}
+	if taskID == "" {
+		return "", fmt.Errorf("视频任务提交失败: %s", openAIVideoFailText(out.Error.Message, out.Message, status, raw))
+	}
+	return taskID, nil
+}
+
+// openAIVideoJSONSeconds 聚合站的时长上限因模型而异，Seedance 系列只支持 2~12 秒。
+func openAIVideoJSONSeconds(model string, seconds int) int {
+	if strings.Contains(strings.ToLower(model), "seedance") {
+		if seconds < 2 {
+			return 2
+		}
+		if seconds > 12 {
+			return 12
+		}
+	}
+	return seconds
+
+}
+
+// PollVideoTask 轮询任务状态，完成后优先取结果地址，缺失时按 /content 下载文件。
+func (m *openAIVideo) PollVideoTask(ctx context.Context, jobID string, duration int) (*VideoResult, error) {
+	deadline := time.Now().Add(30 * time.Minute)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("视频生成超时，请稍后在资产列表查看结果")
+		}
+		task, err := m.queryTask(ctx, jobID)
+		if err != nil {
+			return nil, err
+		}
+		switch strings.ToLower(strings.TrimSpace(task.Status)) {
+		case "completed", "succeeded", "success", "done":
+			data, mime, err := m.fetchVideo(ctx, jobID, task.videoURL())
+			if err != nil {
+				return nil, err
+			}
+			out := duration
+			if out <= 0 {
+				out = 5
+			}
+			return &VideoResult{Data: data, Mime: mime, Duration: out}, nil
+		case "failed", "cancelled", "canceled", "expired", "error":
+			return nil, fmt.Errorf("视频生成失败: %s", openAIVideoFailText(task.Error.Message, task.Message, 0, nil))
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+type openAIVideoTask struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	URL    string `json:"url"`
+	Output string `json:"output"`
+	Error  struct {
+		Message string `json:"message"`
+		Code    string `json:"code"`
+	} `json:"error"`
+	Message  string         `json:"message"`
+	Metadata map[string]any `json:"metadata"`
+}
+
+// videoURL 兼容各中转站把结果放在 url / output / metadata.url 的写法。
+func (t *openAIVideoTask) videoURL() string {
+	if v := strings.TrimSpace(t.URL); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(t.Output); v != "" {
+		return v
+	}
+	for _, key := range []string{"url", "video_url", "download_url"} {
+		if raw, ok := t.Metadata[key]; ok {
+			if v := strings.TrimSpace(fmt.Sprint(raw)); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+func (m *openAIVideo) queryTask(ctx context.Context, taskID string) (*openAIVideoTask, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.queryURL(taskID), nil)
+	if err != nil {
+		return nil, err
+	}
+	if m.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+m.apiKey)
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("查询视频任务失败: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	var out openAIVideoTask
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("查询视频任务失败: 响应解析错误 %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("查询视频任务失败: %s", openAIVideoFailText(out.Error.Message, out.Message, resp.StatusCode, raw))
+	}
+	if strings.TrimSpace(out.Status) == "" {
+		return nil, fmt.Errorf("查询视频任务失败: 响应缺少任务状态")
+	}
+	return &out, nil
+}
+
+// fetchVideo 优先下载结果地址；没有地址时按 OpenAI 协议取 /videos/{id}/content。
+func (m *openAIVideo) fetchVideo(ctx context.Context, taskID, videoURL string) ([]byte, string, error) {
+	if isHTTPMediaURL(videoURL) {
+		return downloadMediaBytes(ctx, videoURL)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.contentURL(taskID), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	if m.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+m.apiKey)
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("下载视频失败: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 512<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("下载视频失败: HTTP %d", resp.StatusCode)
+	}
+	mime := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
+	if strings.HasPrefix(mime, "application/json") {
+		var payload struct {
+			URL string `json:"url"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil || !isHTTPMediaURL(payload.URL) {
+			return nil, "", fmt.Errorf("下载视频失败: 上游未返回视频内容")
+		}
+		return downloadMediaBytes(ctx, payload.URL)
+	}
+	if len(raw) == 0 {
+		return nil, "", fmt.Errorf("下载视频失败: 上游返回内容为空")
+	}
+	if !strings.HasPrefix(mime, "video/") {
+		mime = "video/mp4"
+	}
+	return raw, mime, nil
+}
+
+// openAIVideoSize 官方 Sora 的尺寸档位。
+func openAIVideoSize(width, height int) string {
+	if width > 0 && height > 0 && height > width {
+		return "720x1280"
+	}
+	return "1280x720"
+}
+
+// openAIVideoSeconds 官方 Sora 只支持 4 / 8 / 12 秒。
+func openAIVideoSeconds(seconds int) int {
+	switch {
+	case seconds <= 4:
+		return 4
+	case seconds <= 8:
+		return 8
+	default:
+		return 12
+	}
+}
+
+// mediaSizeWH 解析尺寸串，无法解析时回退 1280x720。
+func mediaSizeWH(size string) (int, int) {
+	s := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(size)), "*", "x")
+	parts := strings.Split(s, "x")
+	if len(parts) == 2 {
+		w, _ := strconv.Atoi(strings.TrimSpace(parts[0]))
+		h, _ := strconv.Atoi(strings.TrimSpace(parts[1]))
+		if w > 0 && h > 0 {
+			return w, h
+		}
+	}
+	return 1280, 720
+}
+
+func openAIVideoFailText(errMessage, message string, status int, raw []byte) string {
+	if msg := strings.TrimSpace(errMessage); msg != "" {
+		return msg
+	}
+	if msg := strings.TrimSpace(message); msg != "" {
+		return msg
+	}
+	if status > 0 && raw != nil {
+		text := strings.TrimSpace(string(raw))
+		if len(text) > 200 {
+			text = text[:200]
+		}
+		if text != "" {
+			return fmt.Sprintf("HTTP %d %s", status, text)
+		}
+		return fmt.Sprintf("HTTP %d", status)
+	}
+	return "未知错误"
+}

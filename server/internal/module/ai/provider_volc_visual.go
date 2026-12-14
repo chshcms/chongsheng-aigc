@@ -526,14 +526,14 @@ func downloadMediaBytes(ctx context.Context, rawURL string) ([]byte, string, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, "", fmt.Errorf("下载即梦视频失败: HTTP %d", resp.StatusCode)
+		return nil, "", fmt.Errorf("下载视频失败: HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 512<<20))
 	if err != nil {
 		return nil, "", err
 	}
 	if len(data) == 0 {
-		return nil, "", fmt.Errorf("即梦返回的视频为空")
+		return nil, "", fmt.Errorf("上游返回的视频为空")
 	}
 	mime := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
 	if !strings.HasPrefix(mime, "video/") {

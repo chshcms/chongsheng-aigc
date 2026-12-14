@@ -336,6 +336,8 @@ export interface GenerateImagePayload {
   requestId?: string
   n?: number
   webhookUrl?: string
+  /** 输出格式：gif 表示生成动图，仅支持动图的模型（如 gpt-image-2.6-flare）生效 */
+  outputFormat?: 'gif' | 'png'
   /** 参考图：data URL 或公网图片地址，用于参考生图/改图 */
   refImage?: string
   /** 参考图列表：支持多图参考生图 */

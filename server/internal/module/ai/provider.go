@@ -14,6 +14,7 @@ import (
 	"math"
 	"mime/multipart"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -88,6 +89,8 @@ type ImageRequest struct {
 	Prompt string
 	Size   string
 	N      int
+	// OutputFormat 期望输出格式：gif 表示生成动图，仅支持动图的模型接受该参数。
+	OutputFormat string
 	// RefImage 参考图：data URL 或公网图片地址，为空表示纯文生图。
 	// 保留单图字段兼容旧调用方，多图请使用 RefImages。
 	RefImage string
@@ -274,6 +277,102 @@ type EmbeddingProvider interface {
 	Embed(ctx context.Context, req EmbeddingRequest) (*EmbeddingResult, error)
 }
 
+// RerankRequest 文本重排入参。
+type RerankRequest struct {
+	Model     string
+	Query     string
+	Documents []string
+	TopN      int
+	// ReturnDocuments 是否要求上游回传原文，便于前端直接展示。
+	ReturnDocuments bool
+}
+
+// RerankItem 单条重排结果，Index 指向请求中的文档下标。
+type RerankItem struct {
+	Index    int
+	Score    float64
+	Document string
+}
+
+// RerankResult 文本重排结果，按相关度降序。
+type RerankResult struct {
+	Items []RerankItem
+}
+
+// RerankProvider 文本重排能力。
+type RerankProvider interface {
+	Name() string
+	Rerank(ctx context.Context, req RerankRequest) (*RerankResult, error)
+}
+
+// ModerationRequest 内容审核入参。
+type ModerationRequest struct {
+	Model string
+	Input []string
+}
+
+// ModerationItem 单条审核结果。
+type ModerationItem struct {
+	Flagged    bool
+	Categories map[string]bool
+	Scores     map[string]float64
+}
+
+// ModerationResult 内容审核结果。
+type ModerationResult struct {
+	Items []ModerationItem
+}
+
+// ModerationProvider 内容审核能力。
+type ModerationProvider interface {
+	Name() string
+	Moderate(ctx context.Context, req ModerationRequest) (*ModerationResult, error)
+}
+
+// AudioRequest 音频生成请求（CapAudio）：文本按指令生成语音/音频。
+type AudioRequest struct {
+	Model    string
+	Text     string
+	Voice    string
+	Format   string
+	Instruct string
+}
+
+// AudioResult 音频生成结果。
+type AudioResult struct {
+	Data     []byte
+	Mime     string
+	Duration float64
+}
+
+// AudioProvider 音频生成能力。
+type AudioProvider interface {
+	Name() string
+	GenerateAudio(ctx context.Context, req AudioRequest) (*AudioResult, error)
+}
+
+// VoiceCloneRequest 音色复刻请求：上传一段样音，注册为可复用音色。
+type VoiceCloneRequest struct {
+	Model    string
+	Name     string
+	Text     string
+	Audio    []byte
+	Mime     string
+	Filename string
+}
+
+// VoiceCloneResult 音色复刻结果。
+type VoiceCloneResult struct {
+	VoiceID  string
+	Provider string
+}
+
+// VoiceCloneProvider 音色复刻能力。
+type VoiceCloneProvider interface {
+	Name() string
+	CloneVoice(ctx context.Context, req VoiceCloneRequest) (*VoiceCloneResult, error)
+}
+
 // resolvedProvider 路由解析后的可执行配置。
 type resolvedProvider struct {
 	ProviderKey string
@@ -316,6 +415,10 @@ func imageProviderFor(rp resolvedProvider) (ImageProvider, error) {
 		if rp.ProviderKey == "dashscope" {
 			return &dashscopeImage{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 		}
+		// MiniMax 海螺生图走原生 /image_generation 接口。
+		if rp.ProviderKey == "minimax" {
+			return &minimaxImage{minimaxClient{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}}, nil
+		}
 		// 火山方舟默认在图片右下角加「AI生成」水印，这里默认关闭，模型参数可覆盖。
 		params := rp.Params
 		if rp.ProviderKey == "volcengine" {
@@ -337,6 +440,9 @@ func imageProviderFor(rp resolvedProvider) (ImageProvider, error) {
 			}, nil
 		}
 		return &openAICompat{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpointOverride: rp.Endpoint, params: params}, nil
+	case "kling":
+		// 可灵使用 AK/SK 签发 JWT，生图走原生异步任务接口。
+		return &klingImage{klingClient{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}}, nil
 	default:
 		return nil, fmt.Errorf("适配器 %s 暂未实现图像能力，请在目录中选用 openai-compat 厂商", rp.Adapter)
 	}
@@ -355,6 +461,10 @@ func speechProviderFor(rp resolvedProvider) (SpeechProvider, error) {
 		// 火山方舟兼容模式不提供语音合成，改走豆包语音技术接口。
 		if rp.ProviderKey == "volcengine" {
 			return &volcTTS{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+		}
+		// MiniMax 语音合成走原生 T2A v2 接口（返回 hex 音频）。
+		if rp.ProviderKey == "minimax" {
+			return &minimaxTTS{minimaxClient{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}}, nil
 		}
 		return &openAICompat{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpointOverride: rp.Endpoint, params: rp.Params}, nil
 	default:
@@ -376,9 +486,34 @@ func videoProviderFor(rp resolvedProvider) (VideoProvider, error) {
 		if rp.ProviderKey == "minimax" {
 			return &minimaxVideo{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 		}
-		return nil, fmt.Errorf("厂商 %s 的视频接口尚未接入，开发环境可使用 mock 厂商", rp.ProviderKey)
+		// 火山方舟 Seedance 走 /contents/generations/tasks 异步接口。
+		if rp.ProviderKey == "volcengine" {
+			return &arkVideo{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+		}
+		// 智谱 CogVideoX 走 /videos/generations + /async-result。
+		if rp.ProviderKey == "zhipu" {
+			return &zhipuVideo{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+		}
+		// a6api 等聚合站只接受 JSON 提交（multipart 会被判为 JSON 不完整），
+		// 且不支持 fps、n 等 OpenAI 扩展字段。
+		if rp.ProviderKey == "a6api" {
+			return &openAIVideo{
+				baseURL:  rp.BaseURL,
+				apiKey:   rp.APIKey,
+				endpoint: rp.Endpoint,
+				params:   rp.Params,
+				jsonBody: true,
+			}, nil
+		}
+		// 其余兼容厂商（含三方中转）按 OpenAI /videos 协议提交。
+		return &openAIVideo{
+			baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params,
+			strictOpenAI: rp.ProviderKey == "openai",
+		}, nil
 	case "minimax":
 		return &minimaxVideo{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+	case "kling":
+		return &klingVideo{klingClient{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}}, nil
 	case "volc-visual":
 		return &volcVisual{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 	default:
@@ -410,6 +545,12 @@ func transcriptionProviderFor(rp resolvedProvider) (TranscriptionProvider, error
 		if rp.ProviderKey == "volcengine" {
 			return &volcASR{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 		}
+		// MiniMax 语音识别走原生 /speech_to_text 接口。
+		if rp.ProviderKey == "minimax" {
+			return &minimaxASR{minimaxClient: minimaxClient{
+				baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params,
+			}}, nil
+		}
 		return &openAICompat{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpointOverride: rp.Endpoint, params: rp.Params}, nil
 	default:
 		return nil, fmt.Errorf("适配器 %s 暂未实现语音识别能力，请在目录中选用 openai-compat 厂商", rp.Adapter)
@@ -423,6 +564,18 @@ func musicProviderFor(rp resolvedProvider) (MusicProvider, error) {
 	switch rp.Adapter {
 	case "yinchao":
 		return &yinchaoMusic{baseURL: rp.BaseURL, apiKey: rp.APIKey}, nil
+	case "openai", "openai-compat":
+		// MiniMax 音乐生成走原生 /music_generation 接口。
+		if rp.ProviderKey == "minimax" {
+			return &minimaxMusic{minimaxClient{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}}, nil
+		}
+		// 火山方舟 Seed-Music 走 /contents/generations/tasks 异步接口。
+		if rp.ProviderKey == "volcengine" {
+			return &arkMusic{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+		}
+		return nil, fmt.Errorf("厂商 %s 的音乐接口尚未接入，开发环境可使用 mock 厂商", rp.ProviderKey)
+	case "minimax":
+		return &minimaxMusic{minimaxClient{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}}, nil
 	default:
 		return nil, fmt.Errorf("厂商 %s 的音乐接口尚未接入，开发环境可使用 mock 厂商", rp.ProviderKey)
 	}
@@ -434,10 +587,81 @@ func embeddingProviderFor(rp resolvedProvider) (EmbeddingProvider, error) {
 	}
 	switch rp.Adapter {
 	case "openai", "openai-compat":
+		// 方舟兼容模式不提供 /embeddings，走多模态向量接口。
+		if rp.ProviderKey == "volcengine" {
+			return &arkEmbedding{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+		}
+		// 百炼视觉向量模型走原生多模态向量接口。
+		if rp.ProviderKey == "dashscope" && strings.Contains(strings.ToLower(rp.Model), "vision") {
+			return &dashscopeEmbedding{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+		}
 		return &openAICompat{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpointOverride: rp.Endpoint, params: rp.Params}, nil
 	default:
 		return nil, fmt.Errorf("适配器 %s 暂未实现向量化能力，请在目录中选用 openai-compat 厂商", rp.Adapter)
 	}
+}
+
+func rerankProviderFor(rp resolvedProvider) (RerankProvider, error) {
+	if rp.Mock {
+		return mockProvider{providerKey: rp.ProviderKey}, nil
+	}
+	switch rp.Adapter {
+	case "openai", "openai-compat":
+		// 百炼兼容模式没有 /rerank，走原生文本重排接口。
+		if rp.ProviderKey == "dashscope" {
+			return &dashscopeRerank{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+		}
+		return &rerankCompat{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+	case "rerank":
+		return &rerankCompat{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+	default:
+		return nil, fmt.Errorf("适配器 %s 暂未实现重排能力，请在目录中选用 openai-compat 厂商", rp.Adapter)
+	}
+}
+
+func moderationProviderFor(rp resolvedProvider) (ModerationProvider, error) {
+	if rp.Mock {
+		return mockProvider{providerKey: rp.ProviderKey}, nil
+	}
+	switch rp.Adapter {
+	case "openai", "openai-compat":
+		return &moderationCompat{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+	default:
+		return nil, fmt.Errorf("适配器 %s 暂未实现内容审核能力，请在目录中选用 openai-compat 厂商", rp.Adapter)
+	}
+}
+
+func audioProviderFor(rp resolvedProvider) (AudioProvider, error) {
+	if rp.Mock {
+		return mockProvider{providerKey: rp.ProviderKey}, nil
+	}
+	switch rp.Adapter {
+	case "openai", "openai-compat":
+		// 百炼兼容模式没有音频生成接口，走千问音频多模态接口。
+		if rp.ProviderKey == "dashscope" {
+			return &dashscopeAudio{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+		}
+		// 火山方舟音频生成走同步 /contents/generations 接口。
+		if rp.ProviderKey == "volcengine" {
+			return &arkAudio{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+		}
+		return &openAIAudio{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+	default:
+		return nil, fmt.Errorf("适配器 %s 暂未实现音频生成能力，请在目录中选用 openai-compat 厂商", rp.Adapter)
+	}
+}
+
+func voiceCloneProviderFor(rp resolvedProvider) (VoiceCloneProvider, error) {
+	if rp.Mock {
+		return mockProvider{providerKey: rp.ProviderKey}, nil
+	}
+	switch {
+	case rp.ProviderKey == "dashscope":
+		return &dashscopeVoiceClone{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+	case rp.ProviderKey == "minimax":
+		return &minimaxVoiceClone{minimaxClient{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}}, nil
+	}
+	return nil, fmt.Errorf("厂商 %s 的音色复刻接口尚未接入，开发环境可使用 mock 厂商", rp.ProviderKey)
 }
 
 // openAICompat OpenAI 兼容适配器（对话 / 生图）。
@@ -647,18 +871,24 @@ func (p *openAICompat) generateOnce(ctx context.Context, req ImageRequest) (*Ima
 	if n <= 0 {
 		n = 1
 	}
+	// 动图输出由模型自行决定画面尺寸与帧数，请求里不能同时携带 size / aspect_ratio / n。
+	gif := strings.EqualFold(strings.TrimSpace(req.OutputFormat), "gif")
 	body := map[string]any{
 		"model":  req.Model,
 		"prompt": req.Prompt,
 	}
-	if !p.volcImage {
-		body["n"] = n
-	}
-	if req.Size != "" {
-		body["size"] = req.Size
+	if gif {
+		body["output_format"] = "gif"
+	} else {
+		if !p.volcImage {
+			body["n"] = n
+		}
+		if req.Size != "" {
+			body["size"] = req.Size
+		}
 	}
 	// 支持 image 字段的厂商（火山方舟）：图生图仍走 /images/generations
-	if len(refs) > 0 {
+	if !gif && len(refs) > 0 {
 		images := make([]string, 0, len(refs))
 		for _, ref := range refs {
 			value, err := p.refImageValue(ctx, ref)
@@ -724,6 +954,10 @@ func parseImageResponse(resp *http.Response) (*ImageResult, error) {
 				continue
 			}
 			out.Data = decoded
+			// 部分模型返回 GIF 动图，按实际内容识别 MIME，避免按 PNG 落库。
+			if detected := http.DetectContentType(decoded); strings.HasPrefix(detected, "image/") {
+				out.Mime = detected
+			}
 		}
 		if out.URL != "" || len(out.Data) > 0 {
 			result.Outputs = append(result.Outputs, out)
@@ -1161,6 +1395,63 @@ func (m mockProvider) GenerateMusic(ctx context.Context, req MusicRequest) (*Mus
 		seconds = 30
 	}
 	return &MusicResult{Data: mockMusic(seconds), Mime: "audio/wav", Duration: seconds}, nil
+}
+
+// Rerank 按查询与文档的字重合度给出确定性分数，便于本地验证重排链路。
+func (m mockProvider) Rerank(_ context.Context, req RerankRequest) (*RerankResult, error) {
+	queryRunes := map[rune]bool{}
+	for _, r := range req.Query {
+		queryRunes[r] = true
+	}
+	total := len([]rune(req.Query))
+	if total == 0 {
+		total = 1
+	}
+	items := make([]RerankItem, 0, len(req.Documents))
+	for i, doc := range req.Documents {
+		hit := 0
+		for _, r := range doc {
+			if queryRunes[r] {
+				hit++
+			}
+		}
+		items = append(items, RerankItem{Index: i, Score: float64(hit) / float64(total), Document: doc})
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].Score == items[j].Score {
+			return items[i].Index < items[j].Index
+		}
+		return items[i].Score > items[j].Score
+	})
+	if req.TopN > 0 && len(items) > req.TopN {
+		items = items[:req.TopN]
+	}
+	return &RerankResult{Items: items}, nil
+}
+
+// Moderate 演示审核：统一返回未违规，便于验证接口与计费链路。
+func (m mockProvider) Moderate(_ context.Context, req ModerationRequest) (*ModerationResult, error) {
+	items := make([]ModerationItem, 0, len(req.Input))
+	for range req.Input {
+		items = append(items, ModerationItem{
+			Flagged: false, Categories: map[string]bool{"mock": false}, Scores: map[string]float64{"mock": 0},
+		})
+	}
+	return &ModerationResult{Items: items}, nil
+}
+
+// GenerateAudio 演示音频生成：按字数估算时长返回一段 WAV。
+func (m mockProvider) GenerateAudio(_ context.Context, req AudioRequest) (*AudioResult, error) {
+	seconds := len([]rune(req.Text))/4 + 1
+	if seconds > 10 {
+		seconds = 10
+	}
+	return &AudioResult{Data: mockWAV(seconds), Mime: "audio/wav", Duration: float64(seconds)}, nil
+}
+
+// CloneVoice 演示音色复刻：返回一个可复用的伪音色 ID。
+func (m mockProvider) CloneVoice(_ context.Context, req VoiceCloneRequest) (*VoiceCloneResult, error) {
+	return &VoiceCloneResult{VoiceID: fmt.Sprintf("mock-voice-%d", time.Now().UnixNano()), Provider: m.Name()}, nil
 }
 
 // mockMusic 生成一段带简单旋律的 WAV，用于无密钥环境演示音乐生成链路。
