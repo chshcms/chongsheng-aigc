@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
@@ -86,18 +86,37 @@ async function saveCover() {
 const aiDialog = ref(false)
 const aiPrompt = ref('')
 const aiSize = ref('1024x1024')
+// 生成方式：动图（GIF）优先用封面专用模型，静态图走默认图像模型。
+const aiAnimated = ref(true)
 const aiRunning = ref(false)
 const aiPreview = ref('')
 const aiError = ref('')
 // 每次生成递增序号，避免上一轮轮询结果覆盖新一轮。
 let aiSeq = 0
+// 应用封面优先用该模型生成 GIF 动图；未配置该模型时由后端自动回退到默认生图模型。
+const AI_COVER_MODEL = 'gpt-image-2.6-flare'
+// 记录自动生成的描述，切换生成方式时只在用户没改过的情况下刷新。
+let aiAutoPrompt = ''
+
+function buildAiPrompt() {
+  const name = coverApp.value?.name || '应用'
+  const theme = coverApp.value?.summary || coverApp.value?.category || ''
+  const motion = aiAnimated.value ? '画面带缓慢、平滑的循环动效，' : ''
+  return `应用「${name}」的封面插画${theme ? `，主题：${theme}` : ''}。简洁现代的扁平插画风格，主体居中，留白充足，适合应用卡片展示，${motion}画面中不要出现文字。`
+}
+
+watch(aiAnimated, () => {
+  if (!aiPrompt.value || aiPrompt.value === aiAutoPrompt) {
+    aiPrompt.value = buildAiPrompt()
+    aiAutoPrompt = aiPrompt.value
+  }
+})
 
 function openAiCover() {
   aiError.value = ''
   aiPreview.value = ''
-  const name = coverApp.value?.name || '应用'
-  const theme = coverApp.value?.summary || coverApp.value?.category || ''
-  aiPrompt.value = `应用「${name}」的封面插画${theme ? `，主题：${theme}` : ''}。简洁现代的扁平插画风格，主体居中，留白充足，适合应用卡片展示，画面中不要出现文字。`
+  aiPrompt.value = buildAiPrompt()
+  aiAutoPrompt = aiPrompt.value
   aiDialog.value = true
 }
 
@@ -125,12 +144,21 @@ async function generateCover() {
   aiError.value = ''
   aiPreview.value = ''
   try {
-    const task = await aiApi.generateImage({ prompt, size: aiSize.value, scene: 'app-cover' })
+    const task = await aiApi.generateImage(
+      aiAnimated.value
+        ? { prompt, scene: 'app-cover', model: AI_COVER_MODEL, outputFormat: 'gif' }
+        : { prompt, scene: 'app-cover', size: aiSize.value },
+    )
     const done = await waitImageTask(task.id)
     if (seq !== aiSeq) return
-    const url = done.assets?.[0]?.url || ''
+    const asset = done.assets?.[0]
+    const url = asset?.url || ''
     if (!url) throw new Error('生成结果里没有图片')
     aiPreview.value = url
+    // 上游偶尔静默回退成静态图，明确提示便于再生成一次。
+    if (aiAnimated.value && !/gif/i.test(asset?.mime || '') && !/\.gif(\?|$)/i.test(url)) {
+      ElMessage.warning('本次上游返回的是静态图，可再点一次生成动图')
+    }
   } catch (err) {
     if (seq === aiSeq) aiError.value = err instanceof Error ? err.message : '生成失败'
   } finally {
@@ -556,7 +584,7 @@ onMounted(load)
     </el-dialog>
 
     <el-dialog v-model="coverVisible" :title="`应用封面：${coverApp?.name || ''}`" width="560px">
-      <p class="dialog-desc">支持 JPG、PNG、WebP、GIF，点击图片可放大查看；留空保存则恢复平台默认封面。</p>
+      <p class="dialog-desc">支持 JPG、PNG、WebP、GIF，点击图片可放大查看；AI 生成优先输出 GIF 动图，留空保存则恢复平台默认封面。</p>
       <p v-if="coverInherited && coverValue === (coverApp?.cover || '')" class="dialog-desc">当前展示的是平台默认封面，替换后将以本租户封面优先展示。</p>
       <MediaPicker v-model="coverValue" kind="image" :show-fit="false" preview-width="100%" preview-aspect="1 / 1" />
       <div class="cover-ai">
@@ -580,7 +608,13 @@ onMounted(load)
             placeholder="描述画面主体、风格与构图，例如：电商工具应用封面，蓝紫渐变背景，扁平插画风格"
           />
         </el-form-item>
-        <el-form-item label="画面比例">
+        <el-form-item label="生成方式">
+          <el-radio-group v-model="aiAnimated">
+            <el-radio-button :value="true">动图 GIF</el-radio-button>
+            <el-radio-button :value="false">静态图</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="!aiAnimated" label="画面比例">
           <el-radio-group v-model="aiSize">
             <el-radio-button value="1024x1024">1:1 方形</el-radio-button>
             <el-radio-button value="1536x864">16:9 横版</el-radio-button>
@@ -593,6 +627,11 @@ onMounted(load)
           {{ aiRunning ? '正在生成，通常需要几十秒…' : '生成结果会显示在这里' }}
         </div>
       </div>
+      <p class="ai-cover-tip">
+        {{ aiAnimated
+          ? '动图使用 gpt-image-2.6-flare 生成，尺寸由模型决定；未配置该模型时自动改用其他模型生成静态图。'
+          : '静态图使用默认图像模型，按所选比例生成。' }}
+      </p>
       <p v-if="aiError" class="ai-cover-error">{{ aiError }}</p>
       <template #footer>
         <el-button v-if="aiNeedRecharge" type="warning" plain @click="goRecharge">去充值</el-button>
@@ -757,6 +796,12 @@ onMounted(load)
   margin: 10px 0 0;
   font-size: 13px;
   color: var(--el-color-danger);
+}
+.ai-cover-tip {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
 }
 .dialog-desc {
   margin: 0 0 12px;
