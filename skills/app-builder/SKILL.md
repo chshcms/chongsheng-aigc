@@ -140,6 +140,7 @@ pnpm install
 - 主题：样式统一使用 `var(--site-bg)`、`var(--site-surface)`、`var(--site-surface-soft)`、`var(--site-ink)`、`var(--site-muted)`、`var(--site-line)`、`var(--site-brand)`，不要写死颜色；暗色主题由站点装修配色下发。
 - 语言：文案走中英双语词条，跟随站点语言（`@cs/ui/i18n` 的 `locale`，存储键 `cs-site-locale`），不要在模板里只写死中文。
 - 模型选择：调用 `/api/v1/client/ai/catalog?capability=<能力>` 后，直接展示返回的全部厂商与模型，仅过滤禁用厂商（`enabled === false`）；不要再按 `overridden === true` 或模型输入类型做二次过滤。选项展示厂商 LOGO、模型名、输入价格（如有）和输出价格。
+- 默认模型优先：目录中带 `default: true` 的模型必须排在选项列表最前（跨厂商时同样置顶；用稳定排序保留其余模型的相对顺序），并作为初始选中值；没有 `default` 标记时回退该能力目录的第一个模型。不要只按厂商返回顺序渲染，也不要只用首个厂商的模型做默认值。
 - 登录态：401 与登录按钮统一处理；Web 端跳 `/login?redirect=<当前路径>`，手机端（uni）跳 `/pages/login/index?redirect=<uni 路由>`；需要登录的页面未登录时展示登录按钮入口。参考 `references/frontend-contract.md` 的「登录态与 401 处理」。
 - 首屏样式：`src/index.ts` 必须在 `mount` 里 `await ensureCss(ctx.app.code)` 后再创建 Vue 应用（模板已实现），样式按应用 code 幂等注入；不要先挂载再异步补样式。
 - 下拉 / 浮层：自定义下拉按视口空间自动向上或向下展开（下方不足时向上），面板设置 `max-height` + 内部滚动，避免移动端被底部裁切或必须滚动整页。
