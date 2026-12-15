@@ -386,12 +386,12 @@ type resolvedProvider struct {
 	Params   map[string]any
 }
 
-var httpClient = &http.Client{Transport: &http.Transport{
+var httpClient = &http.Client{Transport: &captureTransport{base: &http.Transport{
 	Proxy:               http.ProxyFromEnvironment,
 	MaxIdleConns:        50,
 	IdleConnTimeout:     90 * time.Second,
 	TLSHandshakeTimeout: 10 * time.Second,
-}}
+}}}
 
 func chatProviderFor(rp resolvedProvider) (ChatProvider, error) {
 	if rp.Mock {
@@ -418,6 +418,17 @@ func imageProviderFor(rp resolvedProvider) (ImageProvider, error) {
 		// MiniMax 海螺生图走原生 /image_generation 接口。
 		if rp.ProviderKey == "minimax" {
 			return &minimaxImage{minimaxClient{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}}, nil
+		}
+		// 智谱 CogView 默认在图片右下角加「AI生成」水印，这里默认关闭，模型参数可覆盖。
+		if rp.ProviderKey == "zhipu" {
+			params := map[string]any{}
+			for k, v := range rp.Params {
+				params[k] = v
+			}
+			if _, ok := params["watermark_enabled"]; !ok {
+				params["watermark_enabled"] = false
+			}
+			return &openAICompat{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpointOverride: rp.Endpoint, params: params}, nil
 		}
 		// 火山方舟默认在图片右下角加「AI生成」水印，这里默认关闭，模型参数可覆盖。
 		params := rp.Params
@@ -984,6 +995,24 @@ func (p *openAICompat) generateEdit(ctx context.Context, req ImageRequest) (*Ima
 	}
 	if req.Size != "" {
 		_ = writer.WriteField("size", req.Size)
+	}
+	// 模型级参数（如智谱的 watermark_enabled=false）同样需要写入表单，
+	// 否则带参考图的改图请求会丢掉关闭水印等配置。
+	for key, value := range p.params {
+		switch key {
+		case "model", "prompt", "n", "size", "image", "image[]", "output_format":
+			continue
+		}
+		switch v := value.(type) {
+		case string:
+			_ = writer.WriteField(key, v)
+		case bool:
+			_ = writer.WriteField(key, fmt.Sprint(v))
+		case float64:
+			_ = writer.WriteField(key, fmt.Sprint(v))
+		case int:
+			_ = writer.WriteField(key, fmt.Sprint(v))
+		}
 	}
 	// 多图时使用 image[] 字段，单图沿用 image 以兼容旧接口。
 	field := "image"

@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { aiApi, tenantApi, type AITask, type TenantSummary } from '@cs/api-sdk'
+import { aiApi, tenantApi, type AITask, type PlatformTaskDetail, type TenantSummary } from '@cs/api-sdk'
 
 const loading = ref(false)
 const rows = ref<(AITask & { tenantName?: string })[]>([])
 const total = ref(0)
 const query = reactive({ page: 1, pageSize: 20, capability: '', status: '' })
+
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detail = ref<PlatformTaskDetail | null>(null)
 
 const tenants = ref<TenantSummary[]>([])
 const tenantId = ref('')
@@ -82,6 +86,43 @@ function search() {
   void load()
 }
 
+async function openDetail(row: AITask) {
+  detail.value = null
+  detailVisible.value = true
+  detailLoading.value = true
+  try {
+    detail.value = await aiApi.platformTaskDetail(row.id)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '加载任务详情失败')
+    detailVisible.value = false
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function formatJsonPayload(raw?: string) {
+  if (!raw) return '—'
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2)
+  } catch {
+    return raw
+  }
+}
+
+// 日志里新增的上游原始请求/返回挂在 upstreamRequests / upstreamResponses 下，优先提取展示。
+function pickUpstream(raw: string | undefined, key: 'upstreamRequests' | 'upstreamResponses') {
+  if (!raw) return ''
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    if (parsed && typeof parsed === 'object' && key in parsed) {
+      return JSON.stringify(parsed[key], null, 2)
+    }
+  } catch {
+    // 非 JSON 时回退到原文
+  }
+  return ''
+}
+
 onMounted(() => {
   void loadTenants()
   void load()
@@ -138,6 +179,11 @@ onMounted(() => {
         <el-table-column label="时间" width="165">
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
         </el-table-column>
+        <el-table-column label="操作" width="90" fixed="right">
+          <template #default="{ row }">
+            <el-button type="primary" link @click="openDetail(row)">详情</el-button>
+          </template>
+        </el-table-column>
       </el-table>
 
       <div v-if="total > 0" class="pager">
@@ -152,6 +198,54 @@ onMounted(() => {
         />
       </div>
     </template>
+
+    <el-dialog v-model="detailVisible" title="任务详情" width="860px" destroy-on-close>
+      <div v-loading="detailLoading" class="detail-body">
+        <template v-if="detail">
+          <el-descriptions :column="2" border size="small">
+            <el-descriptions-item label="任务 ID">{{ detail.id }}</el-descriptions-item>
+            <el-descriptions-item label="上游任务 ID">{{ detail.upstreamJobId || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="站点">{{ detail.tenantName || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="状态">
+              <el-tag :type="statusType(detail.status)" size="small" effect="light">
+                {{ statusText[detail.status] || detail.status }}
+              </el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="能力 / 场景">{{ detail.capability || '—' }} / {{ detail.scene || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="厂商 / 模型">{{ detail.provider || '—' }} / {{ detail.model || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="请求 ID">{{ detail.requestId || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="时间">{{ formatTime(detail.createdAt) }}</el-descriptions-item>
+          </el-descriptions>
+          <div v-if="detail.errorMsg" class="detail-block">
+            <div class="payload-label">失败原因</div>
+            <pre class="error">{{ detail.errorMsg }}</pre>
+          </div>
+          <template v-if="detail.logs && detail.logs.length">
+            <div v-for="(log, index) in detail.logs" :key="log.id" class="detail-block">
+              <div class="log-head">
+                <span>AI 调用日志 {{ detail.logs.length > 1 ? `#${index + 1}` : '' }}</span>
+                <span class="muted">
+                  {{ log.provider || '—' }} / {{ log.model || '—' }} · {{ formatTime(log.createdAt) }}
+                  <template v-if="log.latencyMs"> · {{ log.latencyMs }} ms</template>
+                </span>
+              </div>
+              <div v-if="log.errorMsg" class="detail-block">
+                <div class="payload-label">错误信息</div>
+                <pre class="error">{{ log.errorMsg }}</pre>
+              </div>
+              <div class="payload-label">提交到厂商的请求</div>
+              <pre>{{ pickUpstream(log.requestJson, 'upstreamRequests') || formatJsonPayload(log.requestJson) }}</pre>
+              <div class="payload-label" style="margin-top: 12px">厂商返回内容</div>
+              <pre>{{ pickUpstream(log.responseJson, 'upstreamResponses') || formatJsonPayload(log.responseJson) }}</pre>
+            </div>
+          </template>
+          <el-empty v-else description="暂无关联的 AI 调用日志（任务可能尚未执行或未产生上游请求）" :image-size="64" />
+        </template>
+      </div>
+      <template #footer>
+        <el-button @click="detailVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -186,5 +280,58 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+.detail-body {
+  min-height: 120px;
+}
+
+.detail-block {
+  margin-top: 14px;
+}
+
+.log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.muted {
+  color: #8a95a5;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.payload-label {
+  margin-bottom: 6px;
+  color: #4e5969;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.detail-body pre {
+  margin: 0;
+  max-height: 360px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f7f8fa;
+  border: 1px solid #eceef2;
+  color: #1f2329;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.detail-body pre.error {
+  background: #fef3f2;
+  border-color: #fde2e1;
+  color: #d54941;
 }
 </style>

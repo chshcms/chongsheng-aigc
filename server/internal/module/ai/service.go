@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1262,6 +1264,7 @@ type ChatSession struct {
 	UserMessage Message
 	Citations   []Citation
 	Chunks      <-chan ChatChunk
+	capture     *upstreamCapture
 }
 
 // ChatInput 对话入参。
@@ -1305,6 +1308,7 @@ func (s *Service) Embed(ctx context.Context, model string, texts []string) ([][]
 
 // PrepareChat 落库会话与用户消息并建立上游流。
 func (s *Service) PrepareChat(ctx context.Context, in ChatInput) (*ChatSession, error) {
+	ctx, capture := withUpstreamCapture(ctx)
 	if len(in.Messages) == 0 {
 		return nil, core.BadRequest("消息不能为空")
 	}
@@ -1471,11 +1475,13 @@ func (s *Service) PrepareChat(ctx context.Context, in ChatInput) (*ChatSession, 
 		UserMessage: userMsg,
 		Citations:   citations,
 		Chunks:      chunks,
+		capture:     capture,
 	}, nil
 }
 
 // CompleteChat 保存助手消息与用量（调用方应使用脱离断连的上下文）。
 func (s *Service) CompleteChat(ctx context.Context, sess *ChatSession, auth *core.AuthContext, content, reasoning string, usage *Usage) error {
+	ctx = withUpstreamCaptureValue(ctx, sess.capture)
 	latency := int(time.Since(sess.StartedAt).Milliseconds())
 	in, out := 0, 0
 	if usage != nil {
@@ -1542,6 +1548,7 @@ func (s *Service) CompleteChat(ctx context.Context, sess *ChatSession, auth *cor
 
 // FailChat 记录失败消息。
 func (s *Service) FailChat(ctx context.Context, sess *ChatSession, auth *core.AuthContext, reason string) {
+	ctx = withUpstreamCaptureValue(ctx, sess.capture)
 	msg := Message{
 		ID:             sess.AssistantID,
 		ConversationID: sess.ConversationID,
@@ -1599,6 +1606,8 @@ func conversationTitle(messages []ChatMessage) string {
 }
 
 func (s *Service) recordUsage(ctx context.Context, row UsageLog) error {
+	// 合并本次调用实际发往厂商的原始请求/响应，便于后台日志排查。
+	attachUpstreamCapture(ctx, &row)
 	if row.RequestID == "" {
 		row.RequestID = core.NewID()
 	}
@@ -1885,13 +1894,26 @@ func stageVideoRefs(taskID string, images, videos, audios []string) ([]string, [
 	return imgs, vids, auds, nil
 }
 
-// loadStagedRefs 把落盘的参考素材还原为 data URL，公网/oss 地址保持不变。
-func loadStagedRefs(paths []string) []string {
+// loadStagedRefs 把落盘的参考素材还原为 data URL；/api/media 中转地址按对象路径从存储读取，
+// 公网/oss 地址保持不变。
+func (s *Service) loadStagedRefs(ctx context.Context, paths []string) ([]string, error) {
 	out := make([]string, 0, len(paths))
-	for _, p := range paths {
+	for _, raw := range paths {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			continue
+		}
 		if strings.HasPrefix(p, "data:") || strings.HasPrefix(p, "http://") ||
 			strings.HasPrefix(p, "https://") || strings.HasPrefix(p, "oss://") {
 			out = append(out, p)
+			continue
+		}
+		if objectPath, ok := mediaObjectPath(p); ok {
+			data, err := s.readMediaObject(ctx, objectPath)
+			if err != nil {
+				return nil, fmt.Errorf("读取参考素材失败: %w", err)
+			}
+			out = append(out, "data:"+refMimeByPath(objectPath)+";base64,"+base64.StdEncoding.EncodeToString(data))
 			continue
 		}
 		data, err := os.ReadFile(p)
@@ -1900,7 +1922,52 @@ func loadStagedRefs(paths []string) []string {
 		}
 		out = append(out, "data:"+refMimeByPath(p)+";base64,"+base64.StdEncoding.EncodeToString(data))
 	}
-	return out
+	return out, nil
+}
+
+// mediaObjectPath 解析 /api/media/ 中转地址为对象存储路径。
+func mediaObjectPath(raw string) (string, bool) {
+	const marker = "/api/media/"
+	idx := strings.Index(raw, marker)
+	if idx < 0 {
+		return "", false
+	}
+	path := raw[idx+len(marker):]
+	if cut := strings.IndexAny(path, "?#"); cut >= 0 {
+		path = path[:cut]
+	}
+	if unescaped, err := url.PathUnescape(path); err == nil {
+		path = unescaped
+	}
+	path = strings.Trim(path, "/")
+	if path == "" || strings.Contains(path, "..") {
+		return "", false
+	}
+	return path, true
+}
+
+// readMediaObject 按当前站点存储读取对象内容。
+func (s *Service) readMediaObject(ctx context.Context, objectPath string) ([]byte, error) {
+	if s.st == nil {
+		return nil, fmt.Errorf("存储未配置")
+	}
+	// 队列消费等场景可能缺少租户上下文，按对象路径的租户命名空间补回，保证取到对应站点存储。
+	if tenantID := storage.ObjectTenantID(objectPath); tenantID != "" {
+		ctx = s.taskCtx(ctx, tenantID)
+	}
+	rc, err := s.st.Get(ctx, objectPath)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(io.LimitReader(rc, 50<<20))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("参考素材内容为空")
+	}
+	return data, nil
 }
 
 // refMimeByPath 按文件扩展名推断参考素材 MIME。
@@ -1992,6 +2059,7 @@ type digitalHumanJobProvider interface {
 }
 
 func (s *Service) executeVideo(ctx context.Context, taskID string) {
+	ctx, _ = withUpstreamCapture(ctx)
 	defer func() {
 		if r := recover(); r != nil {
 			s.failTask(ctx, taskID, core.CodeAIUnavailable, fmt.Sprintf("任务执行异常: %v", r))
@@ -2031,10 +2099,22 @@ func (s *Service) executeVideo(ctx context.Context, taskID string) {
 	if params.Duration <= 0 {
 		params.Duration = 5
 	}
-	// 参考素材：从落盘文件还原为 data URL，任务结束后清理。
-	refImages := loadStagedRefs(params.RefImages)
-	refVideos := loadStagedRefs(params.RefVideos)
-	refAudios := loadStagedRefs(params.RefAudios)
+	// 参考素材：从落盘文件或 /api/media 对象存储还原为 data URL，任务结束后清理。
+	refImages, err := s.loadStagedRefs(ctx, params.RefImages)
+	if err != nil {
+		s.failTask(ctx, taskID, core.CodeBadRequest, err.Error())
+		return
+	}
+	refVideos, err := s.loadStagedRefs(ctx, params.RefVideos)
+	if err != nil {
+		s.failTask(ctx, taskID, core.CodeBadRequest, err.Error())
+		return
+	}
+	refAudios, err := s.loadStagedRefs(ctx, params.RefAudios)
+	if err != nil {
+		s.failTask(ctx, taskID, core.CodeBadRequest, err.Error())
+		return
+	}
 	defer cleanupStagedRefs(params.RefImages, params.RefVideos, params.RefAudios)
 
 	started := time.Now()
@@ -2328,6 +2408,7 @@ func (s *Service) CreateDigitalHumanTask(ctx context.Context, in CreateDigitalHu
 }
 
 func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
+	ctx, _ = withUpstreamCapture(ctx)
 	defer func() {
 		if r := recover(); r != nil {
 			s.failTask(ctx, taskID, core.CodeAIUnavailable, fmt.Sprintf("任务执行异常: %v", r))
@@ -2368,8 +2449,16 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 	// 恢复执行时无需重新准备素材（尤其避免重复做文本驱动语音合成），直接查询上游结果。
 	if !resume {
 		defer cleanupStagedRefs([]string{params.Image}, []string{params.Audio})
-		images := loadStagedRefs([]string{params.Image})
-		audios := loadStagedRefs([]string{params.Audio})
+		images, err := s.loadStagedRefs(ctx, []string{params.Image})
+		if err != nil {
+			s.failTask(ctx, taskID, core.CodeBadRequest, err.Error())
+			return
+		}
+		audios, err := s.loadStagedRefs(ctx, []string{params.Audio})
+		if err != nil {
+			s.failTask(ctx, taskID, core.CodeBadRequest, err.Error())
+			return
+		}
 		var imageRaw, audioRaw string
 		if len(images) > 0 {
 			imageRaw = images[0]
@@ -2381,7 +2470,6 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 			s.failTask(ctx, taskID, core.CodeBadRequest, "缺少人物形象图片")
 			return
 		}
-		var err error
 		imageData, imageMime, imageURL, err = localMediaPayload(imageRaw)
 		if err != nil {
 			s.failTask(ctx, taskID, core.CodeInternal, "形象图片处理失败: "+err.Error())
@@ -2725,8 +2813,8 @@ func (s *Service) CreateImageTask(ctx context.Context, in CreateImageInput) (*Ta
 			refs = []string{v}
 		}
 	}
-	if len(refs) > 4 {
-		return nil, false, core.BadRequest("参考图最多 4 张")
+	if len(refs) > 10 {
+		return nil, false, core.BadRequest("参考图最多 10 张")
 	}
 	for _, ref := range refs {
 		if len(ref) > 8<<20 {
@@ -2795,6 +2883,7 @@ func (s *Service) CreateImageTask(ctx context.Context, in CreateImageInput) (*Ta
 }
 
 func (s *Service) executeImage(ctx context.Context, taskID string) {
+	ctx, _ = withUpstreamCapture(ctx)
 	defer func() {
 		if r := recover(); r != nil {
 			s.failTask(ctx, taskID, core.CodeAIUnavailable, fmt.Sprintf("任务执行异常: %v", r))
@@ -2833,11 +2922,24 @@ func (s *Service) executeImage(ctx context.Context, taskID string) {
 	if params.N > 4 {
 		params.N = 4
 	}
-	// 参考图：从落盘文件还原为 data URL，任务结束后清理。
-	refs := loadStagedRefs(params.RefImages)
+	// 参考图：从落盘文件或 /api/media 对象存储还原为 data URL，任务结束后清理。
+	refs, err := s.loadStagedRefs(ctx, params.RefImages)
+	if err != nil {
+		s.failTask(ctx, taskID, core.CodeBadRequest, err.Error())
+		return
+	}
 	if len(refs) == 0 {
 		if v := strings.TrimSpace(params.RefImage); v != "" {
-			refs = []string{v}
+			resolved, rerr := s.loadStagedRefs(ctx, []string{v})
+			if rerr != nil {
+				s.failTask(ctx, taskID, core.CodeBadRequest, rerr.Error())
+				return
+			}
+			if len(resolved) > 0 {
+				refs = resolved
+			} else {
+				refs = []string{v}
+			}
 		}
 	}
 	defer cleanupStagedRefs(params.RefImages)
@@ -3315,6 +3417,7 @@ type SpeechInput struct {
 
 // GenerateSpeech 同步合成语音并落地为音频资产。
 func (s *Service) GenerateSpeech(ctx context.Context, in SpeechInput) (*AssetView, error) {
+	ctx, _ = withUpstreamCapture(ctx)
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
 		return nil, core.BadRequest("请输入要合成的文本")
@@ -3472,6 +3575,7 @@ func (s *Service) GenerateSpeech(ctx context.Context, in SpeechInput) (*AssetVie
 // PreviewSpeech 合成音色试听音频，并按租户缓存为文件：
 // 同一租户下所有 C 端用户共用一份缓存，不创建用户资产、不计费。
 func (s *Service) PreviewSpeech(ctx context.Context, in SpeechInput) (string, error) {
+	ctx, _ = withUpstreamCapture(ctx)
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
 		text = "你好，这是音色试听。"
@@ -3538,6 +3642,7 @@ type TranscriptionView struct {
 
 // Transcribe 语音识别（上传音频转文字）。
 func (s *Service) Transcribe(ctx context.Context, in TranscribeInput) (*TranscriptionView, error) {
+	ctx, _ = withUpstreamCapture(ctx)
 	if len(in.Data) == 0 {
 		return nil, core.BadRequest("请上传音频文件")
 	}
@@ -3663,6 +3768,7 @@ type MusicInput struct {
 
 // GenerateMusic 生成音乐并保存为资产。
 func (s *Service) GenerateMusic(ctx context.Context, in MusicInput) (*AssetView, error) {
+	ctx, _ = withUpstreamCapture(ctx)
 	prompt := strings.TrimSpace(in.Prompt)
 	if prompt == "" {
 		return nil, core.BadRequest("请描述想要的音乐")
@@ -4127,6 +4233,81 @@ func (s *Service) ListPlatformTasks(ctx context.Context, q TaskQuery, tenantID s
 		out = append(out, PlatformTaskView{GenerationTask: row, TenantName: name})
 	}
 	return out, total, nil
+}
+
+// TaskUpstreamLog 任务关联的一次 AI 调用日志，附带实际发往厂商的请求与返回。
+type TaskUpstreamLog struct {
+	ID            string    `json:"id"`
+	Status        string    `json:"status"`
+	ErrorMsg      string    `json:"errorMsg"`
+	Provider      string    `json:"provider"`
+	Model         string    `json:"model"`
+	RequestID     string    `json:"requestId"`
+	UpstreamJobID string    `json:"upstreamJobId"`
+	LatencyMs     int       `json:"latencyMs"`
+	RequestJSON   string    `json:"requestJson"`
+	ResponseJSON  string    `json:"responseJson"`
+	CreatedAt     time.Time `json:"createdAt"`
+}
+
+// PlatformTaskDetail 平台任务详情：包含任务参数、结果及关联的 AI 调用日志。
+type PlatformTaskDetail struct {
+	PlatformTaskView
+	Params map[string]any    `json:"params"`
+	Result map[string]any    `json:"result"`
+	Logs   []TaskUpstreamLog `json:"logs"`
+}
+
+// GetPlatformTaskDetail 平台侧查询单个任务详情，并带出同请求 ID 的 AI 日志原文。
+func (s *Service) GetPlatformTaskDetail(ctx context.Context, taskID string) (*PlatformTaskDetail, error) {
+	var task GenerationTask
+	if err := s.db.WithContext(core.WithPlatform(ctx)).Where("id = ?", taskID).First(&task).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, core.AITaskNotFound("任务不存在")
+		}
+		return nil, core.Internal(err)
+	}
+	name := task.TenantID
+	if s.tenants != nil {
+		if tc, err := s.tenants.PlatformContext(ctx, task.TenantID); err == nil && tc != nil && tc.Name != "" {
+			name = tc.Name
+		}
+	}
+	detail := &PlatformTaskDetail{
+		PlatformTaskView: PlatformTaskView{GenerationTask: task, TenantName: name},
+		Params:           map[string]any{},
+		Result:           map[string]any{},
+		Logs:             []TaskUpstreamLog{},
+	}
+	if task.ParamsJSON != "" {
+		_ = json.Unmarshal([]byte(task.ParamsJSON), &detail.Params)
+	}
+	if task.ResultJSON != "" {
+		_ = json.Unmarshal([]byte(task.ResultJSON), &detail.Result)
+	}
+	if strings.TrimSpace(task.RequestID) != "" {
+		var logs []PlatformAILog
+		if err := s.db.WithContext(core.WithPlatform(ctx)).
+			Where("request_id = ? AND tenant_id = ?", task.RequestID, task.TenantID).
+			Order("created_at asc").Find(&logs).Error; err == nil {
+			for _, item := range logs {
+				detail.Logs = append(detail.Logs, TaskUpstreamLog{
+					ID:            item.ID,
+					Status:        item.Status,
+					ErrorMsg:      item.ErrorMsg,
+					Provider:      item.Provider,
+					Model:         item.Model,
+					RequestID:     item.RequestID,
+					UpstreamJobID: item.UpstreamJobID,
+					LatencyMs:     item.LatencyMs,
+					RequestJSON:   item.RequestJSON,
+					ResponseJSON:  item.ResponseJSON,
+					CreatedAt:     item.CreatedAt,
+				})
+			}
+		}
+	}
+	return detail, nil
 }
 
 // AssetQuery 资产列表查询。

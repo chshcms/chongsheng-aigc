@@ -32,6 +32,7 @@ type RunResult struct {
 
 // RunOnce 同步执行一次对话并结算计费，不落会话消息。
 func (s *Service) RunOnce(ctx context.Context, in RunRequest) (*RunResult, error) {
+	ctx, _ = withUpstreamCapture(ctx)
 	if len(in.Messages) == 0 {
 		return nil, core.BadRequest("消息不能为空")
 	}

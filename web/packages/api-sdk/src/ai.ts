@@ -327,6 +327,27 @@ export interface AITask {
   updatedAt: string
 }
 
+export interface AITaskLog {
+  id: string
+  status: string
+  errorMsg?: string
+  provider: string
+  model: string
+  requestId: string
+  upstreamJobId?: string
+  latencyMs?: number
+  requestJson: string
+  responseJson: string
+  createdAt: string
+}
+
+export interface PlatformTaskDetail extends Omit<AITask, 'params' | 'result' | 'assets'> {
+  tenantName?: string
+  params?: Record<string, unknown>
+  result?: Record<string, unknown>
+  logs: AITaskLog[]
+}
+
 export interface GenerateImagePayload {
   prompt: string
   providerKey?: string
@@ -570,6 +591,10 @@ export const aiApi = {
     params: { tenantId?: string; page?: number; pageSize?: number; status?: string; capability?: string } = {},
   ) {
     return request<PageResult<AITask & { tenantName?: string }>>({ url: '/platform/ai/tasks', params })
+  },
+  // 平台侧任务详情：附带该任务关联 AI 日志里的上游原始请求与返回。
+  platformTaskDetail(id: string) {
+    return request<PlatformTaskDetail>({ url: `/platform/ai/tasks/${id}` })
   },
   generateImage(payload: GenerateImagePayload) {
     return request<AITask>({ url: '/ai/images/generations', method: 'POST', data: payload })

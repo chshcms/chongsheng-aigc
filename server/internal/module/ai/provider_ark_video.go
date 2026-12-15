@@ -404,18 +404,22 @@ func mediaAspectRatio(size string) float64 {
 }
 
 func arkFailText(message string, status int, raw []byte) string {
+	text := "未知错误"
 	if msg := strings.TrimSpace(message); msg != "" {
-		return msg
-	}
-	if status > 0 && raw != nil {
-		text := strings.TrimSpace(string(raw))
-		if len(text) > 200 {
-			text = text[:200]
+		text = msg
+	} else if status > 0 && raw != nil {
+		body := strings.TrimSpace(string(raw))
+		if len(body) > 200 {
+			body = body[:200]
 		}
-		if text != "" {
-			return fmt.Sprintf("HTTP %d %s", status, text)
+		if body != "" {
+			text = fmt.Sprintf("HTTP %d %s", status, body)
+		} else {
+			text = fmt.Sprintf("HTTP %d", status)
 		}
-		return fmt.Sprintf("HTTP %d", status)
 	}
-	return "未知错误"
+	if strings.Contains(strings.ToLower(text), "real person") {
+		text += "（方舟检测到参考图可能包含真实人物：请将口播人物参考图换成虚拟人物/卡通形象，或不上传人物参考图；如需使用真人形象，请在方舟控制台完成真人素材授权后使用已授权素材）"
+	}
+	return text
 }

@@ -778,6 +778,11 @@ func (s *Service) Save(ctx context.Context, id string, in Input) (*View, error) 
 			// 配置项由应用包内置定义，不允许通过保存接口增删或修改。
 			rawSettings = []byte(row.SettingsSchemaJSON)
 		}
+		// 应用市场应用的作者与版本由市场开发者与安装包维护，不允许本地修改。
+		if existing.Source == SourceMarket {
+			in.Author = row.Author
+			in.Version = row.Version
+		}
 		// 平台未获得授权的应用不可上架，避免向租户暴露。
 		if in.Status == StatusPublished {
 			licensed, err := s.isLicensed(ctx, row.ID)

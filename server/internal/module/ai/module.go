@@ -979,6 +979,7 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudiencePlatform, http.MethodGet, "/ai/usage-logs", h.PlatformUsageLogs, core.Perm("platform:ai:logs:view"))
 	r.Add(core.AudiencePlatform, http.MethodGet, "/ai/logs", h.PlatformLogs, core.Perm("platform:ai:logs:view"))
 	r.Add(core.AudiencePlatform, http.MethodGet, "/ai/tasks", h.PlatformTasks, core.Perm("platform:ai:logs:view"))
+	r.Add(core.AudiencePlatform, http.MethodGet, "/ai/tasks/:id", h.PlatformTaskDetail, core.Perm("platform:ai:logs:view"))
 
 	r.Add(core.AudienceAdmin, http.MethodGet, "/ai/access", h.TenantAccess, core.Perm("admin:ai:access:view"))
 	r.Add(core.AudienceAdmin, http.MethodGet, "/ai/providers", h.TenantProviders, core.Perm("admin:ai:provider:list"))

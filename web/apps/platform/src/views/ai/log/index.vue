@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // AI日志：总后台查看各站点的 AI 调用记录，包含请求参数、返回结果与失败错误。
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { aiApi, tenantApi, type AIUsageLog, type TenantSummary } from '@cs/api-sdk'
 import { useIsMobile } from '@/composables/useResponsive'
@@ -79,6 +79,23 @@ function openDetail(row: AIUsageLog) {
   detail.value = row
   detailVisible.value = true
 }
+
+// 新日志会把实际发往厂商的请求与返回挂在 upstreamRequests / upstreamResponses 下。
+function extractUpstream(raw: string | undefined, key: 'upstreamRequests' | 'upstreamResponses') {
+  if (!raw) return ''
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    if (parsed && typeof parsed === 'object' && key in parsed) {
+      return JSON.stringify(parsed[key], null, 2)
+    }
+  } catch {
+    // 非 JSON 时回退原文展示
+  }
+  return ''
+}
+
+const upstreamRequestText = computed(() => extractUpstream(detail.value?.requestJson, 'upstreamRequests'))
+const upstreamResponseText = computed(() => extractUpstream(detail.value?.responseJson, 'upstreamResponses'))
 
 function formatTime(value?: string | null) {
   if (!value) return '—'
@@ -240,12 +257,12 @@ onMounted(() => {
           <pre class="error">{{ detail.errorMsg }}</pre>
         </div>
         <div class="detail-block">
-          <div class="payload-label">提交参数</div>
-          <pre>{{ formatJsonPayload(detail.requestJson) }}</pre>
+          <div class="payload-label">{{ upstreamRequestText ? '提交到厂商的请求' : '提交参数' }}</div>
+          <pre>{{ upstreamRequestText || formatJsonPayload(detail.requestJson) }}</pre>
         </div>
         <div class="detail-block">
-          <div class="payload-label">返回内容</div>
-          <pre>{{ formatJsonPayload(detail.responseJson) }}</pre>
+          <div class="payload-label">{{ upstreamResponseText ? '厂商返回内容' : '返回内容' }}</div>
+          <pre>{{ upstreamResponseText || formatJsonPayload(detail.responseJson) }}</pre>
         </div>
       </template>
     </el-dialog>

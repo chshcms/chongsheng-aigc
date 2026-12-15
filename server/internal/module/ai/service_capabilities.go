@@ -62,6 +62,7 @@ type EmbeddingView struct {
 
 // EmbedTexts 对外文本向量化：批量文本 → 向量，按 token 计费。
 func (s *Service) EmbedTexts(ctx context.Context, in EmbeddingInput) (*EmbeddingView, error) {
+	ctx, _ = withUpstreamCapture(ctx)
 	texts := make([]string, 0, len(in.Input))
 	for _, t := range in.Input {
 		if strings.TrimSpace(t) == "" {
@@ -180,6 +181,7 @@ type RerankView struct {
 
 // Rerank 文本重排：查询语句 → 文档相关度排序，按次计费。
 func (s *Service) Rerank(ctx context.Context, in RerankInput) (*RerankView, error) {
+	ctx, _ = withUpstreamCapture(ctx)
 	query := strings.TrimSpace(in.Query)
 	if query == "" {
 		return nil, core.BadRequest("请输入查询语句")
@@ -299,6 +301,7 @@ type ModerationView struct {
 
 // Moderate 内容审核：批量文本违规检测，按次计费。
 func (s *Service) Moderate(ctx context.Context, in ModerationInput) (*ModerationView, error) {
+	ctx, _ = withUpstreamCapture(ctx)
 	inputs := make([]string, 0, len(in.Input))
 	for _, t := range in.Input {
 		if strings.TrimSpace(t) != "" {
@@ -389,6 +392,7 @@ type AudioGenInput struct {
 
 // GenerateAudio 音频生成：按指令合成语音/音频，按秒计费并落库为资产。
 func (s *Service) GenerateAudio(ctx context.Context, in AudioGenInput) (*AssetView, error) {
+	ctx, _ = withUpstreamCapture(ctx)
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
 		return nil, core.BadRequest("请输入要生成的文本")
@@ -544,6 +548,7 @@ type VoiceCloneView struct {
 
 // CloneVoice 音色复刻：上传样音注册为可复用音色，按次计费。
 func (s *Service) CloneVoice(ctx context.Context, in VoiceCloneInput) (*VoiceCloneView, error) {
+	ctx, _ = withUpstreamCapture(ctx)
 	if len(in.Audio) == 0 {
 		return nil, core.BadRequest("请上传音色样音")
 	}

@@ -16,6 +16,11 @@ const filters = reactive({ keyword: '', category: '', status: '', page: 1, pageS
 const total = ref(0)
 const categories = ref<string[]>([])
 
+// 应用图标既支持 Element 图标名，也支持图片地址（如市场下载到本地的图标）。
+function isImageIcon(icon?: string): boolean {
+  return !!icon && /^(https?:|\/|data:|\.\/|\.\.\/)/.test(icon)
+}
+
 // 零售价配置：应用信息只读，仅允许调整售卖给站点的价格。
 const priceDialog = ref(false)
 const priceTarget = ref<AppView | null>(null)
@@ -441,6 +446,9 @@ const canEditFull = computed(() => {
 // 插件清单仅对自建应用开放；新建应用默认按自建应用创建。
 const showManifest = computed(() => canEditFull.value)
 
+// 应用市场应用的作者由市场开发者信息维护，不允许在总后台修改。
+const authorLocked = computed(() => editorTarget.value?.source === 'market')
+
 function openEditor(row?: AppView) {
   editorTarget.value = row || null
   Object.assign(editorForm, {
@@ -770,6 +778,7 @@ onMounted(() => {
           <div class="app-cell">
             <div class="icon">
               <img v-if="row.cover" :src="row.cover" class="icon__cover" alt="" />
+              <img v-else-if="isImageIcon(row.icon)" :src="row.icon" class="icon__cover" alt="" />
               <el-icon v-else><component :is="row.icon || 'Grid'" /></el-icon>
             </div>
             <div>
@@ -921,7 +930,7 @@ onMounted(() => {
             show-icon
             class="manifest-tip"
           >
-            内置 / 官方 / 应用市场应用由应用包维护，仅可编辑名称、图标、封面、分类、简介等基础信息，应用标识、入口路径、插件清单与配置项不可修改。
+            内置 / 官方 / 应用市场应用由应用包维护，仅可编辑名称、图标、封面、分类、简介等基础信息，应用标识、入口路径、插件清单与配置项不可修改；应用市场应用的作者由市场维护，不可修改。
           </el-alert>
           <div class="form-grid">
             <el-form-item label="应用标识" required>
@@ -942,7 +951,8 @@ onMounted(() => {
               <el-input v-model="editorForm.category" maxlength="32" />
             </el-form-item>
             <el-form-item label="版本">
-              <el-input v-model="editorForm.version" placeholder="1.0.0" />
+              <el-input v-model="editorForm.version" placeholder="1.0.0" :disabled="authorLocked" />
+              <div v-if="authorLocked" class="form-hint">版本由应用市场安装包维护，不可修改。</div>
             </el-form-item>
             <el-form-item label="入口路径">
               <el-input
@@ -953,7 +963,8 @@ onMounted(() => {
               <div v-if="!canEditFull" class="form-hint">入口路径由应用包决定，不可修改。</div>
             </el-form-item>
             <el-form-item label="作者">
-              <el-input v-model="editorForm.author" maxlength="64" />
+              <el-input v-model="editorForm.author" maxlength="64" :disabled="authorLocked" />
+              <div v-if="authorLocked" class="form-hint">作者由应用市场开发者信息维护，不可修改。</div>
             </el-form-item>
             <el-form-item label="简介">
               <el-input v-model="editorForm.summary" maxlength="120" />

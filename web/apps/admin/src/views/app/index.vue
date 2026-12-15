@@ -57,6 +57,11 @@ const coverSaving = ref(false)
 // 弹窗展示的是平台默认封面（租户尚未自定义）时给出说明。
 const coverInherited = ref(false)
 
+// 应用图标既支持 Element 图标名，也支持图片地址（如市场下载到本地的图标）。
+function isImageIcon(icon?: string): boolean {
+  return !!icon && /^(https?:|\/|data:|\.\/|\.\.\/)/.test(icon)
+}
+
 function openCover(row: AppView) {
   if (!row.install?.id) return
   coverApp.value = row
@@ -419,6 +424,7 @@ onMounted(load)
                   @click="item.installed && openCover(item)"
                 >
                   <img v-if="item.cover" :src="item.cover" :alt="item.name" />
+                  <img v-else-if="isImageIcon(item.icon)" :src="item.icon" :alt="item.name" />
                   <el-icon v-else><component :is="item.icon || 'Grid'" /></el-icon>
                   <span v-if="item.installed" class="icon-edit">
                     <el-icon><camera /></el-icon>
@@ -730,6 +736,13 @@ onMounted(load)
   font-size: 13px;
   line-height: 1.6;
   min-height: 44px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: break-word;
 }
 .summary.unauthorized {
   min-height: 0;

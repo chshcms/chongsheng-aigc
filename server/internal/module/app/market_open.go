@@ -233,6 +233,8 @@ func (s *Service) InstallFromMarket(
 	if err != nil {
 		return nil, err
 	}
+	// 同步市场应用作者；新安装（非覆盖升级）时下载市场图标覆盖本地应用封面。
+	s.syncMarketMeta(ctx, appRow, appID, siteDomain, userToken, action == "created")
 	view, err := s.Get(ctx, appRow.ID)
 	if err != nil {
 		return nil, err
@@ -398,6 +400,198 @@ func (s *Service) downloadMarketPackage(ctx context.Context, rawURL, userToken s
 		return nil, core.BadRequest("安装包超过 200MB 限制")
 	}
 	return data, nil
+}
+
+const maxMarketIconSize = 5 << 20
+
+// syncMarketMeta 从市场应用详情同步本地元数据：作者始终以市场开发者信息为准；
+// syncCover 为 true 时把市场图标下载到本地并覆盖本地应用封面。
+// 元数据只是展示增强，获取或下载失败不回滚安装。
+func (s *Service) syncMarketMeta(ctx context.Context, appRow *App, appID, siteDomain, userToken string, syncCover bool) {
+	detailPath := "/api/open/market/apps/" + url.PathEscape(appID)
+	res, err := s.marketCall(ctx, http.MethodGet, detailPath, siteDomain, userToken, nil)
+	if err != nil || res.StatusCode >= 300 {
+		slog.Warn("fetch market app detail failed", "app_id", appID, "error", err)
+		return
+	}
+	var info struct {
+		Icon      string `json:"icon"`
+		Developer string `json:"developer"`
+		Author    string `json:"author"`
+		App       *struct {
+			Icon      string `json:"icon"`
+			Developer string `json:"developer"`
+			Author    string `json:"author"`
+		} `json:"app"`
+	}
+	if err := json.Unmarshal(res.Body, &info); err != nil {
+		slog.Warn("parse market app detail failed", "app_id", appID, "error", err)
+		return
+	}
+	icon := strings.TrimSpace(info.Icon)
+	author := strings.TrimSpace(info.Developer)
+	if author == "" {
+		author = strings.TrimSpace(info.Author)
+	}
+	if info.App != nil {
+		if icon == "" {
+			icon = strings.TrimSpace(info.App.Icon)
+		}
+		if author == "" {
+			author = strings.TrimSpace(info.App.Developer)
+		}
+		if author == "" {
+			author = strings.TrimSpace(info.App.Author)
+		}
+	}
+	updates := map[string]any{}
+	if author != "" {
+		updates["author"] = author
+	}
+	if syncCover && marketIconDownloadable(icon) {
+		localURL, err := s.downloadMarketIcon(ctx, appRow.Code, resolveMarketURL(icon), userToken)
+		if err != nil {
+			slog.Warn("download market app cover failed", "app_id", appID, "code", appRow.Code, "error", err)
+		} else {
+			updates["cover"] = localURL
+		}
+	}
+	if len(updates) == 0 {
+		return
+	}
+	now := nowUTC()
+	updates["updated_at"] = now
+	if err := s.platform(ctx).Model(&App{}).Where("id = ?", appRow.ID).Updates(updates).Error; err != nil {
+		slog.Warn("save market app meta failed", "app_id", appID, "code", appRow.Code, "error", err)
+		return
+	}
+	if author != "" {
+		appRow.Author = author
+	}
+	if cover, ok := updates["cover"].(string); ok {
+		appRow.Cover = cover
+	}
+	appRow.UpdatedAt = now
+}
+
+// marketIconDownloadable 判断市场图标是否为可下载的图片地址。
+func marketIconDownloadable(icon string) bool {
+	if icon == "" {
+		return false
+	}
+	lower := strings.ToLower(icon)
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(icon, "/")
+}
+
+// downloadMarketIcon 下载市场图标到本地存储并返回可访问地址。
+func (s *Service) downloadMarketIcon(ctx context.Context, code, rawURL, userToken string) (string, error) {
+	target, err := validateOutboundURL(ctx, rawURL)
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return "", core.BadRequest("应用图标下载地址不合法")
+	}
+	if base, err := url.Parse(marketOpenBaseURL); err == nil &&
+		strings.EqualFold(target.Host, base.Host) && strings.TrimSpace(userToken) != "" {
+		req.Header.Set("X-User-Token", userToken)
+	}
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("too many redirects")
+			}
+			_, err := validateOutboundURL(next.Context(), next.URL.String())
+			return err
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", core.BadRequest("下载应用图标失败: " + err.Error())
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 300 {
+		return "", core.BadRequest(fmt.Sprintf("下载应用图标失败（HTTP %d）", resp.StatusCode))
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMarketIconSize+1))
+	if err != nil {
+		return "", core.BadRequest("读取应用图标失败: " + err.Error())
+	}
+	if len(data) == 0 {
+		return "", core.BadRequest("应用图标内容为空")
+	}
+	if int64(len(data)) > maxMarketIconSize {
+		return "", core.BadRequest("应用图标超过 5MB 限制")
+	}
+	ext := marketIconExt(resp.Header.Get("Content-Type"), target.Path, data)
+	if ext == "" {
+		return "", core.BadRequest("应用图标不是支持的图片格式")
+	}
+	dir := filepath.Join(s.storageDir(), "app-icons")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", core.Internal(err)
+	}
+	// 清理同一应用旧的本地图标，避免重复安装残留文件。
+	if entries, err := os.ReadDir(dir); err == nil {
+		prefix := code + "-"
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasPrefix(entry.Name(), prefix) {
+				_ = os.Remove(filepath.Join(dir, entry.Name()))
+			}
+		}
+	}
+	name := code + "-" + core.NewID() + ext
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+		return "", core.Internal(err)
+	}
+	return "/storage/app-icons/" + name, nil
+}
+
+// marketIconExt 结合响应类型、文件头与地址后缀确定图片扩展名，无法识别返回空。
+func marketIconExt(contentType, urlPath string, data []byte) string {
+	sniff := strings.ToLower(http.DetectContentType(data))
+	if strings.HasPrefix(sniff, "text/html") {
+		return ""
+	}
+	if ext := iconExtByMedia(strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))); ext != "" {
+		return ext
+	}
+	if ext := iconExtByMedia(strings.TrimSpace(strings.Split(sniff, ";")[0])); ext != "" {
+		return ext
+	}
+	return iconExtByPath(filepath.Ext(urlPath))
+}
+
+func iconExtByMedia(media string) string {
+	switch media {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	case "image/svg+xml":
+		return ".svg"
+	case "image/x-icon", "image/vnd.microsoft.icon":
+		return ".ico"
+	case "image/avif":
+		return ".avif"
+	}
+	return ""
+}
+
+func iconExtByPath(ext string) string {
+	switch strings.ToLower(ext) {
+	case ".png", ".gif", ".webp", ".svg", ".ico", ".avif":
+		return strings.ToLower(ext)
+	case ".jpg", ".jpeg":
+		return ".jpg"
+	}
+	return ""
 }
 
 // isForbiddenIP 判断地址是否属于不应由服务端主动访问的范围。

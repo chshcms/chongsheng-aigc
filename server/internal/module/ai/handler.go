@@ -842,6 +842,15 @@ func (h *Handler) PlatformTasks(c *gin.Context) {
 	core.OK(c, core.NewPageResult(list, total, q.PageQuery))
 }
 
+func (h *Handler) PlatformTaskDetail(c *gin.Context) {
+	detail, err := h.svc.GetPlatformTaskDetail(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, detail)
+}
+
 func (h *Handler) ListAssets(c *gin.Context) {
 	var req struct {
 		Page     int    `form:"page"`
