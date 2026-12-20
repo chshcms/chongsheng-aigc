@@ -18,12 +18,18 @@ import (
 
 // QuoteInput 报价入参：按能力、模型、规格与用量试算，不产生扣费。
 type QuoteInput struct {
-	Capability string  `json:"capability"`
-	Provider   string  `json:"provider"`
-	Model      string  `json:"model"`
-	Variant    string  `json:"variant"`
-	Unit       string  `json:"unit"`
-	Quantity   float64 `json:"quantity"`
+	Capability        string            `json:"capability"`
+	Provider          string            `json:"provider"`
+	Model             string            `json:"model"`
+	Variant           string            `json:"variant"`
+	Unit              string            `json:"unit"`
+	Quantity          float64           `json:"quantity"`
+	Params            map[string]string `json:"params,omitempty"`
+	TokensIn          int               `json:"tokensIn,omitempty"`
+	TokensOut         int               `json:"tokensOut,omitempty"`
+	InputImages       int               `json:"inputImages,omitempty"`
+	InputVideoSeconds float64           `json:"inputVideoSeconds,omitempty"`
+	InputAudioSeconds float64           `json:"inputAudioSeconds,omitempty"`
 }
 
 // QuoteView 报价结果，三层价格快照。
@@ -58,23 +64,31 @@ func (s *Service) Quote(ctx context.Context, in QuoteInput) (*QuoteView, error) 
 		qty = 1
 	}
 	tenantID, _ := tenantIDOf(ctx)
-	price, err := s.findPrice(ctx, tenantID, ai.MeterInput{
+	meterIn := ai.MeterInput{
 		Capability: in.Capability, Provider: strings.TrimSpace(in.Provider),
 		Model: in.Model, Variant: in.Variant, Unit: in.Unit, Quantity: qty,
-	})
+		Params: in.Params, TokensIn: in.TokensIn, TokensOut: in.TokensOut,
+		InputImages: in.InputImages, InputVideoSeconds: in.InputVideoSeconds, InputAudioSeconds: in.InputAudioSeconds,
+	}
+	price, err := s.findPrice(ctx, tenantID, meterIn)
 	if err != nil {
 		return nil, err
 	}
 	if price == nil {
 		return nil, core.NotFound("该能力尚未配置价目，请先在价目配置中维护")
 	}
+	fullCost, fullInbound, fullRetail, _ := priceAmounts(price, meterIn, qty)
+	unitRetail := price.RetailPrice
+	if unitRetail <= 0 {
+		unitRetail = price.SuggestPrice
+	}
 	view := &QuoteView{
 		Capability: in.Capability, Model: in.Model, Variant: price.Variant, Unit: price.Unit, Quantity: qty,
 		PriceItemID: price.ID, PriceVersion: price.Version,
-		UnitCost: price.CostPrice, UnitInbound: price.InboundPrice, UnitRetail: price.SuggestPrice,
-		CostAmount:    round4(price.CostPrice * qty),
-		InboundAmount: round4(price.InboundPrice * qty),
-		RetailAmount:  round4(price.SuggestPrice * qty),
+		UnitCost: price.CostPrice, UnitInbound: price.InboundPrice, UnitRetail: unitRetail,
+		CostAmount:    round4(fullCost),
+		InboundAmount: round4(fullInbound),
+		RetailAmount:  round4(fullRetail),
 	}
 	view.GrossMargin = round4(view.InboundAmount - view.CostAmount)
 	return view, nil

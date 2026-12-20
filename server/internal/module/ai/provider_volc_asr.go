@@ -77,7 +77,7 @@ func (v *volcASR) Transcribe(ctx context.Context, req TranscriptionRequest) (*Tr
 	body := map[string]any{
 		"user":    map[string]any{"uid": v.apiKey},
 		"audio":   map[string]any{"data": base64.StdEncoding.EncodeToString(req.Data)},
-		"request": map[string]any{"model_name": "bigmodel"},
+		"request": map[string]any{"model_name": "bigmodel", "show_utterances": true},
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -116,21 +116,64 @@ func (v *volcASR) Transcribe(ctx context.Context, req TranscriptionRequest) (*Tr
 		}
 		return nil, fmt.Errorf("上游返回 %d: %s", resp.StatusCode, detail)
 	}
+	type volcUtterance struct {
+		StartTime float64 `json:"start_time"`
+		EndTime   float64 `json:"end_time"`
+		Start     float64 `json:"start"`
+		End       float64 `json:"end"`
+		Text      string  `json:"text"`
+	}
 	var out struct {
 		AudioInfo struct {
 			Duration float64 `json:"duration"`
 		} `json:"audio_info"`
 		Result struct {
-			Text string `json:"text"`
+			Text       string          `json:"text"`
+			Utterances []volcUtterance `json:"utterances"`
+			Utts       []volcUtterance `json:"utts"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(payload, &out); err != nil {
 		return nil, fmt.Errorf("解析转写结果失败: %w", err)
 	}
 	text := strings.TrimSpace(out.Result.Text)
+	utts := out.Result.Utterances
+	if len(utts) == 0 {
+		utts = out.Result.Utts
+	}
+	segments := make([]TranscriptionSegment, 0, len(utts))
+	for _, u := range utts {
+		t := strings.TrimSpace(u.Text)
+		if t == "" {
+			continue
+		}
+		start, end := u.StartTime, u.EndTime
+		if start == 0 && end == 0 {
+			start, end = u.Start, u.End
+		}
+		if start == 0 && end == 0 {
+			continue
+		}
+		// 大模型接口的 start_time/end_time 为毫秒。
+		if u.StartTime != 0 || u.EndTime != 0 {
+			start /= 1000
+			end /= 1000
+		}
+		if end <= start {
+			continue
+		}
+		segments = append(segments, TranscriptionSegment{Start: start, End: end, Text: t})
+		if text == "" {
+			if len(segments) == 1 {
+				text = t
+			} else {
+				text += " " + t
+			}
+		}
+	}
 	if text == "" {
 		return nil, fmt.Errorf("上游未返回转写文本")
 	}
 	// 上游时长单位为毫秒，计价按秒使用。
-	return &TranscriptionResult{Text: text, Duration: out.AudioInfo.Duration / 1000}, nil
+	return &TranscriptionResult{Text: text, Duration: out.AudioInfo.Duration / 1000, Segments: segments}, nil
 }

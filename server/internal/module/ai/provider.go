@@ -225,10 +225,18 @@ type TranscriptionRequest struct {
 	Language string
 }
 
+// TranscriptionSegment 带时间戳的转写片段（秒）。
+type TranscriptionSegment struct {
+	Start float64
+	End   float64
+	Text  string
+}
+
 // TranscriptionResult 语音识别结果。
 type TranscriptionResult struct {
 	Text     string
 	Duration float64
+	Segments []TranscriptionSegment
 }
 
 // TranscriptionProvider 语音识别能力。
@@ -561,6 +569,12 @@ func transcriptionProviderFor(rp resolvedProvider) (TranscriptionProvider, error
 			return &minimaxASR{minimaxClient: minimaxClient{
 				baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params,
 			}}, nil
+		}
+		// 阿里云百炼兼容模式没有 /audio/transcriptions，改走原生语音识别接口（含 filetrans 异步任务）。
+		if rp.ProviderKey == "dashscope" || strings.Contains(strings.ToLower(rp.BaseURL), "dashscope.aliyuncs.com") {
+			return &dashscopeASR{
+				baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params,
+			}, nil
 		}
 		return &openAICompat{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpointOverride: rp.Endpoint, params: rp.Params}, nil
 	default:
@@ -1189,59 +1203,103 @@ func (p *openAICompat) Speech(ctx context.Context, req SpeechRequest) (*SpeechRe
 }
 
 // Transcribe 调用 OpenAI 兼容语音识别接口（multipart 上传音频）。
+// 优先请求 verbose_json 以拿到分句时间戳，上游不支持时自动回退普通 json。
 func (p *openAICompat) Transcribe(ctx context.Context, req TranscriptionRequest) (*TranscriptionResult, error) {
-	var buf bytes.Buffer
-	writer := multipart.NewWriter(&buf)
 	filename := strings.TrimSpace(req.Filename)
 	if filename == "" {
 		filename = "audio.wav"
 	}
-	part, err := writer.CreateFormFile("file", filename)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := part.Write(req.Data); err != nil {
-		return nil, err
-	}
-	if err := writer.WriteField("model", req.Model); err != nil {
-		return nil, err
-	}
-	if language := strings.TrimSpace(req.Language); language != "" {
-		if err := writer.WriteField("language", language); err != nil {
+	var lastErr error
+	for _, format := range []string{"verbose_json", ""} {
+		var buf bytes.Buffer
+		writer := multipart.NewWriter(&buf)
+		part, err := writer.CreateFormFile("file", filename)
+		if err != nil {
 			return nil, err
 		}
+		if _, err := part.Write(req.Data); err != nil {
+			return nil, err
+		}
+		if err := writer.WriteField("model", req.Model); err != nil {
+			return nil, err
+		}
+		if format != "" {
+			if err := writer.WriteField("response_format", format); err != nil {
+				return nil, err
+			}
+		}
+		if language := strings.TrimSpace(req.Language); language != "" {
+			if err := writer.WriteField("language", language); err != nil {
+				return nil, err
+			}
+		}
+		if err := writer.Close(); err != nil {
+			return nil, err
+		}
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.resolveURL("/audio/transcriptions"), bytes.NewReader(buf.Bytes()))
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", writer.FormDataContentType())
+		if p.apiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+		}
+		resp, err := httpClient.Do(httpReq)
+		if err != nil {
+			return nil, err
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			snippet := strings.TrimSpace(string(body))
+			if len(snippet) > 512 {
+				snippet = snippet[:512]
+			}
+			lastErr = fmt.Errorf("上游返回 %d: %s", resp.StatusCode, snippet)
+			if format == "" || (resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusUnprocessableEntity && resp.StatusCode != http.StatusNotFound) {
+				return nil, lastErr
+			}
+			continue
+		}
+		var out struct {
+			Text     string  `json:"text"`
+			Duration float64 `json:"duration"`
+			Segments []struct {
+				Start float64 `json:"start"`
+				End   float64 `json:"end"`
+				Text  string  `json:"text"`
+			} `json:"segments"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil {
+			return nil, fmt.Errorf("解析转写结果失败: %w", err)
+		}
+		result := &TranscriptionResult{Text: strings.TrimSpace(out.Text), Duration: out.Duration}
+		for _, seg := range out.Segments {
+			text := strings.TrimSpace(seg.Text)
+			if text == "" || seg.End <= seg.Start {
+				continue
+			}
+			result.Segments = append(result.Segments, TranscriptionSegment{Start: seg.Start, End: seg.End, Text: text})
+		}
+		if result.Text == "" && len(result.Segments) > 0 {
+			parts := make([]string, 0, len(result.Segments))
+			for _, seg := range result.Segments {
+				parts = append(parts, seg.Text)
+			}
+			result.Text = strings.Join(parts, " ")
+		}
+		if result.Text == "" {
+			return nil, fmt.Errorf("上游未返回转写文本")
+		}
+		if result.Duration <= 0 && len(result.Segments) > 0 {
+			result.Duration = result.Segments[len(result.Segments)-1].End
+		}
+		return result, nil
 	}
-	if err := writer.Close(); err != nil {
-		return nil, err
+	if lastErr == nil {
+		lastErr = fmt.Errorf("语音识别失败")
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.resolveURL("/audio/transcriptions"), bytes.NewReader(buf.Bytes()))
-	if err != nil {
-		return nil, err
-	}
-	httpReq.Header.Set("Content-Type", writer.FormDataContentType())
-	if p.apiKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
-	}
-	resp, err := httpClient.Do(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("上游返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))
-	}
-	var out struct {
-		Text     string  `json:"text"`
-		Duration float64 `json:"duration"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&out); err != nil {
-		return nil, fmt.Errorf("解析转写结果失败: %w", err)
-	}
-	if strings.TrimSpace(out.Text) == "" {
-		return nil, fmt.Errorf("上游未返回转写文本")
-	}
-	return &TranscriptionResult{Text: strings.TrimSpace(out.Text), Duration: out.Duration}, nil
+	return nil, lastErr
 }
 
 // Embed 调用 OpenAI 兼容的 /embeddings 接口。

@@ -47,7 +47,14 @@ func (h *Handler) ClientCatalog(c *gin.Context) {
 }
 
 func (h *Handler) catalog(c *gin.Context) {
-	list, err := h.svc.ListCatalog(c.Request.Context(), c.Query("capability"))
+	var list []CatalogView
+	var err error
+	if core.TenantFrom(c.Request.Context()) != nil {
+		// 后台/成员端只展示当前租户已配置且可用的模型。
+		list, err = h.svc.ListAvailableCatalog(c.Request.Context(), c.Query("capability"))
+	} else {
+		list, err = h.svc.ListCatalog(c.Request.Context(), c.Query("capability"))
+	}
 	if err != nil {
 		core.Fail(c, err)
 		return

@@ -254,19 +254,28 @@ func (s *Service) applyClientPrice(ctx context.Context, items []CatalogView) {
 		return
 	}
 	type overrideRow struct {
-		Provider    string
-		Capability  string
-		Model       string
-		Variant     string
-		RetailPrice float64
+		Provider        string
+		Capability      string
+		Model           string
+		Variant         string
+		RetailPrice     float64
+		InputRetailJSON string
+	}
+	type overrideEntry struct {
+		retail float64
+		inputs map[string]float64
 	}
 	var rows []overrideRow
-	overrides := make(map[string]float64)
+	overrides := make(map[string]overrideEntry)
 	if err := s.db.WithContext(core.WithPlatform(ctx)).Table("billing_tenant_model_price").
-		Select("provider, capability, model, variant, retail_price").
+		Select("provider, capability, model, variant, retail_price, input_retail_json").
 		Where("tenant_id = ?", tc.ID).Scan(&rows).Error; err == nil {
 		for _, row := range rows {
-			overrides[row.Provider+"|"+row.Capability+"|"+row.Model+"|"+row.Variant] = row.RetailPrice
+			inputs := map[string]float64{}
+			if strings.TrimSpace(row.InputRetailJSON) != "" {
+				_ = json.Unmarshal([]byte(row.InputRetailJSON), &inputs)
+			}
+			overrides[row.Provider+"|"+row.Capability+"|"+row.Model+"|"+row.Variant] = overrideEntry{retail: row.RetailPrice, inputs: inputs}
 		}
 	}
 	for i := range items {
@@ -275,8 +284,19 @@ func (s *Service) applyClientPrice(ctx context.Context, items []CatalogView) {
 			for k := range model.Prices {
 				price := &model.Prices[k]
 				key := items[i].ProviderKey + "|" + model.Capability + "|" + model.Key + "|" + PriceMatchKey(price.Match)
-				if retail, ok := overrides[key]; ok && retail > 0 {
-					price.RetailPrice = retail
+				if ov, ok := overrides[key]; ok {
+					if ov.retail > 0 {
+						price.RetailPrice = ov.retail
+					}
+					tiers := map[string]*PriceTier{
+						"text": price.InputText, "image": price.InputImage,
+						"video": price.InputVideo, "audio": price.InputAudio,
+					}
+					for typ, value := range ov.inputs {
+						if tier := tiers[typ]; tier != nil {
+							tier.RetailPrice = value
+						}
+					}
 				}
 				price.CostPrice = 0
 				price.InboundPrice = 0
@@ -2024,6 +2044,34 @@ func sumSeconds(list []float64) float64 {
 }
 
 // isTransientPollError 判断恢复轮询时的超时/取消错误：上游可能仍在处理，任务保持进行中交由巡检继续查询。
+// pollVideoJob 持续按上游任务 ID 查询视频结果：单次轮询超时/临时错误时刷新心跳并短暂等待后重试，
+// 避免慢任务（超过单次轮询窗口）停留在 running 却无人继续跟进。
+func (s *Service) pollVideoJob(ctx context.Context, taskID string, jp videoJobProvider, jobID string, duration int) (*VideoResult, error) {
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		result, err := jp.PollVideoTask(ctx, jobID, duration)
+		if err == nil {
+			return result, nil
+		}
+		if !isTransientPollError(err) {
+			return nil, err
+		}
+		_ = s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", taskID).
+			Updates(map[string]any{"updated_at": nowUTC()}).Error
+		wait := 5 * time.Second
+		if attempt > 0 {
+			wait = 10 * time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
 func isTransientPollError(err error) bool {
 	if err == nil {
 		return false
@@ -2141,13 +2189,7 @@ func (s *Service) executeVideo(ctx context.Context, taskID string) {
 			s.failTask(ctx, taskID, core.CodeAIUnavailable, "该厂商不支持按任务 ID 恢复查询，请重新发起")
 			return
 		}
-		result, err = jp.PollVideoTask(ctx, task.UpstreamJobID, params.Duration)
-		if err != nil && isTransientPollError(err) {
-			// 上游仍在生成：保持 running，等待巡检再次恢复查询，不按超时判失败。
-			_ = s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", taskID).
-				Updates(map[string]any{"updated_at": nowUTC()}).Error
-			return
-		}
+		result, err = s.pollVideoJob(ctx, taskID, jp, task.UpstreamJobID, params.Duration)
 	} else if jp, ok := provider.(videoJobProvider); ok {
 		// 提交成功即落库上游任务 ID；进程重启后据此恢复轮询，避免重复提交与重复计费。
 		result, err = jp.GenerateVideoWithJob(ctx, videoReq, func(id string) {
@@ -2155,6 +2197,9 @@ func (s *Service) executeVideo(ctx context.Context, taskID string) {
 			_ = s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", taskID).
 				Updates(map[string]any{"upstream_job_id": id, "updated_at": nowUTC()}).Error
 		})
+		if err != nil && jobID != "" && isTransientPollError(err) {
+			result, err = s.pollVideoJob(ctx, taskID, jp, jobID, params.Duration)
+		}
 	} else {
 		result, err = provider.GenerateVideo(ctx, videoReq)
 	}
@@ -3632,12 +3677,20 @@ type TranscribeInput struct {
 	UserID      string
 }
 
+// TranscriptionSegmentView 带时间戳的转写片段（秒）。
+type TranscriptionSegmentView struct {
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+	Text  string  `json:"text"`
+}
+
 // TranscriptionView 语音识别结果视图。
 type TranscriptionView struct {
-	Text     string  `json:"text"`
-	Duration float64 `json:"duration"`
-	Provider string  `json:"provider"`
-	Model    string  `json:"model"`
+	Text     string                     `json:"text"`
+	Duration float64                    `json:"duration"`
+	Provider string                     `json:"provider"`
+	Model    string                     `json:"model"`
+	Segments []TranscriptionSegmentView `json:"segments,omitempty"`
 }
 
 // Transcribe 语音识别（上传音频转文字）。
@@ -3747,9 +3800,18 @@ func (s *Service) Transcribe(ctx context.Context, in TranscribeInput) (*Transcri
 	}
 	_ = s.recordUsage(ctx, row)
 
-	return &TranscriptionView{
+	view := &TranscriptionView{
 		Text: result.Text, Duration: result.Duration, Provider: rp.ProviderKey, Model: rp.Model,
-	}, nil
+	}
+	for _, seg := range result.Segments {
+		if seg.End <= seg.Start || strings.TrimSpace(seg.Text) == "" {
+			continue
+		}
+		view.Segments = append(view.Segments, TranscriptionSegmentView{
+			Start: seg.Start, End: seg.End, Text: strings.TrimSpace(seg.Text),
+		})
+	}
+	return view, nil
 }
 
 // MusicInput 音乐生成入参。

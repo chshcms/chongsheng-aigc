@@ -1485,7 +1485,7 @@ func (s *Service) findInstall(ctx context.Context, id string) (*AppInstall, erro
 // EnabledApps 前台可见的已启用应用（站点渲染用）。
 func (s *Service) EnabledApps(ctx context.Context) ([]View, error) {
 	var installs []AppInstall
-	if err := s.conn(ctx).Where("status = ?", InstallEnabled).Order("installed_at asc").Find(&installs).Error; err != nil {
+	if err := s.conn(ctx).Where("status = ?", InstallEnabled).Order("installed_at desc").Find(&installs).Error; err != nil {
 		return nil, core.Internal(err)
 	}
 	if len(installs) == 0 {

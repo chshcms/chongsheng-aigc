@@ -325,7 +325,7 @@ func builtinCatalog() []catalogSeed {
 					},
 				},
 				{
-					Key: "qwen-audio-3.0-asr-flash", Name: "Paraformer v2", Capability: CapASR, Unit: "分钟", Spec: "中文语音转写", Default: true, Weight: 100, InputTypes: []string{"audio"}, OutputTypes: []string{"text"},
+					Key: "qwen-audio-3.1-asr-flash-filetrans", Name: "Qwen Audio ASR Filetrans", Capability: CapASR, Unit: "分钟", Spec: "中文语音转写（含分句时间戳）", Default: true, Weight: 100, InputTypes: []string{"audio"}, OutputTypes: []string{"text"},
 					Prices: []ModelPrice{
 						ModelPrice{Unit: "分钟", CostPrice: 0.0003, InboundPrice: 0.0004, SuggestPrice: 0.0006},
 					},

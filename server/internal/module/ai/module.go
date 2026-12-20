@@ -1001,6 +1001,7 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudienceAny, http.MethodGet, "/ai/catalog", h.Catalog)
 	r.Add(core.AudienceAny, http.MethodPost, "/ai/chat/completions", h.ChatCompletions)
 	r.Add(core.AudienceAny, http.MethodPost, "/ai/images/generations", h.GenerateImage)
+	r.Add(core.AudienceAny, http.MethodPost, "/ai/audio/generations", h.GenerateAudio)
 	r.Add(core.AudienceAny, http.MethodGet, "/ai/tasks/:id", h.GetTask)
 	r.Add(core.AudienceAny, http.MethodPost, "/ai/tasks/:id/cancel", h.CancelTask)
 

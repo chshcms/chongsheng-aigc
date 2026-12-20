@@ -78,6 +78,20 @@ if ($manifest -and $manifest.entry -and -not (Test-Path (Join-Path $deploy "modu
   $errors.Add("manifest.entry 指向 module.mjs，但部署目录没有该文件（无前端时请删除 entry）")
 }
 
+# ---- 前端源码：禁止原生 JS 弹窗 ----
+if ($hasFrontend) {
+  $webSrc = Join-Path $root "web\apps\$Code\src"
+  if (Test-Path $webSrc) {
+    $webFiles = Get-ChildItem -Path $webSrc -Recurse -File | Where-Object { $_.Extension -in ".vue", ".ts", ".js" }
+    foreach ($f in $webFiles) {
+      $ft = [System.IO.File]::ReadAllText($f.FullName)
+      if ($ft -match '(?<![\w.$])(?:window\.)?(alert|confirm|prompt)\s*\(') {
+        $errors.Add("前端源码禁止使用原生 JS 弹窗 alert/confirm/prompt：$($f.Name)")
+      }
+    }
+  }
+}
+
 # ---- 后端源码 ----
 if (-not (Test-Path $srcDir)) {
   $errors.Add("缺少后端源码目录：$srcDir")

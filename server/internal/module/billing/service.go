@@ -1032,7 +1032,7 @@ func (s *Service) holdUsage(ctx context.Context, cfg *tenant.Tenant, in ai.Meter
 		}
 		held := s.heldSums(ctx, "")
 		if row.InboundAmount > 0 && wallet.Balance-held.inbound < row.InboundAmount {
-			return s.quotaError(ctx, cfg, "额度不足，请充值或升级套餐后重试")
+			return s.quotaError(ctx, cfg, "服务额度暂不足，请稍后重试")
 		}
 	} else {
 		row.Source = SourceBYOK
@@ -1111,10 +1111,7 @@ func (s *Service) Authorize(ctx context.Context, in ai.MeterInput) error {
 		}
 		if inbound > 0 {
 			if available < inbound {
-				return core.AIQuota(fmt.Sprintf(
-					"钱包余额不足：本次约需 %.2f 元，当前可用 %.2f 元，请充值后重试",
-					inbound, math.Max(available, 0),
-				))
+				return core.AIQuota("服务额度暂不足，请稍后重试")
 			}
 			return s.holdUsage(ctx, cfg, in, false)
 		}
@@ -1184,7 +1181,7 @@ func (s *Service) settleClientUsage(ctx context.Context, cfg *tenant.Tenant, in 
 		return quota, amount, nil
 	}
 	if !cfg.ClientFallbackShared {
-		return 0, 0, core.AIQuota("余额不足，请充值后重试")
+		return 0, 0, core.AIQuota("服务额度暂不足，请稍后重试")
 	}
 	// 余额不足且允许回落时，剩余部分不向 C 端收费，由租户自行承担。
 	return quota, 0, nil
@@ -1316,7 +1313,7 @@ func (s *Service) Settle(ctx context.Context, in ai.MeterInput) (*ai.MeterResult
 	if inbound > 0 {
 		held := s.heldSums(ctx, excludeID)
 		if wallet.Balance-held.inbound < inbound {
-			return nil, core.AIQuota("钱包余额不足，请充值后重试")
+			return nil, core.AIQuota("服务额度暂不足，请稍后重试")
 		}
 	}
 	result := &ai.MeterResult{
@@ -1353,7 +1350,7 @@ func (s *Service) Settle(ctx context.Context, in ai.MeterInput) (*ai.MeterResult
 				return res.Error
 			}
 			if res.RowsAffected == 0 {
-				return core.AIQuota("钱包余额不足，请充值后重试")
+				return core.AIQuota("服务额度暂不足，请稍后重试")
 			}
 			var fresh Wallet
 			if err := tx.Where("id = ?", wallet.ID).First(&fresh).Error; err != nil {

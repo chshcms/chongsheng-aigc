@@ -51,6 +51,10 @@ description: Generate a shippable ChongshengAIGC app plugin from a feature descr
 
 19. 跳转内置页面必须交给宿主，插件内禁止自行跳 H5 地址：登录、资产/作品详情、充值、其他应用等一律通过 `ctx.onAuthRequired`、`ctx.openAssetDetail`、`openRecharge()` 等宿主能力完成；禁止 `window.location.href`、`window.open`、`<a href target="_blank">` 直接跳内置 H5 地址。小程序以 web-view 承载插件时，宿主会把 `uni.navigateTo / redirectTo / switchTab / reLaunch` 接管为小程序原生页面，插件不得绕过。详情类数据必须写进 URL 参数（如 `?id=&kind=&url=&title=&createdAt=&mine=`），不能只靠内存或 `sessionStorage` 传递，保证刷新、新标签页打开、小程序原生页打开都能还原。
 
+20. 异步任务「生成中」的进度条不得长期停在 0% 或静止不动：后端没有实时进度时，前端必须基于任务已耗时做模拟进度，按「先快后慢」曲线推进（如 `95 * (1 - Math.exp(-elapsedSeconds / 20))`，定时器周期不超过 1 秒），真实进度更高时取真实值，未完成前上限封顶 95%；任务完成或失败后由真实结果 / 失败态替换进度条，并在卸载时清理定时器。
+
+21. 严禁使用原生 JS 弹窗（`alert()`、`confirm()`、`prompt()`、`window.alert/confirm/prompt`）：包括删除确认、错误提示、普通告知等所有场景，必须使用应用内自定义弹窗组件（沿用站点 `--site-*` 主题变量、`modal-mask/modal` 样式，支持遮罩点击与 Esc 关闭、确认/取消按钮、危险操作红色主按钮），文案中英双语跟随站点语言；`scripts/verify.ps1` 会扫描前端源码，命中原生弹窗直接判定自检失败。
+
 ## 工作流
 
 下文用 `<root>` 表示框架仓库根目录，`<skill-dir>` 表示本技能目录（包含 SKILL.md）。
@@ -147,6 +151,7 @@ pnpm install
 - 后台管理页：有管理需求时，在同一个 `App.vue` 里按 `props.context.view`（管理菜单 key）分支渲染管理界面；站点页面与管理页共用同一份 `module.mjs`。管理页自包含（不依赖宿主 UI 组件库），样式变量在租户后台可能未注入，必须带兜底值。
 - 点数：扣点数的提交动作先用 `checkPoints()` 预检，不足时弹窗「去充值 / 取消」且不落库，详见 `references/frontend-contract.md` 的「点数预检」。
 - 跨端跳转：登录、详情、充值等只用宿主能力，详情数据写进 URL 参数，不自行跳 H5，详见「跨端跳转由宿主接管」。
+- 弹窗：删除确认、错误提示等一律使用应用内自定义弹窗（跟随站点主题与中英文切换），禁止 `alert()`、`confirm()`、`prompt()` 等原生 JS 弹窗。
 
 具体契约见 `references/frontend-contract.md`。
 
