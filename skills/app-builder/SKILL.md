@@ -55,6 +55,8 @@ description: Generate a shippable ChongshengAIGC app plugin from a feature descr
 
 21. 严禁使用原生 JS 弹窗（`alert()`、`confirm()`、`prompt()`、`window.alert/confirm/prompt`）：包括删除确认、错误提示、普通告知等所有场景，必须使用应用内自定义弹窗组件（沿用站点 `--site-*` 主题变量、`modal-mask/modal` 样式，支持遮罩点击与 Esc 关闭、确认/取消按钮、危险操作红色主按钮），文案中英双语跟随站点语言；`scripts/verify.ps1` 会扫描前端源码，命中原生弹窗直接判定自检失败。
 
+22. 调用 ffmpeg / ffprobe 等外部命令行工具时必须使用公共 SDK 的 `sdk.ResolveFFmpeg()` / `sdk.ResolveFFprobe()`（其他工具用 `sdk.ResolveExecutable(configKey, fallbackName)`），禁止硬编码 `exec.Command("ffmpeg", ...)`；路径优先级为环境变量（`CS_` 前缀，如 `CS_MEDIA_FFMPEG_PATH`）> 配置文件（如 `media.ffmpeg_path`）> 系统 PATH。读取其他配置项统一用 `sdk.ConfigString(key)`，禁止各应用重复实现配置文件加载逻辑。
+
 ## 工作流
 
 下文用 `<root>` 表示框架仓库根目录，`<skill-dir>` 表示本技能目录（包含 SKILL.md）。
@@ -113,6 +115,7 @@ go build -o bin\csctl.exe .\cmd\csctl
 - model：`TableName()` 返回 `ext_<code 下划线化>_xxx`，字段包含 `ID / TenantID / OwnerID / CreatedAt / UpdatedAt`
 - 在 `sdk.Run` 的 `autoMigrate` 回调里 `AutoMigrate` 所有 model
 - handler：先 `sdk.RequirePrincipal(c)`，再 `sdk.Scope(db, p)` 或 `sdk.OwnerScope(db, p)` 查询
+- 外部工具：需要 ffmpeg / ffprobe 时直接用 `sdk.ResolveFFmpeg()` / `sdk.ResolveFFprobe()` 获取路径，不要写死命令名；自定义配置项用 `sdk.ConfigString("your.key")`
 - 路由分组由插件自己决定，宿主统一经 `/api/v1/client/plugins/<code>/proxy` 转发
 
 完整 API 与示例见 `references/sdk-api.md`。

@@ -439,6 +439,22 @@ func (h *Handler) PlatformPurchase(c *gin.Context) {
 	core.OK(c, result)
 }
 
+// CheckMarketUpdates 平台：检查应用市场已安装应用的最新版本。
+// 默认命中缓存不请求市场，force=1 时强制刷新缓存。
+func (h *Handler) CheckMarketUpdates(c *gin.Context) {
+	force := c.Query("force") == "1" || strings.EqualFold(c.Query("force"), "true")
+	cache, refreshed, err := h.svc.CheckMarketVersions(c.Request.Context(), force)
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, gin.H{
+		"checkedAt": cache.CheckedAt,
+		"count":     len(cache.Versions),
+		"refreshed": refreshed,
+	})
+}
+
 // Upgrade 将官方应用升级到官方目录中的最新版本。
 func (h *Handler) Upgrade(c *gin.Context) {
 	view, err := h.svc.Upgrade(c.Request.Context(), c.Param("id"))

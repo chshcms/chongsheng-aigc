@@ -27,6 +27,8 @@ export interface AppLicense {
   source: string
   acquiredAt?: string
   expireAt?: string
+  /** 应用市场侧应用 ID，用于与市场应用匹配已安装版本。 */
+  marketAppId?: string
 }
 
 export interface AppView {
@@ -195,6 +197,13 @@ export interface MarketLocalInstallResult {
   action?: string
 }
 
+/** 检查市场应用最新版本结果：refreshed=false 表示命中缓存未请求市场。 */
+export interface MarketUpdateCheckResult {
+  checkedAt: string
+  count: number
+  refreshed: boolean
+}
+
 export interface AppStats {
   appId: string
   appName: string
@@ -314,6 +323,15 @@ export const appApi = {
       data: payload,
       headers: { 'X-User-Token': userToken },
       timeout: 180_000,
+    })
+  },
+  /** 检查应用市场已安装应用的最新版本；默认 6 小时内复用后端缓存，force 强制刷新。 */
+  checkMarketUpdates(force = false) {
+    return request<MarketUpdateCheckResult>({
+      url: '/platform/apps/market/check-updates',
+      method: 'POST',
+      params: force ? { force: 1 } : undefined,
+      timeout: 60_000,
     })
   },
   stats() {

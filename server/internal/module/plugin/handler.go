@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -214,8 +215,44 @@ func (h *Handler) Restart(c *gin.Context) {
 }
 
 // Instances 平台端列出全部插件实例状态，按应用标识排序。
+// 插件子进程按需懒启动，这里会补全所有声明了 runtime 的应用（未启动的显示 idle），
+// 避免只看到已访问过的实例而误解为应用未生效。
 func (h *Handler) Instances(c *gin.Context) {
-	core.OK(c, gin.H{"items": h.host.List()})
+	started := h.host.List()
+	byCode := make(map[string]InstanceView, len(started))
+	for _, item := range started {
+		byCode[item.Code] = item
+	}
+	items := make([]InstanceView, 0, len(started))
+	seen := make(map[string]bool, len(started))
+	if views, err := h.svc.List(c.Request.Context()); err == nil {
+		for _, view := range views {
+			manifest, err := ParseManifest(view.ManifestJSON)
+			if err != nil || manifest.Runtime == RuntimeNone {
+				continue
+			}
+			code := strings.TrimSpace(view.Code)
+			if code == "" || seen[code] {
+				continue
+			}
+			if inst, ok := byCode[code]; ok {
+				items = append(items, inst)
+			} else {
+				items = append(items, InstanceView{
+					Code: code, Runtime: manifest.Runtime, Status: "idle",
+					BaseURL: manifest.BaseURL, HealthPath: manifest.HealthPath,
+				})
+			}
+			seen[code] = true
+		}
+	}
+	for _, inst := range started {
+		if !seen[inst.Code] {
+			items = append(items, inst)
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Code < items[j].Code })
+	core.OK(c, gin.H{"items": items})
 }
 
 // Logs 平台端查询指定插件实例的最近日志；日志仅在内存中保留，最多 500 条。

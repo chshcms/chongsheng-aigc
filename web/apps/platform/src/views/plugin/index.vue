@@ -8,10 +8,11 @@ const isMobile = useIsMobile()
 const loading = ref(false)
 const instances = ref<PluginInstance[]>([])
 
-// 实例状态文案与配色：running 绿、unhealthy 橙、stopped 灰，未知状态按灰色兜底。
+// 实例状态文案与配色：running 绿、unhealthy 橙、idle/stopped 灰，未知状态按灰色兜底。
 const STATUS_META: Record<string, { text: string; type: 'success' | 'warning' | 'info' }> = {
   running: { text: '运行中', type: 'success' },
   unhealthy: { text: '异常', type: 'warning' },
+  idle: { text: '未启动', type: 'info' },
   stopped: { text: '已停止', type: 'info' },
 }
 function statusText(status: string) {
@@ -44,8 +45,9 @@ async function restart(row: PluginInstance) {
   if (restartingCode.value) return
   restartingCode.value = row.code
   try {
+    const starting = row.status === 'idle' || row.status === 'stopped'
     await pluginApi.restart(row.code)
-    ElMessage.success(`插件 ${row.code} 已重启`)
+    ElMessage.success(`插件 ${row.code} ${starting ? '已启动' : '已重启'}`)
     await load()
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '重启失败')
@@ -125,7 +127,7 @@ onBeforeUnmount(stopLogTimer)
     <div class="toolbar">
       <div>
         <h2>插件实例</h2>
-        <p class="sub">查看插件实例运行状态与最近日志，异常时可重启实例恢复。</p>
+        <p class="sub">展示所有声明了后端运行时的插件应用；首次访问会自动启动，也可在此查看日志、启动或重启实例。</p>
       </div>
       <el-button :loading="loading" @click="load">刷新</el-button>
     </div>
@@ -172,7 +174,7 @@ onBeforeUnmount(stopLogTimer)
             :disabled="!!restartingCode && restartingCode !== row.code"
             @click="restart(row)"
           >
-            重启
+            {{ row.status === 'idle' || row.status === 'stopped' ? '启动' : '重启' }}
           </el-button>
         </template>
       </el-table-column>

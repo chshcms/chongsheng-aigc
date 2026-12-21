@@ -323,6 +323,7 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudiencePlatform, http.MethodPost, "/market/*path", h.MarketProxy, core.Perm("platform:app:manage"))
 	// 平台：从市场安装应用到本框架（市场签发授权码 → 服务端下载版本包 → 解压安装）。
 	r.Add(core.AudiencePlatform, http.MethodPost, "/apps/market/install", h.InstallFromMarket, core.Perm("platform:app:manage"))
+	r.Add(core.AudiencePlatform, http.MethodPost, "/apps/market/check-updates", h.CheckMarketUpdates, core.Perm("platform:app:view"))
 	r.Add(core.AudiencePlatform, http.MethodGet, "/apps/:id/package", h.ExportPackage, core.Perm("platform:app:view"))
 	r.Add(core.AudiencePlatform, http.MethodPost, "/apps/import", h.ImportPackage, core.Perm("platform:app:manage"))
 	r.Add(core.AudiencePlatform, http.MethodPost, "/apps/import/zip", h.ImportZip, core.Perm("platform:app:manage"))

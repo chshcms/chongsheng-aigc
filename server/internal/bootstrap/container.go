@@ -121,9 +121,11 @@ func NewContainer(_ context.Context, cfg *config.Config) (*Container, error) {
 		storageRootEnv = abs
 	}
 	pluginMod.Host().SetExtraEnv(map[string]string{
-		"CS_DB_DRIVER":    cfg.DB.Driver,
-		"CS_DB_DSN":       absolutizeDSN(cfg.DB.Driver, cfg.DB.DSN),
-		"CS_STORAGE_ROOT": storageRootEnv,
+		"CS_DB_DRIVER":          cfg.DB.Driver,
+		"CS_DB_DSN":             absolutizeDSN(cfg.DB.Driver, cfg.DB.DSN),
+		"CS_STORAGE_ROOT":       storageRootEnv,
+		"CS_MEDIA_FFMPEG_PATH":  strings.TrimSpace(cfg.Media.FFmpegPath),
+		"CS_MEDIA_FFPROBE_PATH": strings.TrimSpace(cfg.Media.FFProbePath),
 	})
 	// 不向子进程透传 CS_CONFIG_FILE：配置文件含 jwt.secret / master_key 等宿主密钥，
 	// 插件 SDK 已通过上面的 CS_DB_* 获取数据库连接，无需读取整份配置。

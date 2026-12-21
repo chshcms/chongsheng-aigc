@@ -80,6 +80,25 @@ sdk.GenID()         // 轻量唯一 ID
 sdk.ParseJSONField(raw) // 解析 DB 中的 JSON text 字段
 ```
 
+## 外部命令行工具（ffmpeg / ffprobe）与配置读取
+
+禁止写死 `exec.Command("ffmpeg", ...)`，统一用 SDK 解析路径：
+
+```go
+ffmpeg := sdk.ResolveFFmpeg()   // CS_MEDIA_FFMPEG_PATH / media.ffmpeg_path > 系统 PATH
+ffprobe := sdk.ResolveFFprobe() // CS_MEDIA_FFPROBE_PATH / media.ffprobe_path > 系统 PATH
+
+// 其他外部工具：配置项 key + 系统 PATH 中的命令名
+tool := sdk.ResolveExecutable("media.some_tool_path", "some-tool")
+
+// 读取其他配置项：CS_ 环境变量（media.xxx_path → CS_MEDIA_XXX_PATH）优先于配置文件
+value := sdk.ConfigString("media.some_value")
+```
+
+- 主框架会把已加载配置中的公共路径注入插件子进程，插件侧无需硬编码配置文件位置。
+- 配置优先级固定为：环境变量（`CS_` 前缀，点号转下划线）> 配置文件（`default.yaml` / `{env}.yaml`，可用 `CS_CONFIG_FILE` 指定）> 系统 PATH。
+- 找不到可用路径时会回退返回命令名，交由 `exec` 给出可读错误。
+
 ## 常用 handler 模板
 
 ```go
@@ -150,3 +169,4 @@ func (Item) TableName() string { return "ext_todo_board_item" }
 - 不要自己解析 JWT、不要自己连主框架业务库
 - 不要 import `internal/module/ai`、`billing`、`tenant`、`iam` 等业务 module
 - 不要在插件里保存任何 AI Key
+- 不要硬编码 `ffmpeg` / `ffprobe` 命令名或自行重复实现配置加载，使用 `sdk.ResolveFFmpeg()` / `sdk.ResolveFFprobe()` / `sdk.ResolveExecutable()` 与 `sdk.ConfigString()`

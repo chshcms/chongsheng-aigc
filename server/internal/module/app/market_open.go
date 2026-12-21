@@ -661,3 +661,124 @@ func marketErrorMessage(body []byte) string {
 	}
 	return "应用市场返回错误"
 }
+
+// 市场应用版本检查缓存：仅记录版本号与检查时间，列表查询直接读缓存，避免每次打开页面访问市场。
+const (
+	settingMarketVersionCache = "app_market_versions_cache"
+	marketVersionCacheTTL     = 6 * time.Hour
+)
+
+type marketVersionCache struct {
+	CheckedAt time.Time         `json:"checkedAt"`
+	Versions  map[string]string `json:"versions"`
+}
+
+func (s *Service) loadMarketVersionCache() marketVersionCache {
+	cache := marketVersionCache{Versions: map[string]string{}}
+	raw := s.loadPlatformSetting(settingMarketVersionCache)
+	if raw == "" {
+		return cache
+	}
+	if err := json.Unmarshal([]byte(raw), &cache); err != nil {
+		return marketVersionCache{Versions: map[string]string{}}
+	}
+	if cache.Versions == nil {
+		cache.Versions = map[string]string{}
+	}
+	return cache
+}
+
+// CheckMarketVersions 检查市场应用最新版本：force=false 时 6 小时内直接返回缓存，不重复请求市场。
+// 返回值 refreshed 表示本次是否真正访问了应用市场并刷新了缓存。
+func (s *Service) CheckMarketVersions(ctx context.Context, force bool) (marketVersionCache, bool, error) {
+	cache := s.loadMarketVersionCache()
+	if !force && !cache.CheckedAt.IsZero() && time.Since(cache.CheckedAt) < marketVersionCacheTTL {
+		return cache, false, nil
+	}
+	refreshed, err := s.refreshMarketVersions(ctx)
+	if err != nil {
+		return cache, false, err
+	}
+	return refreshed, true, nil
+}
+
+func (s *Service) refreshMarketVersions(ctx context.Context) (marketVersionCache, error) {
+	s.marketVerMu.Lock()
+	defer s.marketVerMu.Unlock()
+	cache := s.loadMarketVersionCache()
+	var ids []string
+	if err := s.platform(ctx).Model(&PlatformLicense{}).
+		Where("market_app_id <> ''").Distinct().Pluck("market_app_id", &ids).Error; err != nil {
+		return cache, core.Internal(err)
+	}
+	failed := 0
+	lastErr := ""
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		latest, err := s.fetchMarketLatestVersion(ctx, id)
+		if err != nil {
+			failed++
+			lastErr = err.Error()
+			slog.Warn("fetch market app latest version failed", "marketAppId", id, "error", err)
+			continue
+		}
+		cache.Versions[id] = latest
+	}
+	if len(ids) > 0 && failed == len(ids) {
+		return cache, core.BadRequest("检查应用市场更新失败: " + lastErr)
+	}
+	cache.CheckedAt = nowUTC()
+	if raw, err := json.Marshal(cache); err == nil {
+		s.savePlatformSetting(settingMarketVersionCache, string(raw))
+	}
+	return cache, nil
+}
+
+// fetchMarketLatestVersion 查询市场应用的已发布版本列表并取最高版本号。
+func (s *Service) fetchMarketLatestVersion(ctx context.Context, marketAppID string) (string, error) {
+	path := "/api/open/market/apps/" + url.PathEscape(marketAppID) + "/versions"
+	res, err := s.marketCall(ctx, http.MethodGet, path, "", "", nil)
+	if err != nil {
+		return "", err
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return "", fmt.Errorf("market status %d: %s", res.StatusCode, marketErrorMessage(res.Body))
+	}
+	// 市场版本接口直接返回 {app_id, versions:[...]}；同时兼容外层包一层 data 的返回。
+	var payload struct {
+		Versions []struct {
+			Version string `json:"version"`
+			Status  string `json:"status"`
+		} `json:"versions"`
+		Data struct {
+			Versions []struct {
+				Version string `json:"version"`
+				Status  string `json:"status"`
+			} `json:"versions"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(res.Body, &payload); err != nil {
+		return "", fmt.Errorf("parse market versions: %w", err)
+	}
+	items := append(payload.Versions, payload.Data.Versions...)
+	latest := ""
+	for _, item := range items {
+		version := strings.TrimSpace(item.Version)
+		if version == "" {
+			continue
+		}
+		if item.Status != "" && item.Status != "published" {
+			continue
+		}
+		if latest == "" || versionLess(latest, version) {
+			latest = version
+		}
+	}
+	if latest == "" {
+		return "", errors.New("market app has no published version")
+	}
+	return latest, nil
+}

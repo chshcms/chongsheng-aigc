@@ -68,6 +68,8 @@ type Service struct {
 	pubKey ed25519.PublicKey
 	// deviceMu 保护设备标识首次生成与落盘，避免并发安装产生多个设备 ID。
 	deviceMu sync.Mutex
+	// marketVerMu 保护市场应用版本检查结果的落库，避免并发检查重复请求市场。
+	marketVerMu sync.Mutex
 }
 
 func NewService(db *gorm.DB) *Service { return &Service{db: db} }
@@ -280,18 +282,19 @@ type View struct {
 
 // LicenseView 平台授权视图。
 type LicenseView struct {
-	Status     string     `json:"status"`
-	Source     string     `json:"source"`
-	LicenseKey string     `json:"licenseKey,omitempty"`
-	Trial      bool       `json:"trial"`
-	AcquiredAt *time.Time `json:"acquiredAt,omitempty"`
-	ExpireAt   *time.Time `json:"expireAt,omitempty"`
+	Status      string     `json:"status"`
+	Source      string     `json:"source"`
+	LicenseKey  string     `json:"licenseKey,omitempty"`
+	Trial       bool       `json:"trial"`
+	AcquiredAt  *time.Time `json:"acquiredAt,omitempty"`
+	ExpireAt    *time.Time `json:"expireAt,omitempty"`
+	MarketAppID string     `json:"marketAppId,omitempty"`
 }
 
 func toLicenseView(row PlatformLicense) LicenseView {
 	return LicenseView{
 		Status: row.Status, Source: row.Source, LicenseKey: row.LicenseKey, Trial: row.Trial,
-		AcquiredAt: row.AcquiredAt, ExpireAt: row.ExpireAt,
+		AcquiredAt: row.AcquiredAt, ExpireAt: row.ExpireAt, MarketAppID: row.MarketAppID,
 	}
 }
 
@@ -608,6 +611,7 @@ func (s *Service) ListPage(ctx context.Context, q ListQuery) (*PageResult, error
 	if err != nil {
 		return nil, err
 	}
+	marketCache := s.loadMarketVersionCache()
 	all := make([]View, 0, len(rows))
 	for _, row := range rows {
 		lic := licenses[row.ID]
@@ -616,6 +620,7 @@ func (s *Service) ListPage(ctx context.Context, q ListQuery) (*PageResult, error
 		}
 		view := toView(row)
 		s.applyLicense(&view, licenses[row.ID])
+		applyMarketVersion(&view, lic, marketCache)
 		view.Editable = editableOf(row, lic)
 		all = append(all, view)
 	}
@@ -662,8 +667,22 @@ func (s *Service) Get(ctx context.Context, id string) (*View, error) {
 		return nil, err
 	}
 	s.applyLicense(&view, licenses[row.ID])
+	applyMarketVersion(&view, licenses[row.ID], s.loadMarketVersionCache())
 	view.Editable = editableOf(*row, licenses[row.ID])
 	return &view, nil
+}
+
+// applyMarketVersion 用版本检查缓存填充市场应用的「最新版本 / 可升级」状态，查询列表时不访问市场。
+func applyMarketVersion(view *View, lic PlatformLicense, cache marketVersionCache) {
+	if view.Source != SourceMarket || lic.MarketAppID == "" {
+		return
+	}
+	latest := cache.Versions[lic.MarketAppID]
+	if latest == "" {
+		return
+	}
+	view.LatestVersion = latest
+	view.Upgradable = versionLess(view.Version, latest)
 }
 
 func (s *Service) find(ctx context.Context, id string) (*App, error) {
@@ -778,8 +797,8 @@ func (s *Service) Save(ctx context.Context, id string, in Input) (*View, error) 
 			// 配置项由应用包内置定义，不允许通过保存接口增删或修改。
 			rawSettings = []byte(row.SettingsSchemaJSON)
 		}
-		// 应用市场应用的作者与版本由市场开发者与安装包维护，不允许本地修改。
-		if existing.Source == SourceMarket {
+		// 应用市场应用与内置应用的作者、版本由应用包与发布方维护，不允许本地修改。
+		if existing.Source == SourceMarket || existing.Source == SourceBuiltin || isBuiltinRow(*existing) {
 			in.Author = row.Author
 			in.Version = row.Version
 		}

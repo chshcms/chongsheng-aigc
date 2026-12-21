@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { appApi, aiApi, type AITask, type AppPayload, type AppStats, type AppVersion, type AppView } from '@cs/api-sdk'
+import { appApi, aiApi, marketClient, type AITask, type AppPayload, type AppStats, type AppVersion, type AppView } from '@cs/api-sdk'
 import { useIsMobile } from '@/composables/useResponsive'
 import MediaPicker from '@/components/MediaPicker.vue'
 import IconPicker from '@/components/IconPicker.vue'
@@ -446,8 +446,24 @@ const canEditFull = computed(() => {
 // 插件清单仅对自建应用开放；新建应用默认按自建应用创建。
 const showManifest = computed(() => canEditFull.value)
 
-// 应用市场应用的作者由市场开发者信息维护，不允许在总后台修改。
-const authorLocked = computed(() => editorTarget.value?.source === 'market')
+// 内置应用与应用市场应用的版本号、作者由应用包维护，不允许在总后台修改。
+const authorLocked = computed(() => {
+  const target = editorTarget.value
+  if (!target) return false
+  return target.source === 'market' || target.source === 'builtin' || target.builtin === true
+})
+
+const versionLockHint = computed(() =>
+  editorTarget.value?.source === 'market'
+    ? '版本由应用市场安装包维护，不可修改。'
+    : '版本由内置应用包维护，不可修改。',
+)
+
+const authorLockHint = computed(() =>
+  editorTarget.value?.source === 'market'
+    ? '作者由应用市场开发者信息维护，不可修改。'
+    : '作者由内置应用包维护，不可修改。',
+)
 
 function openEditor(row?: AppView) {
   editorTarget.value = row || null
@@ -621,19 +637,61 @@ async function toggleStatus(row: AppView) {
   }
 }
 
-// 升级官方应用到官方目录中的最新版本。
+// 正在升级的应用 ID：升级涉及下载安装包，按钮需展示 loading 并避免重复提交。
+const upgradingId = ref('')
+
+// 升级应用：官方应用走目录升级，市场应用重新向市场拉取授权版安装包覆盖升级。
 async function upgradeApp(row: AppView) {
+  if (upgradingId.value) return
+  const isMarket = row.source === 'market'
+  const marketAppId = row.license?.marketAppId || ''
+  if (isMarket && !marketAppId) {
+    ElMessage.warning('缺少市场应用标识，请到应用市场重新安装授权版')
+    return
+  }
   try {
     await ElMessageBox.confirm(
       `确认将「${row.name}」从 ${row.version} 升级到 ${row.latestVersion}？`,
       '升级应用',
       { type: 'info' },
     )
-    await appApi.upgrade(row.id)
-    ElMessage.success('已升级到最新版本')
+    if (isMarket && !marketClient.getUserToken()) {
+      ElMessage.warning('请先在应用市场登录市场账号后再升级')
+      return
+    }
+    upgradingId.value = row.id
+    if (isMarket) {
+      const res = await appApi.installFromMarket({ appId: marketAppId }, marketClient.getUserToken())
+      ElMessage.success(`已升级到 v${res.app?.version || row.latestVersion}`)
+    } else {
+      await appApi.upgrade(row.id)
+      ElMessage.success('已升级到最新版本')
+    }
     await load()
   } catch (err) {
     if (err instanceof Error) ElMessage.error(err.message)
+  } finally {
+    upgradingId.value = ''
+  }
+}
+
+// 检查市场应用最新版本：后端缓存 6 小时，页面打开只读缓存，手动检查强制刷新。
+const checkingUpdates = ref(false)
+async function checkUpdates(manual = false) {
+  if (checkingUpdates.value) return
+  checkingUpdates.value = true
+  try {
+    const res = await appApi.checkMarketUpdates(manual)
+    if (res.refreshed) {
+      await load()
+      if (manual) ElMessage.success(`已检查更新，共 ${res.count} 个市场应用版本`)
+    } else if (manual) {
+      ElMessage.success('已是最新检查结果，无需重复获取')
+    }
+  } catch (err) {
+    if (manual) ElMessage.error(err instanceof Error ? err.message : '检查更新失败')
+  } finally {
+    checkingUpdates.value = false
   }
 }
 
@@ -735,7 +793,10 @@ async function rollbackVersion(version: AppVersion) {
 }
 
 onMounted(() => {
-  void load()
+  void load().then(() => {
+    // 首屏先展示已有缓存，再按 6 小时缓存策略静默检查一次市场版本。
+    void checkUpdates(false)
+  })
 })
 </script>
 
@@ -747,6 +808,7 @@ onMounted(() => {
         <p class="sub">已开通与平台自建的应用；可设置站点零售价、上下架与导出，站点按授权自助安装。</p>
       </div>
       <div class="actions">
+        <el-button :loading="checkingUpdates" @click="checkUpdates(true)">检查更新</el-button>
         <el-button @click="openImport">导入应用包</el-button>
         <el-button type="primary" @click="openEditor()">新增应用</el-button>
       </div>
@@ -795,11 +857,14 @@ onMounted(() => {
         </template>
       </el-table-column>
       <el-table-column prop="version" label="版本" width="90" align="center" />
-      <el-table-column label="最新版本" width="110" align="center">
+      <el-table-column label="最新版本" width="150" align="center">
         <template #default="{ row }">
-          <span v-if="row.latestVersion" :class="row.upgradable ? 'upgrade' : 'muted'">
-            {{ row.latestVersion }}
-          </span>
+          <template v-if="row.latestVersion">
+            <span :class="row.upgradable ? 'upgrade' : 'muted'">{{ row.latestVersion }}</span>
+            <el-tag v-if="row.upgradable" size="small" type="warning" effect="plain" class="upgrade-tag">
+              可升级
+            </el-tag>
+          </template>
           <span v-else class="muted">-</span>
         </template>
       </el-table-column>
@@ -841,7 +906,15 @@ onMounted(() => {
             :actions="[
               { key: 'edit', label: '编辑', onClick: () => openEditor(row) },
               { key: 'versions', label: '版本', onClick: () => openVersions(row) },
-              { key: 'upgrade', label: '升级', type: 'primary', hidden: !row.upgradable, onClick: () => upgradeApp(row) },
+              {
+                key: 'upgrade',
+                label: upgradingId === row.id ? '升级中…' : '升级',
+                type: 'primary',
+                hidden: !row.upgradable,
+                loading: upgradingId === row.id,
+                disabled: !!upgradingId,
+                onClick: () => upgradeApp(row),
+              },
               { key: 'price', label: '设置零售价', onClick: () => openPrice(row) },
               { key: 'status', label: row.status === 'published' ? '下架' : '上架', onClick: () => toggleStatus(row) },
               {
@@ -930,7 +1003,7 @@ onMounted(() => {
             show-icon
             class="manifest-tip"
           >
-            内置 / 官方 / 应用市场应用由应用包维护，仅可编辑名称、图标、封面、分类、简介等基础信息，应用标识、入口路径、插件清单与配置项不可修改；应用市场应用的作者由市场维护，不可修改。
+            内置 / 官方 / 应用市场应用由应用包维护，仅可编辑名称、图标、封面、分类、简介等基础信息，应用标识、入口路径、插件清单与配置项不可修改；内置应用与应用市场应用的版本号、作者由应用包维护，不可修改。
           </el-alert>
           <div class="form-grid">
             <el-form-item label="应用标识" required>
@@ -952,7 +1025,7 @@ onMounted(() => {
             </el-form-item>
             <el-form-item label="版本">
               <el-input v-model="editorForm.version" placeholder="1.0.0" :disabled="authorLocked" />
-              <div v-if="authorLocked" class="form-hint">版本由应用市场安装包维护，不可修改。</div>
+              <div v-if="authorLocked" class="form-hint">{{ versionLockHint }}</div>
             </el-form-item>
             <el-form-item label="入口路径">
               <el-input
@@ -964,7 +1037,7 @@ onMounted(() => {
             </el-form-item>
             <el-form-item label="作者">
               <el-input v-model="editorForm.author" maxlength="64" :disabled="authorLocked" />
-              <div v-if="authorLocked" class="form-hint">作者由应用市场开发者信息维护，不可修改。</div>
+              <div v-if="authorLocked" class="form-hint">{{ authorLockHint }}</div>
             </el-form-item>
             <el-form-item label="简介">
               <el-input v-model="editorForm.summary" maxlength="120" />
@@ -1406,6 +1479,9 @@ onMounted(() => {
 .upgrade {
   color: var(--el-color-warning);
   font-weight: 600;
+}
+.upgrade-tag {
+  margin-left: 6px;
 }
 .form-section + .form-section {
   margin-top: 6px;

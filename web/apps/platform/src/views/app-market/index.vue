@@ -7,6 +7,7 @@ import DOMPurify from 'dompurify'
 import {
   appApi,
   marketClient,
+  type AppView,
   type MarketApp,
   type MarketCategory,
   type MarketEdition,
@@ -367,6 +368,73 @@ const detailDialog = reactive({
 // 安装需要下载并解压版本包，耗时较长，按钮需展示 loading 并防止重复点击。
 const installing = ref(false)
 
+// 本框架已安装的应用列表，用于判断市场应用是否已安装及是否需要更新。
+const localApps = ref<AppView[]>([])
+
+function compareVersion(a?: string, b?: string): number {
+  const parse = (v?: string) =>
+    String(v || '')
+      .replace(/^v/i, '')
+      .split(/[._-]/)
+      .map((item) => parseInt(item, 10) || 0)
+  const left = parse(a)
+  const right = parse(b)
+  const len = Math.max(left.length, right.length)
+  for (let i = 0; i < len; i++) {
+    const diff = (left[i] || 0) - (right[i] || 0)
+    if (diff !== 0) return diff > 0 ? 1 : -1
+  }
+  return 0
+}
+
+function findLocalApp(app: MarketApp): AppView | undefined {
+  const byLicense = localApps.value.find((item) => item.license?.marketAppId === app.id)
+  if (byLicense) return byLicense
+  const marketCode = String((app as any).code || (app as any).app_code || '').trim()
+  const marketApps = localApps.value.filter((item) => item.source === 'market')
+  if (marketCode) {
+    const byCode = marketApps.find((item) => item.code === marketCode)
+    if (byCode) return byCode
+  }
+  return marketApps.find((item) => item.name === app.name || item.name === (app as any).name_en)
+}
+
+function hasUpdate(app: MarketApp | null | undefined): boolean {
+  if (!app) return false
+  const local = findLocalApp(app)
+  return !!local && compareVersion(app.version, local.version) > 0
+}
+
+function isInstalled(app: MarketApp | null | undefined): boolean {
+  if (!app) return false
+  return !!findLocalApp(app)
+}
+
+// 详情页展示已安装版本；市场有更高版本时附带可更新提示。
+function installedSummary(app: MarketApp | null | undefined): string {
+  if (!app) return ''
+  const local = findLocalApp(app)
+  if (!local) return ''
+  return hasUpdate(app)
+    ? `已安装 v${local.version}，可更新到 v${app.version}`
+    : `已安装 v${local.version}`
+}
+
+async function loadLocalApps() {
+  try {
+    localApps.value = await appApi.list()
+  } catch {
+    // 本地应用列表加载失败不影响市场浏览，仅不显示更新状态。
+  }
+}
+
+function rememberLocalApp(app?: AppView) {
+  if (!app) return
+  const idx = localApps.value.findIndex((item) => item.id === app.id)
+  if (idx >= 0) localApps.value.splice(idx, 1, app)
+  else localApps.value.push(app)
+}
+
 // 应用介绍为 Markdown：解析后统一消毒，避免开发者提交的文案注入脚本。
 const detailIntroHtml = computed(() => {
   const raw = (detailDialog.app?.long_desc || detailDialog.app?.description || '').trim()
@@ -657,6 +725,7 @@ async function installNow(app: MarketApp | null, orderId?: string) {
     ElMessage.warning('请先登录应用市场')
     return
   }
+  const updating = hasUpdate(app)
   installing.value = true
   try {
     // 市场签发授权码后，由本框架后端下载版本包并解压安装到应用列表。
@@ -671,7 +740,13 @@ async function installNow(app: MarketApp | null, orderId?: string) {
     licenseDialog.message = lic.message || ''
     licenseDialog.visible = true
     detailDialog.visible = false
-    ElMessage.success('安装成功，应用已添加到应用列表')
+    rememberLocalApp(res.app)
+    const updated = updating || res.action === 'updated' || res.action === 'upgraded'
+    ElMessage.success(
+      updated
+        ? `更新成功，已更新到 v${res.app?.version || app.version}`
+        : '安装成功，应用已添加到应用列表',
+    )
   } catch (err: any) {
     const message = err?.message || '安装失败'
     ElMessage.error(message)
@@ -779,7 +854,7 @@ onMounted(async () => {
       }
     }
   }
-  await Promise.all([loadCategories(), loadApps()])
+  await Promise.all([loadCategories(), loadApps(), loadLocalApps()])
 })
 
 onBeforeUnmount(() => {
@@ -861,6 +936,8 @@ onBeforeUnmount(() => {
               <span class="app-name">{{ app.name }}</span>
               <el-tag v-if="app.is_hot" size="small" type="danger" effect="plain">热门</el-tag>
               <el-tag v-else-if="app.is_new" size="small" type="success" effect="plain">新品</el-tag>
+              <el-tag v-if="hasUpdate(app)" size="small" type="warning" effect="plain">可更新</el-tag>
+              <el-tag v-else-if="isInstalled(app)" size="small" type="success" effect="plain">已安装</el-tag>
             </div>
             <div class="app-dev">{{ app.developer || app.developer_name || '未知开发者' }}</div>
           </div>
@@ -1116,6 +1193,12 @@ onBeforeUnmount(() => {
               <span class="detail-name">{{ detailDialog.app.name }}</span>
               <el-tag v-if="detailDialog.app.is_hot" size="small" type="danger" effect="plain">热门</el-tag>
               <el-tag v-else-if="detailDialog.app.is_new" size="small" type="success" effect="plain">新品</el-tag>
+              <el-tag v-if="hasUpdate(detailDialog.app)" size="small" type="warning" effect="plain">可更新</el-tag>
+              <el-tag v-else-if="isInstalled(detailDialog.app)" size="small" type="success" effect="plain">已安装</el-tag>
+            </div>
+            <div v-if="isInstalled(detailDialog.app)" class="installed-hint">
+              <el-icon><CircleCheck /></el-icon>
+              <span>{{ installedSummary(detailDialog.app) }}</span>
             </div>
             <div class="detail-meta">
               <span>{{ detailDialog.app.developer || detailDialog.app.developer_name || '未知开发者' }}</span>
@@ -1188,7 +1271,15 @@ onBeforeUnmount(() => {
           </el-button>
           <el-button :disabled="installing" @click="viewLicense(detailDialog.app)">查看授权码</el-button>
           <el-button type="primary" :loading="installing" :disabled="installing" @click="installNow(detailDialog.app)">
-            {{ installing ? '安装中…' : '安装授权版' }}
+            {{
+              installing
+                ? hasUpdate(detailDialog.app)
+                  ? '更新中…'
+                  : '安装中…'
+                : hasUpdate(detailDialog.app)
+                  ? '更新授权版'
+                  : '安装授权版'
+            }}
           </el-button>
           <el-button
             v-if="detailDialog.app.source_enabled"
@@ -1546,7 +1637,8 @@ onBeforeUnmount(() => {
 .app-name-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   min-width: 0;
 }
 
@@ -1818,6 +1910,15 @@ onBeforeUnmount(() => {
   margin-top: 6px;
   font-size: 12.5px;
   color: var(--el-text-color-secondary);
+}
+
+.installed-hint {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--el-color-success);
 }
 
 .detail-head .app-tags {

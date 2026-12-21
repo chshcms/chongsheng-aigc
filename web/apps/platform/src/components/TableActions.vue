@@ -10,6 +10,7 @@ interface TableAction {
   perm?: string
   hidden?: boolean
   disabled?: boolean
+  loading?: boolean
   onClick: () => void | Promise<void>
 }
 
@@ -37,7 +38,12 @@ function run(action: TableAction) {
     </el-button>
     <template #dropdown>
       <el-dropdown-menu>
-        <el-dropdown-item v-for="action in visible" :key="action.key" :command="action" :disabled="action.disabled">
+        <el-dropdown-item
+          v-for="action in visible"
+          :key="action.key"
+          :command="action"
+          :disabled="action.disabled || action.loading"
+        >
           {{ action.label }}
         </el-dropdown-item>
       </el-dropdown-menu>
@@ -50,6 +56,7 @@ function run(action: TableAction) {
       link
       :type="action.type || 'primary'"
       :disabled="action.disabled"
+      :loading="action.loading"
       @click="action.onClick"
     >
       {{ action.label }}
