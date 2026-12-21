@@ -205,8 +205,10 @@ func (m *openAIVideo) submitJSON(ctx context.Context, req VideoRequest, model, p
 	if req.Duration > 0 {
 		body["duration"] = openAIVideoJSONSeconds(model, req.Duration)
 	}
-	if size := strings.TrimSpace(req.Size); size != "" {
-		body["size"] = size
+	// 聚合站 size 只认像素尺寸（如 1280x720、720x1280），"9:16/720p" 会被判为无法识别视频规格。
+	normalizedSize := normalizeOpenAIVideoSize(req.Size, model)
+	if normalizedSize != "" {
+		body["size"] = normalizedSize
 	}
 	images := make([]string, 0, len(req.RefImages))
 	for _, raw := range req.RefImages {
@@ -235,15 +237,30 @@ func (m *openAIVideo) submitJSON(ctx context.Context, req VideoRequest, model, p
 	if len(videos) > 0 {
 		body["reference_videos"] = videos
 	}
-	body["generate_audio"] = true
 	// 厂商扩展参数（如 negative_prompt、resolution）统一放进 metadata。
 	metadata := map[string]any{}
 	for k, v := range m.params {
 		switch k {
-		case "base_url", "duration", "size", "generate_audio":
+		case "base_url", "duration", "size":
 			continue
 		}
 		metadata[k] = v
+	}
+	// Seedance 系列按文档把分辨率、画幅与声音开关放在 metadata；
+	// 顶层 generate_audio 不是文档字段，部分网关会直接判为声音参数无法识别。
+	if isSeedanceModel(model) {
+		if _, ok := metadata["resolution"]; !ok {
+			metadata["resolution"] = videoResolutionOfSize(normalizedSize, model)
+		}
+		if _, ok := metadata["ratio"]; !ok {
+			metadata["ratio"] = arkRatio(normalizedSize, m.params)
+		}
+		if _, ok := metadata["generate_audio"]; !ok {
+			metadata["generate_audio"] = true
+		}
+		if _, ok := metadata["watermark"]; !ok {
+			metadata["watermark"] = false
+		}
 	}
 	if len(metadata) > 0 {
 		body["metadata"] = metadata
@@ -474,16 +491,167 @@ func openAIVideoSeconds(seconds int) int {
 
 // mediaSizeWH 解析尺寸串，无法解析时回退 1280x720。
 func mediaSizeWH(size string) (int, int) {
-	s := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(size)), "*", "x")
-	parts := strings.Split(s, "x")
-	if len(parts) == 2 {
-		w, _ := strconv.Atoi(strings.TrimSpace(parts[0]))
-		h, _ := strconv.Atoi(strings.TrimSpace(parts[1]))
-		if w > 0 && h > 0 {
-			return w, h
-		}
+	if w, h, ok := parseVideoSize(size); ok {
+		return w, h
 	}
 	return 1280, 720
+}
+
+// normalizeOpenAIVideoSize 把各种尺寸写法统一为聚合站可识别的像素尺寸：
+// 支持 1280x720、1280*720，以及旧前端传来的 9:16/720p 这类「画幅/清晰度」写法。
+func normalizeOpenAIVideoSize(size, model string) string {
+	raw := strings.TrimSpace(size)
+	if raw == "" {
+		return ""
+	}
+	w, h, ok := parseVideoSize(raw)
+	if !ok {
+		w, h = 1280, 720
+	}
+	// Seedance Flash 只支持 480p/720p，1080p 会被上游判为分辨率非法。
+	if isSeedanceFlash(model) {
+		short := w
+		if h < short {
+			short = h
+		}
+		if short > 720 {
+			w = evenSize((w*720 + short/2) / short)
+			h = evenSize((h*720 + short/2) / short)
+		}
+	}
+	return fmt.Sprintf("%dx%d", evenSize(w), evenSize(h))
+}
+
+// isSeedanceModel 判断是否为 Seedance 系列视频模型。
+func isSeedanceModel(model string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(model)), "seedance")
+}
+
+// videoResolutionOfSize 按短边换算清晰度档位，竖屏 720x1280 仍为 720p。
+func videoResolutionOfSize(size, model string) string {
+	w, h, ok := parseVideoSize(size)
+	if !ok {
+		return "720p"
+	}
+	short := w
+	if h < short {
+		short = h
+	}
+	res := "480p"
+	switch {
+	case short >= 1080:
+		res = "1080p"
+	case short >= 720:
+		res = "720p"
+	}
+	if isSeedanceFlash(model) && res != "480p" && res != "720p" {
+		return "720p"
+	}
+	return res
+}
+
+// parseVideoSize 解析像素尺寸、画幅（9:16）或「画幅/清晰度」（9:16/720p）为宽高。
+func parseVideoSize(size string) (int, int, bool) {
+	s := strings.ToLower(strings.TrimSpace(size))
+	s = strings.ReplaceAll(s, "*", "x")
+	s = strings.ReplaceAll(s, "×", "x")
+	if s == "" {
+		return 0, 0, false
+	}
+	if idx := strings.Index(s, "/"); idx > 0 {
+		rw, rh, ok := parseAspectRatio(s[:idx])
+		if !ok {
+			return 0, 0, false
+		}
+		rest := strings.TrimSpace(s[idx+1:])
+		if w, h, ok := parsePixelSize(rest); ok {
+			return w, h, true
+		}
+		short := leadingInt(rest)
+		if short <= 0 {
+			return 0, 0, false
+		}
+		w, h := sizeFromRatio(rw, rh, short)
+		return w, h, true
+	}
+	if w, h, ok := parsePixelSize(s); ok {
+		return w, h, true
+	}
+	if rw, rh, ok := parseAspectRatio(s); ok {
+		w, h := sizeFromRatio(rw, rh, 720)
+		return w, h, true
+	}
+	if short := leadingInt(s); short > 0 {
+		w, h := sizeFromRatio(16, 9, short)
+		return w, h, true
+	}
+	return 0, 0, false
+}
+
+func parsePixelSize(s string) (int, int, bool) {
+	parts := strings.Split(strings.TrimSpace(s), "x")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	w, errW := strconv.Atoi(strings.TrimSpace(parts[0]))
+	h, errH := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if errW != nil || errH != nil || w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	return w, h, true
+}
+
+func parseAspectRatio(s string) (int, int, bool) {
+	parts := strings.FieldsFunc(strings.TrimSpace(s), func(r rune) bool {
+		return r == ':' || r == '：'
+	})
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	w, errW := strconv.Atoi(strings.TrimSpace(parts[0]))
+	h, errH := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if errW != nil || errH != nil || w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	return w, h, true
+}
+
+// leadingInt 取清晰度前缀数字：720p → 720，4k → 2160，2k → 1440。
+func leadingInt(s string) int {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "4k") {
+		return 2160
+	}
+	if strings.HasPrefix(s, "2k") {
+		return 1440
+	}
+	end := 0
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	n, _ := strconv.Atoi(s[:end])
+	return n
+}
+
+// sizeFromRatio 以短边像素为基准换算宽高。
+func sizeFromRatio(rw, rh, short int) (int, int) {
+	if rw >= rh {
+		return evenSize((short*rw + rh/2) / rh), evenSize(short)
+	}
+	return evenSize(short), evenSize((short*rh + rw/2) / rw)
+}
+
+func evenSize(v int) int {
+	if v < 2 {
+		return 2
+	}
+	if v%2 != 0 {
+		v++
+	}
+	return v
 }
 
 func openAIVideoFailText(errMessage, message string, status int, raw []byte) string {

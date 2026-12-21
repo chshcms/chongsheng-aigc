@@ -21,6 +21,7 @@ export default defineConfig({
           { text: '快速开始', link: '/09-quickstart' },
           { text: '常见问题', link: '/10-faq' },
           { text: '发布验证', link: '/11-release-verification' },
+          { text: '手动更新指南', link: '/13-upgrade' },
         ],
       },
       {

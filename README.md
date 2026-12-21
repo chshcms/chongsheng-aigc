@@ -206,6 +206,7 @@ CI 配置见 [.github/workflows/ci.yml](.github/workflows/ci.yml)，覆盖后端
 | [常见问题](docs/10-faq.md) | 常见问题排查 |
 | [发布验证](docs/11-release-verification.md) | 发布前检查清单 |
 | [子进程插件开发](docs/12-plugin-process-dev.md) | 插件进程通信与调试 |
+| [手动更新指南](docs/13-upgrade.md) | 拉取源码、重建前后端、更新插件与回滚步骤 |
 
 ## 贡献
 
