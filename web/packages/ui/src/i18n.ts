@@ -1933,6 +1933,10 @@ export function setLocale(next: Locale): Locale {
     // 隐私模式下写入失败时仅在当前会话生效。
   }
   document.documentElement.lang = locale.value === 'en' ? 'en' : 'zh-CN'
+  // 同窗口内 storage 事件不会触发，通知已挂载的插件应用同步切换语言。
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(LOCALE_STORAGE_KEY + '-change', { detail: locale.value }))
+  }
   return locale.value
 }
 

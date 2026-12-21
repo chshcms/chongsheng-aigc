@@ -43,7 +43,7 @@ const trendTotals = computed(() => ({
   revenue: trend.value.reduce((sum, item) => sum + item.retailAmount, 0),
 }))
 const CHART_MIN_H = 230
-const PAD = { top: 20, right: 52, bottom: 30, left: 46 }
+const PAD = { top: 20, right: 36, bottom: 30, left: 34 }
 
 // 折线转平滑曲线：控制点取相邻两点的水平中点，转折柔和且不会过冲。
 function smoothLinePath(points: Array<{ x: number; y: number }>): string {
@@ -79,12 +79,12 @@ const chart = computed(() => {
   const innerH = chartHeight.value - PAD.top - PAD.bottom
   const maxRequests = Math.max(1, ...points.map((point) => point.requests))
   const maxRevenue = Math.max(1, ...points.map((point) => point.retailAmount))
-  const stepX = innerW / points.length
+  const stepX = points.length > 1 ? innerW / (points.length - 1) : innerW
   const labelStep = Math.max(1, Math.ceil(36 / stepX))
   const baseline = PAD.top + innerH
   const coords = points.map((point, index) => ({
     ...point,
-    x: PAD.left + stepX * (index + 0.5),
+    x: points.length > 1 ? PAD.left + stepX * index : PAD.left + innerW / 2,
     // 收入对应右轴，调用次数对应左轴，两条折线各自按自己的最大值缩放。
     y: baseline - (point.retailAmount / maxRevenue) * innerH,
     requestsY: baseline - (point.requests / maxRequests) * innerH,
@@ -470,8 +470,8 @@ onBeforeUnmount(() => chartObserver?.disconnect())
                   :y1="item.y"
                   :y2="item.y"
                 />
-                <text class="axis-label" x="8" :y="item.y + 3">{{ item.requests }}</text>
-                <text class="axis-label right" :x="chartWidth - PAD.right + 8" :y="item.y + 3">
+                <text class="axis-label" x="2" :y="item.y + 3">{{ item.requests }}</text>
+                <text class="axis-label right" :x="chartWidth - PAD.right + 2" :y="item.y + 3">
                   {{ item.revenue }}
                 </text>
               </g>
@@ -495,9 +495,9 @@ onBeforeUnmount(() => chartObserver?.disconnect())
               <g v-for="(point, index) in chart.coords" :key="`hover-${point.date}`">
                 <rect
                   class="hover-col"
-                  :x="point.x - chart.stepX / 2"
+                  :x="Math.max(PAD.left, point.x - chart.stepX / 2)"
                   :y="PAD.top"
-                  :width="chart.stepX"
+                  :width="Math.min(chartWidth - PAD.right, point.x + chart.stepX / 2) - Math.max(PAD.left, point.x - chart.stepX / 2)"
                   :height="chart.innerH"
                   @mouseenter="activeIndex = index"
                 />
@@ -819,7 +819,7 @@ onBeforeUnmount(() => chartObserver?.disconnect())
 }
 
 .axis-label {
-  font-size: 11px;
+  font-size: 10.5px;
   fill: #9aa7b8;
 }
 
