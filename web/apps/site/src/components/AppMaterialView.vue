@@ -20,7 +20,7 @@ import {
 } from '@cs/page-schema'
 import musicCover from '../assets/music-cover.png'
 import { renderPluginMaterial } from '../utils/plugins'
-import { MediaPlayer, assetDetailQuery, setAssetDetail } from '@cs/ui'
+import { MediaPlayer, assetDetailQuery, setAssetDetail, thumbSrc } from '@cs/ui'
 
 // 应用专属物料：内置应用按静态注册表渲染，外部应用调用清单入口模块的 renderMaterial。
 const props = defineProps<{
@@ -52,6 +52,30 @@ const viewerAsset = ref<AIAsset | null>(null)
 const kind = computed(() => def.value?.kind || 'image')
 const isAudio = computed(() => kind.value === 'audio' || kind.value === 'tts')
 const isVideo = computed(() => kind.value === 'video')
+
+// 作品卡片使用服务端缩略图，视频用抽帧封面代替 video 元素，避免多卡片同时解码卡顿。
+const thumbFailed = ref<Record<string, boolean>>({})
+const posterFailed = ref<Record<string, boolean>>({})
+
+function workImageSrc(url: string): string {
+  if (!url) return ''
+  return thumbFailed.value[url] ? url : thumbSrc(url, 480)
+}
+
+function workPosterSrc(url: string): string {
+  if (!url) return ''
+  return thumbSrc(url, 480, 2)
+}
+
+function onWorkImageError(url: string) {
+  if (!url || thumbFailed.value[url]) return
+  thumbFailed.value = { ...thumbFailed.value, [url]: true }
+}
+
+function onWorkPosterError(url: string) {
+  if (!url || posterFailed.value[url]) return
+  posterFailed.value = { ...posterFailed.value, [url]: true }
+}
 
 let alive = true
 let dispose: (() => void) | undefined
@@ -194,9 +218,23 @@ onBeforeUnmount(() => {
             class="app-material__work"
             @click="openWork(item)"
           >
-            <img v-if="item.thumbUrl" :src="item.thumbUrl" alt="" />
-            <!-- 视频没有封面图时用
-#t=0.1 让浏览器渲染第一帧作为封面 -->
+            <img
+              v-if="item.thumbUrl"
+              :src="workImageSrc(item.thumbUrl)"
+              alt=""
+              loading="lazy"
+              decoding="async"
+              @error="onWorkImageError(item.thumbUrl)"
+            />
+            <!-- 视频没有封面图时由服务端抽取第 2 秒画面作为封面 -->
+            <img
+              v-else-if="isVideo && item.url && !posterFailed[item.url]"
+              :src="workPosterSrc(item.url)"
+              alt=""
+              loading="lazy"
+              decoding="async"
+              @error="onWorkPosterError(item.url)"
+            />
             <video
               v-else-if="isVideo"
               class="app-material__frame"
@@ -205,7 +243,14 @@ onBeforeUnmount(() => {
               muted
               playsinline
             />
-            <img v-else :src="item.url" alt="" />
+            <img
+              v-else
+              :src="workImageSrc(item.url)"
+              alt=""
+              loading="lazy"
+              decoding="async"
+              @error="onWorkImageError(item.url)"
+            />
             <span v-if="isVideo" class="app-material__play app-material__play--static">
               <el-icon><VideoPlay /></el-icon>
             </span>

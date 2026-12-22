@@ -13,3 +13,4 @@ export {
   setAssetDetail,
 } from './assetDetail'
 export { voicePreview } from './voicePreview'
+export { thumbSrc } from './utils/media'

@@ -325,7 +325,7 @@ export const appApi = {
       timeout: 180_000,
     })
   },
-  /** 检查应用市场已安装应用的最新版本；默认 6 小时内复用后端缓存，force 强制刷新。 */
+  /** 检查应用市场已安装应用的最新版本；默认 1 小时内复用后端缓存，force 强制刷新。 */
   checkMarketUpdates(force = false) {
     return request<MarketUpdateCheckResult>({
       url: '/platform/apps/market/check-updates',

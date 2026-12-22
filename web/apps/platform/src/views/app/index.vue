@@ -675,7 +675,7 @@ async function upgradeApp(row: AppView) {
   }
 }
 
-// 检查市场应用最新版本：后端缓存 6 小时，页面打开只读缓存，手动检查强制刷新。
+// 检查市场应用最新版本：后端缓存 1 小时，页面打开只读缓存，手动检查强制刷新。
 const checkingUpdates = ref(false)
 async function checkUpdates(manual = false) {
   if (checkingUpdates.value) return
@@ -794,7 +794,7 @@ async function rollbackVersion(version: AppVersion) {
 
 onMounted(() => {
   void load().then(() => {
-    // 首屏先展示已有缓存，再按 6 小时缓存策略静默检查一次市场版本。
+    // 首屏先展示已有缓存，再按 1 小时缓存策略静默检查一次市场版本。
     void checkUpdates(false)
   })
 })
@@ -860,10 +860,12 @@ onMounted(() => {
       <el-table-column label="最新版本" width="150" align="center">
         <template #default="{ row }">
           <template v-if="row.latestVersion">
-            <span :class="row.upgradable ? 'upgrade' : 'muted'">{{ row.latestVersion }}</span>
-            <el-tag v-if="row.upgradable" size="small" type="warning" effect="plain" class="upgrade-tag">
-              可升级
-            </el-tag>
+            <span class="latest-ver-wrap">
+              <span :class="row.upgradable ? 'upgrade' : ''">{{ row.latestVersion }}</span>
+              <el-tag v-if="row.upgradable" size="small" type="warning" effect="plain" class="upgrade-tag">
+                可升级
+              </el-tag>
+            </span>
           </template>
           <span v-else class="muted">-</span>
         </template>
@@ -900,7 +902,7 @@ onMounted(() => {
         </template>
       </el-table-column>
       <el-table-column prop="summary" label="简介" min-width="200" show-overflow-tooltip />
-      <el-table-column label="操作" :width="isMobile ? 84 : 300" fixed="right">
+      <el-table-column label="操作" :width="isMobile ? 84 : 280" fixed="right">
         <template #default="{ row }">
           <TableActions
             :actions="[
@@ -1480,8 +1482,21 @@ onMounted(() => {
   color: var(--el-color-warning);
   font-weight: 600;
 }
+.latest-ver-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .upgrade-tag {
-  margin-left: 6px;
+  position: absolute;
+  top: 0;
+  right: -40px;
+  margin-left: 0;
+  transform: scale(0.72);
+  transform-origin: top right;
+  white-space: nowrap;
+  pointer-events: none;
 }
 .form-section + .form-section {
   margin-top: 6px;

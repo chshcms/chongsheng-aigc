@@ -188,7 +188,14 @@
             :style="workCellStyle(n, w)"
             @click="openWork(w)"
           >
-            <image v-if="w.cover != ''" class="work-img" :src="w.cover" mode="aspectFill" />
+            <image
+              v-if="assetIsVideo(w.kind) && w.url != '' && w.poster != '' && !posterFailed['work-' + w.id]"
+              class="work-img"
+              :src="w.poster"
+              mode="aspectFill"
+              :lazy-load="true"
+              @error="onPosterError('work-' + w.id)"
+            />
             <video
               v-else-if="assetIsVideo(w.kind) && w.url != ''"
               :id="'work-video-' + j"
@@ -202,12 +209,12 @@
               object-fit="cover"
               @loadedmetadata="onVideoLoaded('work-video-' + j)"
             />
+            <image v-else-if="w.thumb != ''" class="work-img" :src="w.thumb" mode="aspectFill" :lazy-load="true" />
             <view v-else class="work-empty">
               <text class="work-empty-text">{{ kindName(w.kind) }}</text>
             </view>
-            <view v-if="w.title != '' || w.author != ''" class="work-meta">
-              <text v-if="w.title != ''" class="work-title">{{ w.title }}</text>
-              <text v-if="w.author != ''" class="work-author">{{ w.author }}</text>
+            <view v-if="w.title != ''" class="work-meta">
+              <text class="work-title">{{ w.title }}</text>
             </view>
           </view>
         </view>
@@ -613,7 +620,14 @@
           <view class="deco-assets-row">
             <view v-for="(a, j) in assetItems()" :key="a.id" class="deco-asset-item deco-asset-item-row" @click="openAsset(a)">
               <view :class="['deco-asset-thumb', 'deco-asset-thumb-' + (a.kind != '' ? a.kind : 'file')]">
-                <image v-if="assetHasCover(a)" class="deco-asset-img" :src="assetCover(a)" mode="aspectFill" />
+                <image
+                  v-if="assetIsVideo(a.kind) && a.url != '' && a.poster != '' && !posterFailed['asset-' + a.id]"
+                  class="deco-asset-img"
+                  :src="a.poster"
+                  mode="aspectFill"
+                  :lazy-load="true"
+                  @error="onPosterError('asset-' + a.id)"
+                />
                 <video
                   v-else-if="assetIsVideo(a.kind) && a.url != ''"
                   :id="'asset-video-' + j"
@@ -627,6 +641,7 @@
                   object-fit="cover"
                   @loadedmetadata="onVideoLoaded('asset-video-' + j)"
                 />
+                <image v-else-if="assetHasCover(a)" class="deco-asset-img" :src="assetCover(a)" mode="aspectFill" :lazy-load="true" />
                 <text class="deco-asset-kind">{{ kindName(a.kind) }}</text>
               </view>
               <text v-if="a.title != ''" class="deco-asset-title">{{ a.title }}</text>
@@ -637,7 +652,14 @@
         <view v-else-if="assetItems().length > 0" class="deco-assets">
           <view v-for="(a, j) in assetItems()" :key="a.id" class="deco-asset-item" :style="{ width: assetColWidth(n) }" @click="openAsset(a)">
             <view :class="['deco-asset-thumb', 'deco-asset-thumb-' + (a.kind != '' ? a.kind : 'file')]">
-              <image v-if="assetHasCover(a)" class="deco-asset-img" :src="assetCover(a)" mode="aspectFill" />
+              <image
+                v-if="assetIsVideo(a.kind) && a.url != '' && a.poster != '' && !posterFailed['asset-' + a.id]"
+                class="deco-asset-img"
+                :src="a.poster"
+                mode="aspectFill"
+                :lazy-load="true"
+                @error="onPosterError('asset-' + a.id)"
+              />
               <video
                 v-else-if="assetIsVideo(a.kind) && a.url != ''"
                 :id="'asset-video-' + j"
@@ -651,6 +673,7 @@
                 object-fit="cover"
                 @loadedmetadata="onVideoLoaded('asset-video-' + j)"
               />
+              <image v-else-if="assetHasCover(a)" class="deco-asset-img" :src="assetCover(a)" mode="aspectFill" :lazy-load="true" />
               <text class="deco-asset-kind">{{ kindName(a.kind) }}</text>
             </view>
             <text v-if="a.title != ''" class="deco-asset-title">{{ a.title }}</text>
@@ -713,7 +736,14 @@
         </view>
         <view v-else-if="isAppWorks(n)" class="app-material-grid">
           <view v-for="(w, j) in appWorks" :key="j" class="app-material-thumb app-material-thumb--img" @click="openWork(w)">
-            <image v-if="w.cover != ''" class="app-material-cover" :src="w.cover" mode="aspectFill" />
+            <image
+              v-if="assetIsVideo(w.kind) && w.url != '' && w.poster != '' && !posterFailed['app-' + w.id]"
+              class="app-material-cover"
+              :src="w.poster"
+              mode="aspectFill"
+              :lazy-load="true"
+              @error="onPosterError('app-' + w.id)"
+            />
             <video
               v-else-if="assetIsVideo(w.kind) && w.url != ''"
               :id="'app-video-' + j"
@@ -727,7 +757,7 @@
               object-fit="cover"
               @loadedmetadata="onVideoLoaded('app-video-' + j)"
             />
-            <image v-else class="app-material-cover" :src="w.url" mode="aspectFill" />
+            <image v-else class="app-material-cover" :src="w.thumb != '' ? w.thumb : w.url" mode="aspectFill" :lazy-load="true" />
           </view>
           <text v-if="appWorks.length == 0 && appWorksLoaded" class="app-material-empty">{{ tr('暂无作品') }}</text>
         </view>
@@ -776,7 +806,7 @@
 import { fetchPublicWorks, listApps, assets, fetchProfile, logoutApi } from '../../utils/api.uts'
 import { iconGlyph } from '../../utils/icon-font.uts'
 import { getToken, clearAuth } from '../../utils/storage.uts'
-import { fileUrl, bindHorizontalDrag } from '../../utils/util.uts'
+import { fileUrl, thumbFileUrl, bindHorizontalDrag } from '../../utils/util.uts'
 import { setDetailItem } from '../../utils/detail.uts'
 import { coverForKind } from '../../utils/covers.uts'
 import { WAP_SCHEMES, schemeOf, getSchemeKey, setSchemeKey, getLocale, setLocale, isDarkColor } from '../../utils/site-theme.uts'
@@ -829,6 +859,8 @@ export default {
   data() {
     return {
       works: [],
+      // 视频抽帧封面加载失败时回退到 video 元素展示的键集合。
+      posterFailed: {},
       // 应用容器里的作品列表：展示当前用户自己的作品。
       appWorks: [],
       appWorksLoaded: false,
@@ -1824,12 +1856,16 @@ export default {
         const meta = item.meta
         const prompt = meta != null && meta.prompt != null ? '' + meta.prompt : ''
         const kindName = this.kindName(kind)
+        const isVideoKind = kind == 'video' || kind == 'digital'
         out.push({
           id: item.id != null ? '' + item.id : '' + (startIndex + i),
           kind: kind,
           kindName: kindName,
           url: fileUrl(url),
           cover: fileUrl(cover),
+          // 列表小图：图片类型走缩略图接口，视频类型用抽帧封面。
+          thumb: thumbFileUrl(cover, 480),
+          poster: isVideoKind && url != '' ? thumbFileUrl(url, 480) : '',
           title: prompt != '' ? prompt : (kindName != '' ? kindName : translate('作品')),
           author: item.userName != null ? '' + item.userName : '',
           h: h,
@@ -2808,12 +2844,16 @@ export default {
         const meta = item.meta
         const prompt = meta != null && meta.prompt != null ? '' + meta.prompt : ''
         const kindName = this.kindName(kind)
+        const rawUrl = item.url != null ? '' + item.url : ''
+        const rawThumb = item.thumbUrl != null ? '' + item.thumbUrl : ''
+        const isVideoKind = kind == 'video' || kind == 'digital'
         out.push({
           id: item.id != null ? '' + item.id : '' + (startIndex + i),
           kind: kind,
           kindName: kindName,
-          url: fileUrl(item.url),
-          thumb: fileUrl(item.thumbUrl),
+          url: fileUrl(rawUrl),
+          thumb: thumbFileUrl(rawThumb != '' ? rawThumb : (kind == 'image' ? rawUrl : ''), 480),
+          poster: isVideoKind && rawUrl != '' ? thumbFileUrl(rawUrl, 480) : '',
           title: prompt != '' ? prompt : (kindName != '' ? kindName : translate('作品')),
           author: item.userName != null ? '' + item.userName : '',
           date: this.fmtAssetDate(item.createdAt != null ? '' + item.createdAt : ''),
@@ -2931,11 +2971,15 @@ export default {
     assetCover(item: any): string {
       if (item == null) return ''
       const thumb = item.thumb != null ? '' + item.thumb : ''
-      if (thumb != '') return fileUrl(thumb)
+      if (thumb != '') return thumb
       const kind = '' + item.kind
       if (kind == 'image') return fileUrl(item.url)
       // 音频 / 音乐没有缩略图时使用内置封面，与 PC 端一致。
       return this.kindCover(kind)
+    },
+    onPosterError(key: string) {
+      if (this.posterFailed[key]) return
+      this.posterFailed = { ...this.posterFailed, [key]: true }
     },
     // 音频 / 音乐内置封面：作品与资产卡片共用（非 H5 由 covers.uts 返回 PNG）。
     kindCover(kind: string): string {
@@ -3800,13 +3844,16 @@ export default {
   font-size: 24rpx;
 }
 
-/* 作品底部信息：标题 + 作者昵称，常驻显示。 */
+/* 作品底部信息：仅显示一行标题，超出省略。 */
 .work-meta {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 20rpx;
+  padding-top: 16rpx;
+  padding-bottom: 16rpx;
+  padding-left: 20rpx;
+  padding-right: 20rpx;
   background-color: rgba(15, 23, 42, 0.55);
 }
 
@@ -3814,14 +3861,11 @@ export default {
   color: #ffffff;
   font-size: 24rpx;
   font-weight: bold;
-  height: 64rpx;
+  height: 34rpx;
+  line-height: 34rpx;
   overflow: hidden;
-}
-
-.work-author {
-  margin-top: 4rpx;
-  color: rgba(255, 255, 255, 0.75);
-  font-size: 22rpx;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------- 联系我们 ---------- */

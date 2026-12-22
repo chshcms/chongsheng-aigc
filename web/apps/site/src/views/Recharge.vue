@@ -327,7 +327,7 @@ onMounted(async () => {
         </div>
         <el-checkbox v-model="agreed" class="agreement-check">
           {{ t('login.agree') }}
-          <a class="agreement-link" :href="paymentAgreementHref" target="_blank" rel="noopener" @click.stop>《{{ paymentAgreementTitle }}。</a>
+          <a class="agreement-link" :href="paymentAgreementHref" target="_blank" rel="noopener" @click.stop>《{{ paymentAgreementTitle }}》</a>
         </el-checkbox>
         <el-button type="primary" size="large" :loading="paying" class="submit" @click="submitRecharge">
           {{ t('recharge.payNow') }}
@@ -380,7 +380,7 @@ onMounted(async () => {
           </div>
           <el-checkbox v-model="agreed" class="agreement-check">
             {{ t('login.agree') }}
-            <a class="agreement-link" :href="paymentAgreementHref" target="_blank" rel="noopener" @click.stop>《{{ paymentAgreementTitle }}。</a>
+            <a class="agreement-link" :href="paymentAgreementHref" target="_blank" rel="noopener" @click.stop>《{{ paymentAgreementTitle }}》</a>
           </el-checkbox>
           <el-button
             type="primary"

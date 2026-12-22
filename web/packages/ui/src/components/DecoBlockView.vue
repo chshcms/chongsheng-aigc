@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { DecoBlock } from '@cs/api-sdk'
 import { AI_CREATOR_MODES, itemString, propBoolean, propItems, propNumber, propString, shadowStyle } from '@cs/page-schema'
 import { iconOf } from './icons'
+import { thumbSrc } from '../utils/media'
 import audioCover from '../assets/audio-cover.png'
 import musicCover from '../assets/music-cover.png'
 
@@ -141,6 +142,8 @@ onMounted(() => {
   if (!props.editing && props.block.type === 'countdown') {
     clockTimer = setInterval(() => (tick.value += 1), 1000)
   }
+  // 首屏挂载后启动作品/资产列表的视口窗口化观察。
+  remountWindowLists()
   // 装修画布滚动时也要切换背景，保证后台预览与站端一致。
   if (!scrollable.value) return
   document.addEventListener('scroll', updateScrolled, true)
@@ -155,6 +158,10 @@ onBeforeUnmount(() => {
   }
   appsObserver?.disconnect()
   appsObserver = null
+  worksWindowObserver?.disconnect()
+  worksWindowObserver = null
+  assetsWindowObserver?.disconnect()
+  assetsWindowObserver = null
   document.removeEventListener('scroll', updateScrolled, true)
   window.removeEventListener('resize', updateScrolled)
 })
@@ -512,6 +519,7 @@ function onAttachChange(event: Event) {
 // 作品卡片点击：站点态交给外层打开预览。
 function openWork(index: number) {
   if (props.editing) return
+  masonryHover.value = -1
   emit('open-work', index)
 }
 
@@ -645,6 +653,179 @@ function assetVideoCover(url: string): string {
   if (!url) return ''
   return /#t=/.test(url) ? url : `${url}#t=2`
 }
+
+// 列表缩略图：作品与资产卡片按展示宽度加载服务端小图，减少原图解码与内存占用。
+const listThumbFailed = ref<Record<string, boolean>>({})
+const listPosterFailed = ref<Record<string, boolean>>({})
+// 瀑布流图片加载前按 3:4 占位，避免未加载图片高度为 0 导致触底加载连续触发多页。
+const masonryLoaded = ref<Record<string, boolean>>({})
+
+function listImageSrc(url: string, width = 480): string {
+  if (!url) return ''
+  return listThumbFailed.value[url] ? url : thumbSrc(url, width)
+}
+
+function listPosterSrc(url: string, width = 480): string {
+  if (!url) return ''
+  return thumbSrc(url, width, 2)
+}
+
+function onListImageError(url: string) {
+  if (!url || listThumbFailed.value[url]) return
+  listThumbFailed.value = { ...listThumbFailed.value, [url]: true }
+}
+
+function onListPosterError(url: string) {
+  if (!url || listPosterFailed.value[url]) return
+  listPosterFailed.value = { ...listPosterFailed.value, [url]: true }
+}
+
+function onMasonryImageLoad(src: string) {
+  if (!src || masonryLoaded.value[src]) return
+  masonryLoaded.value = { ...masonryLoaded.value, [src]: true }
+}
+
+function masonryPending(src: string): boolean {
+  return Boolean(src) && !masonryLoaded.value[src]
+}
+
+// 电脑端作品列表：鼠标悬停视频卡片时播放预览，移出即移除播放器停止加载。
+const masonryHover = ref(-1)
+
+function onMasonryEnter(index: number) {
+  if (props.editing) return
+  masonryHover.value = index
+}
+
+function onMasonryLeave(index: number) {
+  if (masonryHover.value === index) masonryHover.value = -1
+}
+
+// 悬停预览视频就绪后主动静音播放，避免浏览器自动播放策略拦截。
+function playMasonryPreview(event: Event) {
+  const video = event.target as HTMLVideoElement
+  if (!video) return
+  video.muted = true
+  video.loop = true
+  const task = video.play()
+  if (task && typeof task.catch === 'function') task.catch(() => {})
+}
+
+// 列表窗口化：卡片滑出视口一定距离后卸载内部节点（图片/视频随之释放），
+// 仅保留同高度的占位卡片，滚回视口时重新挂载，避免长列表累积占用内存。
+const WINDOW_MARGIN = '600px 0px'
+const worksHostEl = ref<HTMLElement | null>(null)
+const assetsHostEl = ref<HTMLElement | null>(null)
+const worksWindowShown = ref<Record<string, boolean>>({})
+const worksWindowHeights = ref<Record<string, number>>({})
+const assetsWindowShown = ref<Record<string, boolean>>({})
+const assetsWindowHeights = ref<Record<string, number>>({})
+let worksWindowObserver: IntersectionObserver | null = null
+let assetsWindowObserver: IntersectionObserver | null = null
+
+// 卡片窗口状态按「内容标识 + 位置」作为键，筛选切换、分页追加时不会误用旧卡片的高度。
+function worksCardKey(item: any, index: number): string {
+  const id = text(item, 'url') || text(item, 'image') || text(item, 'title') || 'work'
+  return `${index}:${id}`
+}
+
+function assetCardKey(item: any, index: number): string {
+  const id = item && item.dataIndex != null ? String(item.dataIndex) : text(item, 'url') || text(item, 'title') || 'asset'
+  return `${index}:${id}`
+}
+
+function worksCardShown(item: any, index: number): boolean {
+  if (props.editing) return true
+  return worksWindowShown.value[worksCardKey(item, index)] !== false
+}
+
+function worksCardStyle(item: any, index: number): Record<string, string> | undefined {
+  if (worksCardShown(item, index)) return undefined
+  const height = worksWindowHeights.value[worksCardKey(item, index)]
+  return { height: `${height && height > 0 ? height : 280}px` }
+}
+
+function assetCardShown(item: any, index: number): boolean {
+  if (props.editing) return true
+  return assetsWindowShown.value[assetCardKey(item, index)] !== false
+}
+
+function assetCardStyle(item: any, index: number): Record<string, string> | undefined {
+  if (assetCardShown(item, index)) return undefined
+  const height = assetsWindowHeights.value[assetCardKey(item, index)]
+  return { height: `${height && height > 0 ? height : 220}px` }
+}
+
+function setupWindowObserver(kind: 'works' | 'assets') {
+  if (kind === 'works') {
+    worksWindowObserver?.disconnect()
+    worksWindowObserver = null
+  } else {
+    assetsWindowObserver?.disconnect()
+    assetsWindowObserver = null
+  }
+  const host = kind === 'works' ? worksHostEl.value : assetsHostEl.value
+  if (!host || props.editing || typeof IntersectionObserver === 'undefined') return
+  const shownRef = kind === 'works' ? worksWindowShown : assetsWindowShown
+  const heightRef = kind === 'works' ? worksWindowHeights : assetsWindowHeights
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        const el = entry.target as HTMLElement
+        const key = el.dataset.windowKey || ''
+        if (!key) continue
+        if (entry.isIntersecting) {
+          if (shownRef.value[key] !== true) shownRef.value[key] = true
+          continue
+        }
+        // 卸载前记录卡片实际高度，保证滚动条与瀑布流/网格布局不跳动。
+        const height = el.offsetHeight
+        if (height > 0) heightRef.value[key] = height
+        if (shownRef.value[key] !== false) shownRef.value[key] = false
+        if (kind === 'works' && masonryHover.value !== -1) masonryHover.value = -1
+      }
+    },
+    { rootMargin: WINDOW_MARGIN },
+  )
+  host.querySelectorAll<HTMLElement>('[data-window-key]').forEach((node) => observer.observe(node))
+  if (kind === 'works') worksWindowObserver = observer
+  else assetsWindowObserver = observer
+}
+
+function remountWindowLists() {
+  void nextTick(() => {
+    setupWindowObserver('works')
+    setupWindowObserver('assets')
+  })
+}
+
+// 切换区块、筛选或布局时清空缓存，按当前列表重新建立窗口。
+watch(
+  () =>
+    [
+      props.block?.id || '',
+      props.block?.type || '',
+      props.editing ? '1' : '0',
+      props.activeFilter || '',
+      assetKind.value,
+      propString(props.block, 'layout') || '',
+    ].join('|'),
+  () => {
+    worksWindowShown.value = {}
+    worksWindowHeights.value = {}
+    assetsWindowShown.value = {}
+    assetsWindowHeights.value = {}
+    masonryHover.value = -1
+    remountWindowLists()
+  },
+)
+
+// 追加分页 / 切换筛选后数据量变化时，重新观察新增的卡片节点。
+watch(
+  () => `${masonryItems().length}|${assetItems().length}`,
+  () => remountWindowLists(),
+  { flush: 'post' },
+)
 
 function assetIsVideo(kind: string): boolean {
   return kind === 'video' || kind === 'digital'
@@ -1630,6 +1811,7 @@ function clock() {
       </div>
       <div
         v-if="masonryItems().length"
+        ref="worksHostEl"
         class="pv-masonry"
         :class="{ 'is-list': s('layout') === 'list' }"
         :style="worksStyle()"
@@ -1637,52 +1819,86 @@ function clock() {
         <figure
           v-for="(item, i) in masonryItems()"
           :key="i"
+          :data-window-key="worksCardKey(item, i)"
           class="pv-masonry__item"
-          :class="{ 'is-clickable': !editing }"
+          :class="{ 'is-clickable': !editing, 'is-unmounted': !worksCardShown(item, i) }"
+          :style="worksCardStyle(item, i)"
           @click="openWork(i)"
+          @mouseenter="onMasonryEnter(i)"
+          @mouseleave="onMasonryLeave(i)"
         >
-          <img
-            v-if="text(item, 'image')"
-            :src="text(item, 'image')"
-            :alt="text(item, 'title')"
-            :style="fitStyle(text(item, 'imageFit'))"
-          />
-          <video
-            v-else-if="assetIsVideo(text(item, 'kind')) && text(item, 'url')"
-            class="pv-masonry__media"
-            :src="assetVideoCover(text(item, 'url'))"
-            muted
-            playsinline
-            preload="metadata"
-            @loadedmetadata="seekAssetCover"
-          />
-          <img
-            v-else-if="text(item, 'kind') === 'audio'"
-            class="pv-masonry__audio"
-            :src="audioCover"
-            alt=""
-            aria-hidden="true"
-          />
-          <img
-            v-else-if="text(item, 'kind') === 'music'"
-            class="pv-masonry__audio"
-            :src="musicCover"
-            alt=""
-            aria-hidden="true"
-          />
-          <div
-            v-else
-            class="pv-masonry__empty"
-            :style="s('layout') === 'list'
-              ? { aspectRatio: '3 / 4' }
-              : { height: `${Number(item.height) || 180}px` }"
-          >
-            作品
-          </div>
-          <figcaption v-if="text(item, 'title')">
-            <strong :style="es('itemTitle')">{{ text(item, 'title') }}</strong>
-            <span v-if="text(item, 'author')" :style="es('itemDesc')">{{ text(item, 'author') }}</span>
-          </figcaption>
+          <template v-if="worksCardShown(item, i)">
+            <img
+              v-if="text(item, 'image')"
+              :src="listImageSrc(text(item, 'image'))"
+              :alt="text(item, 'title')"
+              :style="fitStyle(text(item, 'imageFit'))"
+              :class="{ 'is-pending': masonryPending(text(item, 'image')) }"
+              loading="lazy"
+              decoding="async"
+              @load="onMasonryImageLoad(text(item, 'image'))"
+              @error="onListImageError(text(item, 'image'))"
+            />
+            <img
+              v-else-if="assetIsVideo(text(item, 'kind')) && text(item, 'url') && !listPosterFailed[text(item, 'url')]"
+              class="pv-masonry__media"
+              :class="{ 'is-pending': masonryPending(text(item, 'url')) }"
+              :src="listPosterSrc(text(item, 'url'))"
+              alt=""
+              loading="lazy"
+              decoding="async"
+              @load="onMasonryImageLoad(text(item, 'url'))"
+              @error="onListPosterError(text(item, 'url'))"
+            />
+            <video
+              v-else-if="assetIsVideo(text(item, 'kind')) && text(item, 'url')"
+              class="pv-masonry__media"
+              :src="assetVideoCover(text(item, 'url'))"
+              muted
+              playsinline
+              preload="metadata"
+              @loadedmetadata="seekAssetCover"
+            />
+            <img
+              v-else-if="text(item, 'kind') === 'audio'"
+              class="pv-masonry__audio"
+              :src="audioCover"
+              alt=""
+              aria-hidden="true"
+            />
+            <img
+              v-else-if="text(item, 'kind') === 'music'"
+              class="pv-masonry__audio"
+              :src="musicCover"
+              alt=""
+              aria-hidden="true"
+            />
+            <div
+              v-else
+              class="pv-masonry__empty"
+              :style="s('layout') === 'list'
+                ? { aspectRatio: '3 / 4' }
+                : { height: `${Number(item.height) || 180}px` }"
+            >
+              作品
+            </div>
+            <!-- 鼠标悬停视频卡片时自动播放预览，盖在封面图上 -->
+            <video
+              v-if="!editing && masonryHover === i && assetIsVideo(text(item, 'kind')) && text(item, 'url')"
+              class="pv-masonry__preview"
+              :src="text(item, 'url')"
+              :muted="true"
+              autoplay
+              loop
+              playsinline
+              preload="auto"
+              @loadedmetadata="playMasonryPreview"
+              @canplay="playMasonryPreview"
+            />
+            <figcaption v-if="text(item, 'title')">
+              <strong :style="es('itemTitle')">{{ text(item, 'title') }}</strong>
+            </figcaption>
+          </template>
         </figure>
       </div>
       <div v-else class="pv-empty">
@@ -1710,6 +1926,7 @@ function clock() {
         </div>
       </div>
       <div
+        ref="assetsHostEl"
         class="pv-assets"
         :class="[`is-${propString(block, 'layout') || 'grid'}`, { 'is-multi': assetColumns() > 1 }]"
         :style="assetGridStyle()"
@@ -1717,39 +1934,60 @@ function clock() {
         <figure
           v-for="(item, i) in assetItems()"
           :key="i"
+          :data-window-key="assetCardKey(item, i)"
           class="pv-assets__item"
-          :class="{ 'is-clickable': !editing }"
+          :class="{ 'is-clickable': !editing, 'is-unmounted': !assetCardShown(item, i) }"
+          :style="assetCardStyle(item, i)"
           @click="openAsset(Number(item.dataIndex ?? 0))"
         >
-          <div class="pv-assets__thumb" :class="`is-${text(item, 'kind')}`">
-            <img v-if="text(item, 'image')" :src="text(item, 'image')" alt="" class="pv-assets__img" />
-            <video
-              v-else-if="assetIsVideo(text(item, 'kind')) && text(item, 'url')"
-              class="pv-assets__img"
-              :src="assetVideoCover(text(item, 'url'))"
-              muted
-              playsinline
-              preload="metadata"
-              @loadedmetadata="seekAssetCover"
-            />
-            <img
-              v-else-if="text(item, 'kind') === 'audio'"
-              class="pv-assets__audio-cover"
-              :src="audioCover"
-              alt=""
-              aria-hidden="true"
-            />
-            <img
-              v-else-if="text(item, 'kind') === 'music'"
-              class="pv-assets__audio-cover"
-              :src="musicCover"
-              alt=""
-              aria-hidden="true"
-            />
-            <span class="pv-assets__kind">{{ assetKindLabel(text(item, 'kind')) }}</span>
-          </div>
-          <figcaption :style="es('itemTitle')">{{ text(item, 'title') }}</figcaption>
-          <small>{{ text(item, 'date') }}</small>
+          <template v-if="assetCardShown(item, i)">
+            <div class="pv-assets__thumb" :class="`is-${text(item, 'kind')}`">
+              <img
+                v-if="text(item, 'image')"
+                :src="listImageSrc(text(item, 'image'))"
+                alt=""
+                class="pv-assets__img"
+                loading="lazy"
+                decoding="async"
+                @error="onListImageError(text(item, 'image'))"
+              />
+              <img
+                v-else-if="assetIsVideo(text(item, 'kind')) && text(item, 'url') && !listPosterFailed[text(item, 'url')]"
+                class="pv-assets__img"
+                :src="listPosterSrc(text(item, 'url'))"
+                alt=""
+                loading="lazy"
+                decoding="async"
+                @error="onListPosterError(text(item, 'url'))"
+              />
+              <video
+                v-else-if="assetIsVideo(text(item, 'kind')) && text(item, 'url')"
+                class="pv-assets__img"
+                :src="assetVideoCover(text(item, 'url'))"
+                muted
+                playsinline
+                preload="metadata"
+                @loadedmetadata="seekAssetCover"
+              />
+              <img
+                v-else-if="text(item, 'kind') === 'audio'"
+                class="pv-assets__audio-cover"
+                :src="audioCover"
+                alt=""
+                aria-hidden="true"
+              />
+              <img
+                v-else-if="text(item, 'kind') === 'music'"
+                class="pv-assets__audio-cover"
+                :src="musicCover"
+                alt=""
+                aria-hidden="true"
+              />
+              <span class="pv-assets__kind">{{ assetKindLabel(text(item, 'kind')) }}</span>
+            </div>
+            <figcaption :style="es('itemTitle')">{{ text(item, 'title') }}</figcaption>
+            <small>{{ text(item, 'date') }}</small>
+          </template>
         </figure>
         <div v-if="!editing && props.assets && !assetItems().length" class="pv-empty">
           <svg class="pv-empty__art" viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -3245,6 +3483,19 @@ input.pv-ai__input:focus {
   height: auto;
 }
 
+/* 缩略图未加载完成前按 3:4 占位，稳定瀑布流高度，避免连续触底加载多页。 */
+.pv-masonry:not(.is-list) .pv-masonry__item img.is-pending {
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+}
+
+/* 滑出视口后卸载内部节点的占位卡片：高度由内联样式固定，仅保留轻量骨架。 */
+.pv-masonry__item.is-unmounted,
+.pv-assets__item.is-unmounted {
+  background: linear-gradient(135deg, #eef2ff, #f8fafc);
+  border-radius: 12px;
+}
+
 .pv-masonry__empty {
   display: grid;
   place-items: center;
@@ -3273,11 +3524,22 @@ input.pv-ai__input:focus {
   pointer-events: none;
 }
 
+/* 悬停预览视频：绝对定位覆盖封面图，跟随卡片尺寸自适应裁切。 */
+.pv-masonry__preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #0b1220;
+  pointer-events: none;
+}
+
 .pv-masonry__item figcaption strong {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  display: block;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pv-masonry__item figcaption {

@@ -665,7 +665,7 @@ func marketErrorMessage(body []byte) string {
 // 市场应用版本检查缓存：仅记录版本号与检查时间，列表查询直接读缓存，避免每次打开页面访问市场。
 const (
 	settingMarketVersionCache = "app_market_versions_cache"
-	marketVersionCacheTTL     = 6 * time.Hour
+	marketVersionCacheTTL     = time.Hour
 )
 
 type marketVersionCache struct {
@@ -688,7 +688,7 @@ func (s *Service) loadMarketVersionCache() marketVersionCache {
 	return cache
 }
 
-// CheckMarketVersions 检查市场应用最新版本：force=false 时 6 小时内直接返回缓存，不重复请求市场。
+// CheckMarketVersions 检查市场应用最新版本：force=false 时 1 小时内直接返回缓存，不重复请求市场。
 // 返回值 refreshed 表示本次是否真正访问了应用市场并刷新了缓存。
 func (s *Service) CheckMarketVersions(ctx context.Context, force bool) (marketVersionCache, bool, error) {
 	cache := s.loadMarketVersionCache()

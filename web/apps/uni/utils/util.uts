@@ -12,6 +12,21 @@ export function fileUrl(value: any): string {
   return text
 }
 
+// 列表缩略图地址：把媒体中转地址改写为服务端按宽度生成的缩略图接口，
+// 列表只加载小图；视频由服务端默认抽取第 2 秒画面作为封面。
+export function thumbFileUrl(value: any, width: number): string {
+  if (value == null) return ''
+  const text = '' + value
+  if (text == '') return ''
+  const cut = text.split('#')[0].split('?')[0]
+  var path = ''
+  if (cut.startsWith('/api/media/')) path = cut.substring('/api/media/'.length)
+  else if (cut.startsWith('/storage/')) path = cut.substring('/storage/'.length)
+  else return fileUrl(text)
+  if (path == '') return fileUrl(text)
+  return API_ORIGIN + '/api/media-thumb/' + path + '?w=' + Math.round(width)
+}
+
 const TAB_PAGES: string[] = [
   '/pages/index/index',
   '/pages/mine/index',

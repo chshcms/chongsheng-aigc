@@ -1405,7 +1405,7 @@ onUnmounted(() => {
           :class="{ 'is-disabled': !supportsAttach }"
           :style="es('attach')"
           @click="chooseAttach"
-        >， {{ propString(props.block, 'attachText') || t('ai.attach') }}</span>
+        >+ {{ propString(props.block, 'attachText') || t('ai.attach') }}</span>
         <input ref="fileEl" type="file" class="pv-ai__file" :accept="attachAccept" multiple @change="onAttachChange" />
         <!-- 模型选择：除 Agent 模式外都可指定厂商与模型 -->
         <span v-if="kind !== 'auto'" class="pv-ai__field pv-ai__field--model">

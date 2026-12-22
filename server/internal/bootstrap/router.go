@@ -45,6 +45,8 @@ func (c *Container) NewRouter() *gin.Engine {
 	})
 	// 附件中转：数据库只存对象路径，访问时按存储配置实时跳转，云存储链接不会过期。
 	api.GET("/media/*path", c.serveMedia)
+	// 媒体缩略图：列表按显示宽度加载小图与视频封面，避免原图解码卡顿。
+	api.GET("/media-thumb/*path", c.serveMediaThumb)
 	api.GET("/metrics", middleware.MetricsHandler())
 	api.GET("/readyz", func(ctx *gin.Context) {
 		sqlDB, err := c.DB.DB()
