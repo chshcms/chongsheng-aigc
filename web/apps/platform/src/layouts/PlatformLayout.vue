@@ -527,8 +527,8 @@ async function submitPassword() {
 /* 笔记本小屏：压缩侧栏、头部与内容间距，侧栏菜单收紧到一屏内不出现滚动条。 */
 @media (min-width: 901px) and (max-width: 1560px), (min-width: 901px) and (max-height: 900px) {
   .platform-aside {
-    width: 84px;
-    padding: 10px 6px 8px;
+    width: 88px;
+    padding: 12px 8px 10px;
   }
 
   .platform-aside.collapsed {
@@ -536,55 +536,55 @@ async function submitPassword() {
   }
 
   .aside-brand {
-    gap: 4px;
-    padding: 0 0 8px;
+    gap: 5px;
+    padding: 0 0 10px;
   }
 
   .aside-brand :deep(.brand__mark) {
-    width: 30px;
-    height: 30px;
-    padding: 5px;
+    width: 32px;
+    height: 32px;
+    padding: 6px;
     border-radius: 9px;
   }
 
   .aside-brand__name {
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.2;
   }
 
   .aside-menu {
-    margin-top: 2px;
+    margin-top: 10px;
   }
 
-  /* 菜单已压缩至一屏内，隐藏滚动条避免笔记本小屏出现侧边滚动条。 */
+  /* 菜单收紧后隐藏滚动条；极端矮屏仍支持滚轮滚动。 */
   .aside-menu :deep(.el-scrollbar__bar) {
     display: none;
   }
 
   .aside-nav {
-    gap: 3px;
-    padding: 2px 0;
+    gap: 12px;
+    padding: 4px 2px;
   }
 
   .nav-item {
-    gap: 2px;
-    padding: 4px 3px;
-    border-radius: 8px;
+    gap: 5px;
+    padding: 10px 4px;
+    border-radius: 10px;
   }
 
   .nav-icon .el-icon {
-    font-size: 16px !important;
+    font-size: 18px !important;
   }
 
   .nav-label {
-    font-size: 11px;
-    line-height: 1.15;
+    font-size: 12px;
+    line-height: 1.2;
   }
 
   .aside-collapse {
-    width: 26px;
-    height: 26px;
-    margin: 4px auto 0;
+    width: 28px;
+    height: 28px;
+    margin: 8px auto 0;
   }
 
   .platform-header {
