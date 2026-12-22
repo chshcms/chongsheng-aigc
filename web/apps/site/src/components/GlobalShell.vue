@@ -228,7 +228,7 @@ async function sharePage() {
   }
   try {
     await navigator.clipboard.writeText(url)
-    ElMessage.success('链接已复制，可粘贴分享')
+    ElMessage.success(t('deco.linkCopied'))
   } catch {
     ElMessage.info(url)
   }

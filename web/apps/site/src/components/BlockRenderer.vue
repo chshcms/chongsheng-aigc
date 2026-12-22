@@ -47,7 +47,25 @@ const now = ref(Date.now())
 const apps = ref<AppView[]>([])
 const works = ref<AIAsset[]>([])
 const myAssets = ref<AIAsset[]>([])
-const profileCard = ref<Record<string, unknown> | null>(null)
+const profileRaw = ref<{
+  nickname?: string
+  avatar?: string
+  created?: number
+  joined?: number
+  points?: number
+  planName?: string
+} | null>(null)
+const profileCard = computed<Record<string, unknown> | null>(() => {
+  const raw = profileRaw.value
+  if (!raw) return null
+  return {
+    nickname: raw.nickname,
+    avatar: raw.avatar,
+    stats: t('profile.stats', { created: raw.created ?? 0, joined: raw.joined ?? 0 }),
+    points: raw.points,
+    member: t('profile.memberComma', { name: raw.planName || t('profile.regularMember') }),
+  }
+})
 const worksKind = ref('all')
 // 作品分页：每页条数取装修配置的 limit，滚动触底自动追加下一页。
 const worksPage = ref(1)
@@ -241,7 +259,7 @@ function go(link: string, mode: 'page' | 'modal' = 'page') {
   if (/\.m?js(\?|$)/i.test(target)) {
     const app = apps.value.find((item) => item.entryPath === target)
     if (!app?.code) {
-      ElMessage.info('应用暂不可用')
+      ElMessage.info(t('deco.appUnavailable'))
       return
     }
     const path = `/app/${app.code}`
@@ -254,7 +272,7 @@ function go(link: string, mode: 'page' | 'modal' = 'page') {
   }
   const path = routeAliases[target] || target
   if (path.startsWith('/') && !router.resolve(path).matched.length) {
-    ElMessage.info('该页面暂未开放')
+    ElMessage.info(t('deco.pageClosed'))
     return
   }
   router.push(path)
@@ -356,7 +374,7 @@ async function sharePage() {
   }
   try {
     await navigator.clipboard.writeText(url)
-    ElMessage.success('链接已复制，可粘贴分享')
+    ElMessage.success(t('deco.linkCopied'))
   } catch {
     ElMessage.info(url)
   }
@@ -417,7 +435,7 @@ const previewTitle = computed(() => {
   const item = preview.value
   if (!item) return t('preview.work')
   const prompt = item.meta && typeof item.meta === 'object' ? item.meta.prompt : ''
-  const raw = String(prompt || transText(KIND_LABELS[item.kind] || '') || t('preview.work'))
+  const raw = String(prompt || kindLabel(item.kind) || t('preview.work'))
   const chars = Array.from(raw)
   return chars.length > PREVIEW_TITLE_MAX ? `${chars.slice(0, PREVIEW_TITLE_MAX).join('')}…` : raw
 })
@@ -565,13 +583,18 @@ const appCards = computed<Array<Record<string, unknown>>>(() =>
 )
 
 // 作品与资产统一转为装修物料需要的展示字段。
-const KIND_LABELS: Record<string, string> = {
-  image: '图片',
-  video: '视频',
-  audio: '音频',
-  music: '音频',
-  tts: '音频',
-  digital: '数字人',
+const KIND_LABEL_KEYS: Record<string, string> = {
+  image: 'detail.kindImage',
+  video: 'detail.kindVideo',
+  audio: 'detail.kindAudio',
+  music: 'detail.kindAudio',
+  tts: 'detail.kindAudio',
+  digital: 'detail.kindDigital',
+}
+
+function kindLabel(kind: string): string {
+  const key = KIND_LABEL_KEYS[kind]
+  return key ? t(key) : ''
 }
 
 function mediaKind(kind: string): string {
@@ -585,7 +608,7 @@ function assetCard(item: AIAsset, withDate = false): Record<string, unknown> {
   const prompt = item.meta && typeof item.meta === 'object' ? item.meta.prompt : ''
   const card: Record<string, unknown> = {
     image: cover,
-    title: String(prompt || KIND_LABELS[item.kind] || '作品'),
+    title: String(prompt || kindLabel(item.kind) || t('works.untitled')),
     author: item.userName || '',
     link: cover,
     kind: mediaKind(item.kind),
@@ -697,7 +720,7 @@ let profileLoading = false
 async function loadProfile() {
   if (profileLoading) return
   if (!getToken()) {
-    profileCard.value = null
+    profileRaw.value = null
     return
   }
   profileLoading = true
@@ -715,15 +738,16 @@ async function loadProfile() {
     const joined = Number.isNaN(joinedAt)
       ? 0
       : Math.max(1, Math.floor((Date.now() - joinedAt) / 86400000))
-    profileCard.value = {
+    profileRaw.value = {
       nickname: me.nickname || me.phone || me.email,
       avatar: me.avatar,
-      stats: `已创作 ${created} 件 · 加入 ${joined} 天`,
+      created,
+      joined,
       points: me.walletBalance,
-      member: `会员，${me.planName || '普通会员'}`,
+      planName: me.planName,
     }
   } catch {
-    profileCard.value = null
+    profileRaw.value = null
   } finally {
     profileLoading = false
   }
@@ -896,7 +920,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="renderError" class="deco-unknown">页面内容渲染异常，已跳过问题区块</div>
+  <div v-if="renderError" class="deco-unknown">{{ t('deco.renderError') }}</div>
   <div v-else class="deco-page" :style="pageCss">
     <div class="deco-inner" :style="innerCss">
       <template v-for="block in visibleBlocks" :key="block.id">
@@ -1000,7 +1024,7 @@ onUnmounted(() => {
               v-else-if="props.app && (!str(block, 'code') || str(block, 'code') === props.appCode || str(block, 'code') === props.app.code)"
               :app="props.app"
             />
-            <div v-else class="pv-muted">应用容器：{{ str(block, 'code') || props.appCode || '未指定应用' }}</div>
+            <div v-else class="pv-muted">{{ t('deco.appContainer') }}{{ str(block, 'code') || props.appCode || t('deco.appUnspecified') }}</div>
           </template>
         </div>
         <!-- 应用专属物料：由应用注册表或插件入口模块渲染 -->

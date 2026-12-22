@@ -13,7 +13,7 @@ import { onMounted, computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { clientAiApi, type AIAsset, type AICatalogItem, type AITask } from '@cs/api-sdk'
-import { t } from '../i18n'
+import { dateLocale, t } from '../i18n'
 import { setAssetDetail } from '../assetDetail'
 import { appInput } from '../appInput'
 import { readAsDataUrl, readMediaDuration } from '../utils/media'
@@ -545,7 +545,7 @@ watch(
         <button v-for="asset in shownWorks" :key="asset.id" type="button" class="work" @click="openWork(asset)">
           <span class="work-cover">
             <!-- 用 #t=0.1 让浏览器在加载元数据时渲染视频第 1 帧作为封面 -->
-            <img v-if="asset.thumbUrl" class="work-frame" :src="asset.thumbUrl" alt="视频封面" />
+            <img v-if="asset.thumbUrl" class="work-frame" :src="asset.thumbUrl" :alt="t('appMaterial.videoCover')" />
             <video
               v-else
               class="work-frame"
@@ -556,7 +556,7 @@ watch(
             />
             <span class="work-play">▶</span>
           </span>
-          <small>{{ new Date(asset.createdAt).toLocaleString('zh-CN', { hour12: false }) }}</small>
+          <small>{{ new Date(asset.createdAt).toLocaleString(dateLocale(), { hour12: false }) }}</small>
         </button>
         <el-empty v-if="!loading && !shownWorks.length" :description="t('video.noWorks')" />
       </div>
@@ -567,7 +567,7 @@ watch(
         <MediaPlayer :src="preview.url" kind="video" />
         <p v-if="previewPrompt" class="work-prompt">{{ previewPrompt }}</p>
         <div class="work-dialog-meta">
-          <span>{{ new Date(preview.createdAt).toLocaleString('zh-CN', { hour12: false }) }}</span>
+          <span>{{ new Date(preview.createdAt).toLocaleString(dateLocale(), { hour12: false }) }}</span>
           <a :href="preview.url" target="_blank" rel="noreferrer" download>{{ t('video.downloadVideo') }}</a>
         </div>
       </template>

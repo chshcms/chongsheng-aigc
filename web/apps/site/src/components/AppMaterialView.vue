@@ -21,6 +21,7 @@ import {
 import musicCover from '../assets/music-cover.png'
 import { renderPluginMaterial } from '../utils/plugins'
 import { MediaPlayer, assetDetailQuery, setAssetDetail, thumbSrc } from '@cs/ui'
+import { dateLocale, t } from '../utils/i18n'
 
 // 应用专属物料：内置应用按静态注册表渲染，外部应用调用清单入口模块的 renderMaterial。
 const props = defineProps<{
@@ -132,11 +133,11 @@ async function downloadViewerImage() {
 function voiceLabel(item: AIAsset): string {
   const value = item.meta?.voice
   if (typeof value === 'string' && value) return value
-  return kind.value === 'tts' ? '语音合成' : '音频作品'
+  return kind.value === 'tts' ? t('speech.tts') : t('appMaterial.audioWorks')
 }
 
 function workDate(item: AIAsset): string {
-  return item.createdAt ? new Date(item.createdAt).toLocaleString('zh-CN', { hour12: false }) : ''
+  return item.createdAt ? new Date(item.createdAt).toLocaleString(dateLocale(), { hour12: false }) : ''
 }
 
 async function mountPlugin() {
@@ -182,7 +183,7 @@ onBeforeUnmount(() => {
       <div class="app-material__head">
         <h3 v-if="title" class="app-material__title">{{ title }}</h3>
         <button type="button" class="app-material__more" @click="goAssets">
-          更多<el-icon><ArrowRight /></el-icon>
+          {{ t('works.more') }}<el-icon><ArrowRight /></el-icon>
         </button>
       </div>
       <div
@@ -200,7 +201,7 @@ onBeforeUnmount(() => {
             @click="openWork(item)"
           >
             <span class="app-material__cover">
-              <img :src="item.thumbUrl || musicCover" alt="音频封面" />
+              <img :src="item.thumbUrl || musicCover" :alt="t('appMaterial.audioCover')" />
               <span class="app-material__play"><el-icon><VideoPlay /></el-icon></span>
             </span>
             <span class="app-material__work-meta">
@@ -257,12 +258,12 @@ onBeforeUnmount(() => {
           </button>
         </template>
       </div>
-      <p v-else-if="worksLoading" class="app-material__muted">正在加载作品—</p>
-      <p v-else class="app-material__muted">暂无作品</p>
+      <p v-else-if="worksLoading" class="app-material__muted">{{ t('appMaterial.loadingWorks') }}</p>
+      <p v-else class="app-material__muted">{{ t('appMaterial.noWorks') }}</p>
 
       <el-dialog
         v-model="previewVisible"
-        :title="preview ? (isVideo ? '视频作品' : voiceLabel(preview)) : '作品'"
+        :title="preview ? (isVideo ? t('appMaterial.videoWork') : voiceLabel(preview)) : t('appMaterial.work')"
         width="720px"
         destroy-on-close
       >
@@ -270,7 +271,7 @@ onBeforeUnmount(() => {
           <MediaPlayer :src="preview.url" :kind="isVideo ? 'video' : 'audio'" />
           <div class="app-material__dialog-meta">
             <span>{{ workDate(preview) }}</span>
-            <a :href="preview.url" target="_blank" rel="noreferrer">下载{{ isVideo ? '视频' : '音频' }}</a>
+            <a :href="preview.url" target="_blank" rel="noreferrer">{{ t(isVideo ? 'video.downloadVideo' : 'speech.downloadAudio') }}</a>
           </div>
         </template>
       </el-dialog>
@@ -299,7 +300,7 @@ onBeforeUnmount(() => {
     </template>
 
     <div v-else ref="host" class="app-material__plugin" />
-    <p v-if="unsupported" class="app-material__muted">该应用物料暂不支持预览：{{ block.type }}</p>
+    <p v-if="unsupported" class="app-material__muted">{{ t('appMaterial.unsupported', { type: block.type }) }}</p>
   </div>
 </template>
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { clientBillingApi, type ClientLedger } from '@cs/api-sdk'
-import { t } from '../utils/i18n'
+import { dateLocale, t } from '../utils/i18n'
 
 // 余额记录：充值入账、创作消费等流水明细。
 const loading = ref(false)
@@ -41,7 +41,7 @@ function label(row: ClientLedger) {
 function formatTime(value: string) {
   if (!value) return '-'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(dateLocale(), { hour12: false })
 }
 
 // 计费精度4 位小数（token/字计费金额很小），统一展示 4 位，

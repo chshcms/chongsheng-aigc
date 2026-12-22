@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { AppView } from '@cs/api-sdk'
+import { locale, t } from '../utils/i18n'
 
 // 前端应用模块（ESM）加载契约：
 //   export function mount(el: HTMLElement, ctx: { app: AppView; locale: string }) : void | (() => void)
@@ -23,12 +24,12 @@ onMounted(async () => {
     const fallback = mod.default
     const mount = mod.mount || (typeof fallback === 'function' ? fallback : fallback?.mount)
     if (typeof mount !== 'function') {
-      throw new Error('应用模块需导出 mount(el, ctx)')
+      throw new Error(t('deco.appMountMissing'))
     }
-    const result = await mount(host.value, { app: props.app, locale: navigator.language })
+    const result = await mount(host.value, { app: props.app, locale: locale.value === 'en' ? 'en-US' : 'zh-CN' })
     if (typeof result === 'function') cleanup = result as () => void
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '应用加载失败'
+    error.value = err instanceof Error ? err.message : t('deco.appLoadFail')
   }
 })
 

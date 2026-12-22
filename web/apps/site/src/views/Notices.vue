@@ -2,7 +2,7 @@
 import { nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { clientNoticeApi, type ClientNoticeView } from '@cs/api-sdk'
-import { t } from '../utils/i18n'
+import { dateLocale, t } from '../utils/i18n'
 
 const list = ref<ClientNoticeView[]>([])
 const unread = ref(0)
@@ -46,7 +46,7 @@ function formatTime(value?: string | null) {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleString('zh-CN', { hour12: false })
+  return date.toLocaleString(dateLocale(), { hour12: false })
 }
 
 async function load() {

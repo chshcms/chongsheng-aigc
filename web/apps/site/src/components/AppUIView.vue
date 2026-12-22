@@ -11,6 +11,7 @@ import {
 import { computed } from 'vue'
 import AppModuleView from './AppModuleView.vue'
 import { builtinViewByKey, builtinViewOf } from '../utils/appViews'
+import { t } from '../utils/i18n'
 
 // 应用界面 UI JSON 渲染：按应用自带的区块列表渲染，后台画布与用户端共用同一份数据。
 // composer 区块挂载该应用的真实交互视图，其余区块（系统物料 / 应用物料）交由父级插槽渲染。
@@ -107,7 +108,7 @@ function spacingStyle(block: DecoBlock): Record<string, string> {
         :works-columns="worksColumns"
       />
       <AppModuleView v-else-if="props.app" :app="props.app" />
-      <div v-else class="app-ui__placeholder">应用界面</div>
+      <div v-else class="app-ui__placeholder">{{ t('deco.appUI') }}</div>
     </div>
     <template v-for="block in visibleBlocks" :key="block.id">
       <div v-if="isComposer(block)" class="app-ui__composer" :style="spacingStyle(block)">
@@ -122,7 +123,7 @@ function spacingStyle(block: DecoBlock): Record<string, string> {
         />
         <AppModuleView v-else-if="showModule(block)" :app="app!" />
         <div v-else class="app-ui__placeholder">
-          {{ appMaterialDefinition(block.type)?.label || '应用界面' }}
+          {{ appMaterialDefinition(block.type)?.label || t('deco.appUI') }}
         </div>
       </div>
       <div v-else class="app-ui__item" :style="spacingStyle(block)">

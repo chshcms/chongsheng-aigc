@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { clientAiApi, type AITask } from '@cs/api-sdk'
+import { dateLocale, t } from '../utils/i18n'
 
 // 任务记录：包含排队中、生成中、失败与已完成的生成任务。
 const loading = ref(false)
@@ -9,30 +10,34 @@ const list = ref<AITask[]>([])
 const total = ref(0)
 const query = reactive({ page: 1, pageSize: 15, capability: '', status: '' })
 
-const capabilityOptions = [
-  { value: '', label: '全部能力' },
-  { value: 'chat', label: 'AI 对话' },
-  { value: 'image', label: '图片生成' },
-  { value: 'video', label: '视频生成' },
-  { value: 'music', label: '音乐生成' },
-  { value: 'tts', label: '语音合成' },
-  { value: 'asr', label: '语音识别' },
-  { value: 'digital_human', label: '数字人视频' },
-]
-const statusOptions = [
-  { value: '', label: '全部状态' },
-  { value: 'running', label: '进行中' },
-  { value: 'failed', label: '失败' },
-  { value: 'succeeded', label: '已完成' },
-]
-const statusText: Record<string, string> = {
-  queued: '排队中',
-  running: '生成中',
-  succeeded: '已完成',
-  failed: '失败',
-  canceled: '已取消',
-  canceling: '取消中',
-  blocked: '已拦截',
+const capabilityOptions = computed(() => [
+  { value: '', label: t('tasks.allCapability') },
+  { value: 'chat', label: t('tasks.capChat') },
+  { value: 'image', label: t('tasks.capImage') },
+  { value: 'video', label: t('tasks.capVideo') },
+  { value: 'music', label: t('tasks.capMusic') },
+  { value: 'tts', label: t('tasks.capTts') },
+  { value: 'asr', label: t('tasks.capAsr') },
+  { value: 'digital_human', label: t('tasks.capDigital') },
+])
+const statusOptions = computed(() => [
+  { value: '', label: t('tasks.allStatus') },
+  { value: 'running', label: t('tasks.statusRunningFilter') },
+  { value: 'failed', label: t('tasks.statusFailed') },
+  { value: 'succeeded', label: t('tasks.statusSucceeded') },
+])
+const statusKeys: Record<string, string> = {
+  queued: 'tasks.statusQueued',
+  running: 'tasks.statusRunning',
+  succeeded: 'tasks.statusSucceeded',
+  failed: 'tasks.statusFailed',
+  canceled: 'tasks.statusCanceled',
+  canceling: 'tasks.statusCanceling',
+  blocked: 'tasks.statusBlocked',
+}
+
+function statusText(status: string) {
+  return statusKeys[status] ? t(statusKeys[status]) : status
 }
 
 function statusType(status: string) {
@@ -45,7 +50,7 @@ function statusType(status: string) {
 function formatTime(value?: string) {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(dateLocale(), { hour12: false })
 }
 
 async function load() {
@@ -60,7 +65,7 @@ async function load() {
     list.value = res.list
     total.value = res.total
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '加载失败')
+    ElMessage.error(err instanceof Error ? err.message : t('tasks.loadFailed'))
   } finally {
     loading.value = false
   }
@@ -78,8 +83,8 @@ onMounted(load)
   <div class="tasks page-card">
     <div class="head">
       <div>
-        <h2>任务记录</h2>
-        <p class="sub">排队中、生成中、失败与已完成的任务都可以在这里查看。</p>
+        <h2>{{ t('tasks.title') }}</h2>
+        <p class="sub">{{ t('tasks.subtitle') }}</p>
       </div>
       <div class="actions">
         <el-select v-model="query.capability" style="width: 130px" @change="search">
@@ -88,27 +93,27 @@ onMounted(load)
         <el-select v-model="query.status" style="width: 120px" @change="search">
           <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
-        <el-button @click="load">刷新</el-button>
+        <el-button @click="load">{{ t('tasks.refresh') }}</el-button>
       </div>
     </div>
 
     <el-table v-loading="loading" :data="list" stripe>
       <template #empty>
-        <el-empty description="暂无任务记录" :image-size="80" />
+        <el-empty :description="t('tasks.empty')" :image-size="80" />
       </template>
-      <el-table-column prop="id" label="任务 ID" min-width="200" show-overflow-tooltip />
-      <el-table-column prop="capability" label="能力" width="140" />
-      <el-table-column prop="model" label="模型" min-width="140" show-overflow-tooltip />
-      <el-table-column label="状态" width="100">
+      <el-table-column prop="id" :label="t('tasks.colId')" min-width="200" show-overflow-tooltip />
+      <el-table-column prop="capability" :label="t('tasks.colCapability')" width="140" />
+      <el-table-column prop="model" :label="t('tasks.colModel')" min-width="140" show-overflow-tooltip />
+      <el-table-column :label="t('tasks.colStatus')" width="100">
         <template #default="{ row }">
-          <el-tag :type="statusType(row.status)" size="small" effect="light">{{ statusText[row.status] || row.status }}</el-tag>
+          <el-tag :type="statusType(row.status)" size="small" effect="light">{{ statusText(row.status) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="进度" width="80">
+      <el-table-column :label="t('tasks.colProgress')" width="80">
         <template #default="{ row }">{{ row.progress || 0 }}%</template>
       </el-table-column>
-      <el-table-column prop="errorMsg" label="失败原因" min-width="180" show-overflow-tooltip />
-      <el-table-column label="时间" width="165">
+      <el-table-column prop="errorMsg" :label="t('tasks.colError')" min-width="180" show-overflow-tooltip />
+      <el-table-column :label="t('tasks.colTime')" width="165">
         <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
       </el-table-column>
     </el-table>

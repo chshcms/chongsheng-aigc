@@ -6,7 +6,7 @@ import { ArrowLeft, Delete, Download, Warning } from '@element-plus/icons-vue'
 import { MediaPlayer, assetDetailFromQuery, getAssetDetail, isAssetDetailMine } from '@cs/ui'
 import { clientAiApi, clientUserApi } from '@cs/api-sdk'
 import { getToken } from '@cs/shared'
-import { t } from '../utils/i18n'
+import { dateLocale, t } from '../utils/i18n'
 
 // 作品 / 资产详情页：与 WAP 端保持同一套信息与操作（预览、基本信息、创作内容、下载、举报）。
 const router = useRouter()
@@ -73,7 +73,7 @@ const dateText = computed(() => {
   const value = item.value?.createdAt
   if (!value) return ''
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(dateLocale(), { hour12: false })
 })
 
 const pixelText = computed(() => {

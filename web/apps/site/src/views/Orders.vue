@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { clientBillingApi, type ClientOrder } from '@cs/api-sdk'
-import { t } from '../utils/i18n'
+import { dateLocale, t } from '../utils/i18n'
 
 // 我的订单：充值、会员开通记录，待支付订单由站点确认到账。
 const loading = ref(false)
@@ -45,7 +45,7 @@ function channelLabel(value: string) {
 function formatTime(value: string) {
   if (!value) return '-'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(dateLocale(), { hour12: false })
 }
 
 async function load() {

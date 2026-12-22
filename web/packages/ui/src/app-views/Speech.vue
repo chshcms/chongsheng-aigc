@@ -15,7 +15,7 @@ import { ElMessage } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import { DocumentCopy, Loading, Microphone, UploadFilled, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { clientAiApi, type AIAsset, type AICatalogItem, type TranscriptionResult } from '@cs/api-sdk'
-import { t } from '../i18n'
+import { dateLocale, t } from '../i18n'
 import { appInput } from '../appInput'
 import { setAssetDetail } from '../assetDetail'
 import { voicePreview } from '../voicePreview'
@@ -63,7 +63,7 @@ function workTitle(item: AIAsset): string {
 
 function workMeta(item: AIAsset): string {
   const voice = typeof item.meta?.voice === 'string' && item.meta.voice ? item.meta.voice : t('speech.tts')
-  const date = item.createdAt ? new Date(item.createdAt).toLocaleString('zh-CN', { hour12: false }) : ''
+  const date = item.createdAt ? new Date(item.createdAt).toLocaleString(dateLocale(), { hour12: false }) : ''
   return date ? `${voice} · ${date}` : voice
 }
 

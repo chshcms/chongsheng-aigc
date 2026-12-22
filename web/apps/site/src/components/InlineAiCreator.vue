@@ -357,17 +357,17 @@ const imageTierOnly = computed(() => {
 const imageSizeOptions = computed(() => {
   const options = paramOptions('size')
   const base = (options.length ? options : IMAGE_TIERS).map((value) => ({ label: value, value }))
-  return withAuto('size', base, { label: '自动', value: '' })
+  return withAuto('size', base, { label: t('ai.autoDuration'), value: '' })
 })
 const imageRatioOptions = computed(() => {
   const options = paramOptions('ratio')
   const base = (options.length ? options : IMAGE_RATIOS).map((value) => ({ label: value, value }))
-  return withAuto('ratio', base, { label: '自动', value: '' })
+  return withAuto('ratio', base, { label: t('ai.autoDuration'), value: '' })
 })
 const videoResolutionOptions = computed(() => {
   const options = paramOptions('resolution')
   const base = (options.length ? options : VIDEO_RESOLUTIONS).map((value) => ({ label: value, value }))
-  return withAuto('resolution', base, { label: '自动', value: '' })
+  return withAuto('resolution', base, { label: t('ai.autoDuration'), value: '' })
 })
 const videoRatioOptions = computed(() => {
   const options = paramOptions('ratio')
@@ -376,7 +376,7 @@ const videoRatioOptions = computed(() => {
     value,
     size: VIDEO_RATIO_SIZES[value] || '960x540',
   }))
-  return withAuto('ratio', base, { label: '自动', value: '', size: '' })
+  return withAuto('ratio', base, { label: t('ai.autoDuration'), value: '', size: '' })
 })
 const videoDurationOptions = computed<Array<{ label: string; value: number | '' }>>(() => {
   const options = paramOptions('duration')
@@ -386,7 +386,7 @@ const videoDurationOptions = computed<Array<{ label: string; value: number | '' 
     label: `${value}s`,
     value,
   }))
-  return withAuto<{ label: string; value: number | '' }>('duration', base, { label: '自动', value: '' })
+  return withAuto<{ label: string; value: number | '' }>('duration', base, { label: t('ai.autoDuration'), value: '' })
 })
 const musicStyleOptions = computed(() => {
   const options = paramOptions('style')
@@ -398,9 +398,9 @@ const musicDurationOptions = computed(() => {
     .filter((value) => Number.isFinite(value) && value > 0)
   const base = (options.length ? options : MUSIC_DURATIONS).map((value) => ({
     value,
-    label: `${value} 秒`,
+    label: t('music.seconds').replace('{n}', String(value)),
   }))
-  return autoSupported('duration') ? [{ value: 0, label: '自动' }, ...base] : base
+  return autoSupported('duration') ? [{ value: 0, label: t('ai.autoDuration') }, ...base] : base
 })
 const voiceOptions = computed<
   Array<{ value: string; label: string; description?: string; age?: string; gender?: string; language?: string; tags?: string[] }>
@@ -599,7 +599,7 @@ watch(
 
 // 按比例绘制选项图标，自动用虚线方框。
 function ratioIconStyle(label: string): Record<string, string> {
-  if (label === '自动') {
+  if (label === t('ai.autoDuration')) {
     return { width: '14px', height: '14px', borderStyle: 'dashed' }
   }
   const parts = label.split(':').map(Number)
@@ -614,16 +614,16 @@ function ratioIconStyle(label: string): Record<string, string> {
 }
 
 const imageSizeLabel = computed(
-  () => imageSizeOptions.value.find((item) => item.value === imageSize.value)?.label || '自动',
+  () => imageSizeOptions.value.find((item) => item.value === imageSize.value)?.label || t('ai.autoDuration'),
 )
 const imageRatioLabel = computed(
-  () => imageRatioOptions.value.find((item) => item.value === imageRatio.value)?.label || '自动',
+  () => imageRatioOptions.value.find((item) => item.value === imageRatio.value)?.label || t('ai.autoDuration'),
 )
 const videoResolutionLabel = computed(
-  () => videoResolutionOptions.value.find((item) => item.value === videoResolution.value)?.label || '自动',
+  () => videoResolutionOptions.value.find((item) => item.value === videoResolution.value)?.label || t('ai.autoDuration'),
 )
 const videoRatioLabel = computed(
-  () => videoRatioOptions.value.find((item) => item.value === videoRatio.value)?.label || '自动',
+  () => videoRatioOptions.value.find((item) => item.value === videoRatio.value)?.label || t('ai.autoDuration'),
 )
 const speechVoiceLabel = computed(
   () => voiceOptions.value.find((item) => item.value === speechVoice.value)?.label || speechVoice.value,
@@ -638,6 +638,20 @@ const digitalHumanModeLabel = computed(
 )
 
 // 能力参数合并到一个弹窗：按钮上展示当前参数摘要，模型选择仍独立。
+const MUSIC_STYLE_KEYS: Record<string, string> = {
+  流行: 'music.stylePop',
+  轻音乐: 'music.styleLight',
+  摇滚: 'music.styleRock',
+  电子: 'music.styleEdm',
+  民谣: 'music.styleFolk',
+  古风: 'music.styleAncient',
+}
+
+function musicStyleLabel(style: string): string {
+  const key = MUSIC_STYLE_KEYS[style]
+  return key ? t(key) : style
+}
+
 const paramSummary = computed(() => {
   switch (kind.value) {
     case 'image':
@@ -652,7 +666,7 @@ const paramSummary = computed(() => {
       ].join(' · ')
     case 'digital_human':
       return [
-        digitalHumanDrive.value === 'audio' ? '音频驱动' : '文本驱动',
+        digitalHumanDrive.value === 'audio' ? t('ai.driveAudio') : t('ai.driveText'),
         ...(digitalHumanDrive.value === 'text' && digitalHumanVoiceLabel.value
           ? [digitalHumanVoiceLabel.value]
           : []),
@@ -661,7 +675,7 @@ const paramSummary = computed(() => {
     case 'music':
       return [
         musicType.value === 'song' ? t('ai.song') : t('ai.instrumental'),
-        musicStyle.value,
+        musicStyleLabel(musicStyle.value),
         musicDuration.value === 0 ? t('ai.autoDuration') : `${musicDuration.value}s`,
       ].join(' · ')
     case 'speech':
@@ -755,7 +769,7 @@ const priceLabel = computed(() => {
   if (kind.value === 'chat' && price.inputText) {
     const input = price.inputText.retailPrice > 0 ? price.inputText.retailPrice : price.inputText.suggestPrice
     if (input > 0) {
-      return `入 ¥${moneyText(input)} · 出 ¥${moneyText(amount)}${suffix}`
+      return t('ai.priceInOut', { input: moneyText(input), output: moneyText(amount), suffix })
     }
   }
   return `¥${moneyText(amount)}${suffix}`
@@ -784,7 +798,7 @@ function modelPriceText(item: ModelChoice) {
   const suffix = unit ? ` / ${unit}` : ''
   if (kind.value === 'chat' && price.inputText) {
     const input = price.inputText.retailPrice > 0 ? price.inputText.retailPrice : price.inputText.suggestPrice
-    if (input > 0) return `入 ¥${moneyText(input)} · 出 ¥${moneyText(amount)}${suffix}`
+    if (input > 0) return t('ai.priceInOut', { input: moneyText(input), output: moneyText(amount), suffix })
   }
   return `¥${moneyText(amount)}${suffix}`
 }
@@ -799,15 +813,15 @@ const inputPriceLabel = computed(() => {
   const parts: string[] = []
   if (attached.has('image')) {
     const value = tierPrice(price.inputImage)
-    if (value > 0) parts.push(`输入 ¥${moneyText(value)} / 张`)
+    if (value > 0) parts.push(t('ai.inputPriceImage', { price: moneyText(value) }))
   }
   if (attached.has('video')) {
     const value = tierPrice(price.inputVideo)
-    if (value > 0) parts.push(`输入 ¥${moneyText(value)} / 秒`)
+    if (value > 0) parts.push(t('ai.inputPriceSecond', { price: moneyText(value) }))
   }
   if (attached.has('audio')) {
     const value = tierPrice(price.inputAudio)
-    if (value > 0) parts.push(`输入 ¥${moneyText(value)} / 秒`)
+    if (value > 0) parts.push(t('ai.inputPriceSecond', { price: moneyText(value) }))
   }
   return parts.join(' · ')
 })
@@ -1145,15 +1159,15 @@ async function submit() {
   const dhAudio = digitalHuman ? attachments.value.find((item) => item.kind === 'audio') : undefined
   if (digitalHuman) {
     if (!dhImage?.dataUrl) {
-      ElMessage.warning('请上传一张人物形象图片')
+      ElMessage.warning(t('digital.msgPortraitRequired'))
       return
     }
     if (digitalHumanDrive.value === 'text' && !value) {
-      ElMessage.warning('请输入驱动文本')
+      ElMessage.warning(t('ai.driveTextRequired'))
       return
     }
     if (digitalHumanDrive.value === 'audio' && !dhAudio?.dataUrl) {
-      ElMessage.warning('音频驱动需要上传一段驱动音频')
+      ElMessage.warning(t('digital.msgAudioRequired'))
       return
     }
   } else if (!value) {
@@ -1578,7 +1592,7 @@ onUnmounted(() => {
                     class="pv-ai__card is-text"
                     :class="{ 'is-active': musicStyle === style }"
                     @click="musicStyle = style"
-                  >{{ style }}</button>
+                  >{{ musicStyleLabel(style) }}</button>
                 </div>
               </div>
               <div v-if="kind === 'music'" class="pv-ai__param-group">

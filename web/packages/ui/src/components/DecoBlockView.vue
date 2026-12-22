@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { DecoBlock } from '@cs/api-sdk'
 import { AI_CREATOR_MODES, itemString, propBoolean, propItems, propNumber, propString, shadowStyle } from '@cs/page-schema'
 import { iconOf } from './icons'
+import { t } from '../i18n'
 import { thumbSrc } from '../utils/media'
 import audioCover from '../assets/audio-cover.png'
 import musicCover from '../assets/music-cover.png'
@@ -321,7 +322,7 @@ function navbarActions(): Array<Record<string, unknown>> {
         ...item,
         content: avatar ? 'imageText' : 'text',
         image: avatar,
-        label: String(props.user.nickname || '个人中心'),
+        label: String(props.user.nickname || t('nav.me')),
         link: '/me',
         variant: 'normal',
         __user: true,
@@ -350,7 +351,7 @@ function onUserCommand(command: string) {
 // 用户菜单顶部的会员名称：未开通会员时显示普通用户。
 const memberName = computed(() => {
   const plan = String(props.user?.planName || '').trim()
-  return plan || props.noMemberLabel || '普通用户'
+  return plan || props.noMemberLabel || t('profile.regularUser')
 })
 
 // 会员到期时间：后端返回完整时间，菜单里只展示日期。
@@ -435,12 +436,12 @@ function imageBoxStyle(item: Record<string, unknown>): Record<string, string> {
 
 // 顶部导航、AI 创作区、快捷入口、作品列表、页脚。
 // 作品列表自动获取时用占位块演示，站端渲染时按数据源与每页数量拉取真实作品。
-const WORKS_FILTER_LABELS: Record<string, string> = {
-  all: '全部',
-  image: '图片',
-  video: '视频',
-  audio: '音频',
-  digital: '数字人',
+const WORKS_FILTER_KEYS: Record<string, string> = {
+  all: 'me.kind.all',
+  image: 'detail.kindImage',
+  video: 'detail.kindVideo',
+  audio: 'detail.kindAudio',
+  digital: 'detail.kindDigital',
 }
 
 function worksFilterTags(): string[] {
@@ -454,8 +455,7 @@ function worksFilterTags(): string[] {
 }
 
 function worksFilterLabel(tag: string): string {
-  const label = WORKS_FILTER_LABELS[tag] || tag
-  return localizeText(label)
+  return WORKS_FILTER_KEYS[tag] ? t(WORKS_FILTER_KEYS[tag]) : localizeText(tag)
 }
 
 // 当前选中的筛选项：站点传入 activeFilter，装修态高亮第一项。
@@ -510,7 +510,7 @@ function onAttachChange(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (file) {
-    emit('submit-ai', { text: aiText.value.trim() || `请参考附件：${file.name}`, mode: activeAiMode() })
+    emit('submit-ai', { text: aiText.value.trim() || `${t('ai.attachRef')}${file.name}`, mode: activeAiMode() })
   }
   input.value = ''
   aiText.value = ''
@@ -586,13 +586,6 @@ function worksStyle(): Record<string, string> {
 }
 
 // 我的资产：数据自动获取，装修态按每页数量生成占位卡片演示。
-const ASSET_KIND_LABELS: Record<string, string> = {
-  image: '图片',
-  video: '视频',
-  audio: '音频',
-  digital: '数字人',
-}
-
 const ASSET_SAMPLES = [
   { kind: 'image', title: '赛博城市夜景' },
   { kind: 'image', title: '国风山水插画' },
@@ -645,7 +638,8 @@ function assetItems(): Array<Record<string, unknown>> {
 }
 
 function assetKindLabel(kind: string): string {
-  return localizeText(ASSET_KIND_LABELS[kind] || '文件')
+  const key = WORKS_FILTER_KEYS[kind]
+  return key ? t(key) : t('detail.kindOther')
 }
 
 // 视频/数字人资产没有封面图时，用视频第 2 秒的画面充当封面，避免首帧黑屏。
@@ -948,7 +942,7 @@ function appSource(): AppCard[] {
           image: cover || (isImage ? icon : ''),
           // 统一应用入口：所有应用都走 /app/<code>，由应用页决定装修与承载方式。
           link: code ? `/app/${code}` : text(app, 'entryPath') || text(app, 'link'),
-          group: text(app, 'category') || '全部应用',
+          group: text(app, 'category') || t('deco.allApps'),
         }
       })
       .filter((app) => app.name)
@@ -1017,7 +1011,7 @@ watch(
 function appGroups(): Array<{ name: string; items: AppCard[] }> {
   const map = new Map<string, AppCard[]>()
   for (const app of appItems()) {
-    const name = app.group || '全部应用'
+    const name = app.group || t('deco.allApps')
     const list = map.get(name) || []
     list.push(app)
     map.set(name, list)
@@ -1043,8 +1037,8 @@ function profileValue(key: string): string {
 }
 
 function profileName(): string {
-  if (props.editing) return '用户昵称'
-  return profileValue('nickname') || '未登录'
+  if (props.editing) return t('profile.editingName')
+  return profileValue('nickname') || t('profile.guest')
 }
 
 function profileAvatar(): string {
@@ -1052,7 +1046,7 @@ function profileAvatar(): string {
 }
 
 function profileStats(): string {
-  if (props.editing) return '已创作 5 条 · 加入 3 天'
+  if (props.editing) return t('profile.editingStats')
   return profileValue('stats')
 }
 
@@ -1063,8 +1057,8 @@ function profilePoints(): string {
 }
 
 function profileMember(): string {
-  if (props.editing) return '会员：VIP月卡 · 本月已用 3,000 点'
-  return profileValue('member') || '会员：普通会员'
+  if (props.editing) return t('profile.editingMember')
+  return profileValue('member') || t('profile.member', { name: t('profile.regularMember') })
 }
 
 // 快捷导航：仅「一行一个」时展示右侧更多箭头。
@@ -1241,10 +1235,10 @@ function clock() {
   const diff = Number.isNaN(end) ? 0 : end - Date.now()
   if (diff <= 0) return []
   return [
-    { label: '天', value: String(Math.floor(diff / 86400000)) },
-    { label: '时', value: pad(Math.floor((diff % 86400000) / 3600000)) },
-    { label: '分', value: pad(Math.floor((diff % 3600000) / 60000)) },
-    { label: '秒', value: pad(Math.floor((diff % 60000) / 1000)) },
+    { label: t('deco.countdownDay'), value: String(Math.floor(diff / 86400000)) },
+    { label: t('deco.countdownHour'), value: pad(Math.floor((diff % 86400000) / 3600000)) },
+    { label: t('deco.countdownMin'), value: pad(Math.floor((diff % 3600000) / 60000)) },
+    { label: t('deco.countdownSec'), value: pad(Math.floor((diff % 60000) / 1000)) },
   ]
 }
 </script>
@@ -1302,7 +1296,7 @@ function clock() {
           </figure>
         </div>
       </template>
-      <div v-else class="pv-img-empty">图片</div>
+      <div v-else class="pv-img-empty">{{ t('detail.kindImage') }}</div>
     </div>
 
     <div v-else-if="block.type === 'divider'" class="pv-divider" :style="dividerOuter()">
@@ -1405,10 +1399,10 @@ function clock() {
 
       <!-- 触底自动追加下一页，按钮同时作为手动兜底 -->
       <button v-if="appHasMore()" ref="appsMoreEl" type="button" class="pv-apps-more" @click="loadMoreApps">
-        加载更多
+        {{ t('apps.loadMore') }}
       </button>
 
-      <p v-if="editing" class="pv-muted pv-apps__hint">发布后自动获取站点已启用的应用，并按每页数量展示。</p>
+      <p v-if="editing" class="pv-muted pv-apps__hint">{{ t('deco.blockAppsHint') }}</p>
     </div>
 
     <div v-else-if="block.type === 'gallery'" class="pv-section">
@@ -1416,7 +1410,7 @@ function clock() {
       <div class="pv-gallery" :class="layoutClass('grid2')">
         <figure v-for="(item, i) in items('items')" :key="i">
           <img v-if="text(item, 'url')" :src="text(item, 'url')" :alt="text(item, 'title')" :style="fitStyle(text(item, 'urlFit'))" />
-          <div v-else class="pv-gallery-empty">图片</div>
+          <div v-else class="pv-gallery-empty">{{ t('detail.kindImage') }}</div>
           <figcaption v-if="text(item, 'title')" :style="es('caption')">{{ text(item, 'title') }}</figcaption>
         </figure>
       </div>
@@ -1449,7 +1443,7 @@ function clock() {
           >
             <component :is="iconOf(text(item, 'icon'))" />
           </el-icon>
-          <span class="pv-tab__label">{{ localizeText(text(item, 'label') || '导航') }}</span>
+          <span class="pv-tab__label">{{ text(item, 'label') ? localizeText(text(item, 'label')) : t('deco.navFallback') }}</span>
           <span v-if="tabShowMore()" class="pv-tab__arrow">›</span>
         </span>
       </div>
@@ -1496,7 +1490,7 @@ function clock() {
           <span :style="es('label')">{{ unit.label }}</span>
         </div>
       </div>
-      <span v-else class="pv-countdown-done" :style="es('desc')">活动已结束</span>
+      <span v-else class="pv-countdown-done" :style="es('desc')">{{ t('deco.eventEnded') }}</span>
     </div>
 
     <div v-else-if="block.type === 'coupon'" class="pv-coupon" :class="layoutClass('row')">
@@ -1506,7 +1500,7 @@ function clock() {
       </div>
       <div class="pv-coupon-body">
         <h4 :style="es('title')">{{ s('title') }}</h4>
-        <p v-if="s('expire')" :style="es('expire')">有效期至 {{ s('expire') }}</p>
+        <p v-if="s('expire')" :style="es('expire')">{{ t('deco.validUntil', { date: s('expire') }) }}</p>
         <code v-if="s('code')" :style="es('code')">{{ s('code') }}</code>
       </div>
       <span v-if="s('buttonText')" class="pv-btn pv-btn--solid" :style="es('button')" :data-link="s('buttonLink')" :data-mode="s('buttonLinkMode')">{{ s('buttonText') }}</span>
@@ -1527,7 +1521,7 @@ function clock() {
           controls
           playsinline
         ></video>
-        <template v-else>视频：{{ s('url') || '待配置' }}</template>
+        <template v-else>{{ t('deco.videoPrefix') }}{{ s('url') || t('deco.waiting') }}</template>
       </div>
     </div>
 
@@ -1535,8 +1529,8 @@ function clock() {
       <div>
         <strong :style="es('title')">{{ s('title') }}</strong>
         <p v-if="s('desc')" :style="es('desc')">{{ s('desc') }}</p>
-        <p v-if="s('phone')" :style="es('desc')">电话：{{ s('phone') }}</p>
-        <p v-if="s('wechat')" :style="es('desc')">微信：{{ s('wechat') }}</p>
+        <p v-if="s('phone')" :style="es('desc')">{{ t('deco.phonePrefix') }}{{ s('phone') }}</p>
+        <p v-if="s('wechat')" :style="es('desc')">{{ t('deco.wechatPrefix') }}{{ s('wechat') }}</p>
       </div>
       <span v-if="s('buttonText')" class="pv-btn pv-btn--solid" :style="es('button')" :data-link="s('buttonLink')" :data-mode="s('buttonLinkMode')">{{ s('buttonText') }}</span>
     </div>
@@ -1596,7 +1590,7 @@ function clock() {
         <component :is="iconOf(s('icon'))" />
       </el-icon>
       <img v-else-if="s('content') === 'image' && s('image')" :src="s('image')" alt="" />
-      <span v-else>{{ s('text') || '悬浮按钮' }}</span>
+      <span v-else>{{ s('text') || t('deco.fab') }}</span>
     </a>
 
     <div v-else-if="block.type === 'html'" class="pv-section">
@@ -1652,24 +1646,24 @@ function clock() {
                       <div class="pv-user-menu__head">
                         <span class="pv-user-menu__plan">{{ memberName }}</span>
                         <span v-if="memberExpire" class="pv-user-menu__expire">
-                          {{ props.expireLabel || '到期' }} {{ memberExpire }}
+                          {{ props.expireLabel || t('nav.expire') }} {{ memberExpire }}
                         </span>
                       </div>
                       <div class="pv-user-menu__wallet">
-                        <span class="pv-user-menu__label">{{ props.balanceLabel || '余额' }}</span>
+                        <span class="pv-user-menu__label">{{ props.balanceLabel || t('menu.balance') }}</span>
                         <strong class="pv-user-menu__amount">¥{{ memberBalance }}</strong>
                         <span class="pv-user-menu__recharge">
-                          {{ props.rechargeLabel || '去充值' }}
+                          {{ props.rechargeLabel || t('nav.recharge') }}
                           <span class="pv-user-menu__arrow" aria-hidden="true">›</span>
                         </span>
                       </div>
                     </div>
                   </el-dropdown-item>
-                  <el-dropdown-item command="settings">{{ props.profileLabel || '资料设置' }}</el-dropdown-item>
-                  <el-dropdown-item command="invite">{{ props.inviteLabel || '邀请有礼' }}</el-dropdown-item>
-                  <el-dropdown-item command="assets">{{ props.assetsLabel || '我的资产' }}</el-dropdown-item>
-                  <el-dropdown-item command="ledger">{{ props.ledgerLabel || '余额流水' }}</el-dropdown-item>
-                  <el-dropdown-item command="logout" divided>{{ props.logoutLabel || '退出登录' }}</el-dropdown-item>
+                  <el-dropdown-item command="settings">{{ props.profileLabel || t('nav.profileSettings') }}</el-dropdown-item>
+                  <el-dropdown-item command="invite">{{ props.inviteLabel || t('nav.invite') }}</el-dropdown-item>
+                  <el-dropdown-item command="assets">{{ props.assetsLabel || t('menu.myAssets') }}</el-dropdown-item>
+                  <el-dropdown-item command="ledger">{{ props.ledgerLabel || t('menu.ledger') }}</el-dropdown-item>
+                  <el-dropdown-item command="logout" divided>{{ props.logoutLabel || t('menu.logout') }}</el-dropdown-item>
                 </el-dropdown-menu>
               </div>
             </template>
@@ -1684,7 +1678,7 @@ function clock() {
             </span>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="">{{ props.locale === 'en' ? 'Follow decoration' : '跟随装修配色' }}</el-dropdown-item>
+                <el-dropdown-item command="">{{ t('scheme.followDecoration') }}</el-dropdown-item>
                 <el-dropdown-item v-for="option in (schemes || [])" :key="option.key" :command="option.key">
                   <span
                     :style="{
@@ -1740,7 +1734,7 @@ function clock() {
     </header>
 
     <div v-else-if="block.type === 'aiCreator'" class="pv-ai">
-      <h2 :style="es('title')">{{ s('title') || '有什么灵感？我们来创作吧。' }}</h2>
+      <h2 :style="es('title')">{{ s('title') || t('ai.title') }}</h2>
       <div class="pv-ai__box" :style="[es('box'), shadowStyle(props.block.props.style)]">
         <div class="pv-ai__modes">
           <span
@@ -1757,28 +1751,28 @@ function clock() {
           v-model="aiText"
           class="pv-ai__input"
           :style="es('placeholder')"
-          :placeholder="s('placeholder') || localizeText('描述你的创意…')"
+          :placeholder="s('placeholder') || t('ai.placeholder')"
           @keyup.enter="submitAi"
         />
-        <div v-else class="pv-ai__input" :style="es('placeholder')">{{ s('placeholder') || localizeText('描述你的创意…') }}</div>
+        <div v-else class="pv-ai__input" :style="es('placeholder')">{{ s('placeholder') || t('ai.placeholder') }}</div>
         <div class="pv-ai__footer">
           <span v-if="propBoolean(block, 'showAttach')" class="pv-ai__attach" :style="es('attach')" @click="!editing && chooseAttach()">
-            ＋ {{ propString(block, 'attachText') || localizeText('附件') }}
+            ＋ {{ propString(block, 'attachText') || t('ai.attach') }}
           </span>
           <input ref="attachEl" type="file" class="pv-ai__file" @change="onAttachChange" />
           <span class="pv-ai__hint" :style="es('hint')">{{ s('hint') }}</span>
-          <span class="pv-ai__submit" :style="es('submit')" @click="!editing && submitAi()">{{ s('submitText') || localizeText('立即生成') }}</span>
+          <span class="pv-ai__submit" :style="es('submit')" @click="!editing && submitAi()">{{ s('submitText') || t('ai.generate') }}</span>
         </div>
       </div>
     </div>
 
     <!-- 应用容器：站端由统一应用页挂载应用前端模块，这里只保留预览占位。 -->
     <div v-else-if="block.type === 'appView'" class="pv-section pv-app-view">
-      <p class="pv-muted">应用容器：{{ s('code') || '当前应用' }}</p>
+      <p class="pv-muted">{{ t('deco.appContainer') }}{{ s('code') || t('deco.currentApp') }}</p>
     </div>
 
     <div v-else-if="block.type === 'appEntries'" class="pv-section">
-      <h3 class="pv-entries__title" :style="es('title')">{{ s('title') || '最新动态' }}</h3>
+      <h3 class="pv-entries__title" :style="es('title')">{{ s('title') || t('deco.latest') }}</h3>
       <div class="pv-entries" :class="layoutClass('chips')">
         <div v-for="(item, i) in items('items')" :key="i" class="pv-entry" :style="es('entry')" :data-link="text(item, 'link')" :data-mode="text(item, 'linkMode')">
           <el-icon v-if="iconOf(text(item, 'icon'))" class="pv-entry__icon-svg" :style="es('entryIcon')">
@@ -1797,7 +1791,7 @@ function clock() {
 
     <div v-else-if="block.type === 'masonry'" class="pv-section">
       <div class="pv-masonry__head">
-        <h3 :style="es('title')">{{ s('title') || 'AI 艺术灵感画廊' }}</h3>
+        <h3 :style="es('title')">{{ s('title') || t('deco.galleryTitle') }}</h3>
         <div v-if="propBoolean(block, 'showFilter')" class="pv-masonry__filters">
           <span
             v-for="tag in worksFilterTags()"
@@ -1880,7 +1874,7 @@ function clock() {
                 ? { aspectRatio: '3 / 4' }
                 : { height: `${Number(item.height) || 180}px` }"
             >
-              作品
+              {{ t('works.untitled') }}
             </div>
             <!-- 鼠标悬停视频卡片时自动播放预览，盖在封面图上 -->
             <video
@@ -1907,13 +1901,13 @@ function clock() {
           <circle cx="23" cy="26" r="4" stroke="currentColor" stroke-width="2.5" />
           <path d="M12 44l14-13 9 8 7-6 10 11" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <p>暂无公开作品，敬请期待。</p>
+        <p>{{ t('works.empty') }}</p>
       </div>
     </div>
 
     <div v-else-if="block.type === 'assets'" class="pv-section">
       <div class="pv-masonry__head">
-        <h3 :style="es('title')">{{ s('title') || '我的资产' }}</h3>
+        <h3 :style="es('title')">{{ s('title') || t('me.assets') }}</h3>
         <div v-if="propBoolean(block, 'showFilter')" class="pv-masonry__filters">
           <span
             v-for="tag in assetFilterTags()"
@@ -1995,10 +1989,10 @@ function clock() {
             <circle cx="23" cy="26" r="4" stroke="currentColor" stroke-width="2.5" />
             <path d="M12 44l14-13 9 8 7-6 10 11" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <p>暂无资产，去创作一个吧。</p>
+          <p>{{ t('works.emptyAssets') }}</p>
         </div>
       </div>
-      <p v-if="editing" class="pv-assets__hint">发布后自动获取当前用户的资产，并按每页数量展示。</p>
+      <p v-if="editing" class="pv-assets__hint">{{ t('deco.blockAssetsHint') }}</p>
     </div>
 
     <div v-else-if="block.type === 'profile'" class="pv-section pv-profile-wrap">
@@ -2038,14 +2032,14 @@ function clock() {
       >
         <div class="pv-profile__points-head">
           <div>
-            <span class="pv-profile__points-label" :style="esProfile('meta')">余额</span>
+            <span class="pv-profile__points-label" :style="esProfile('meta')">{{ t('menu.balance') }}</span>
             <strong :style="esProfile('points')">¥{{ profilePoints() }}</strong>
           </div>
-          <span class="pv-profile__btn" :style="esProfile('button')" data-link="/recharge">{{ s('buttonText') || '去充值' }}</span>
+          <span class="pv-profile__btn" :style="esProfile('button')" data-link="/recharge">{{ s('buttonText') || t('nav.recharge') }}</span>
         </div>
         <div class="pv-profile__member">
           <span>{{ profileMember() }}</span>
-          <em data-link="/recharge?tab=redeem">兑换码 ›</em>
+          <em data-link="/recharge?tab=redeem">{{ t('menu.redeem') }} ›</em>
         </div>
       </div>
     </div>
@@ -2136,7 +2130,7 @@ function clock() {
       </div>
     </footer>
 
-    <div v-else class="pv-unknown">{{ String(block.type).indexOf('app:') === 0 ? '应用专属组件，保存后在前台查看效果' : '暂不支持预览的组件：' + block.type }}</div>
+    <div v-else class="pv-unknown">{{ String(block.type).indexOf('app:') === 0 ? t('deco.appSpecific') : t('deco.unsupported', { type: String(block.type) }) }}</div>
   </div>
 </template>
 

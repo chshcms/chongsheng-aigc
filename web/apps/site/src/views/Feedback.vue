@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { clientUserApi, type UserFeedback } from '@cs/api-sdk'
-import { t } from '../utils/i18n'
+import { dateLocale, t } from '../utils/i18n'
 
 // 在线反馈：提交问题与联系方式，并查看站点的处理与回复。
 const content = ref('')
@@ -25,7 +25,7 @@ function statusOf(value: string) {
 function formatTime(value: string) {
   if (!value) return '-'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(dateLocale(), { hour12: false })
 }
 
 async function load() {

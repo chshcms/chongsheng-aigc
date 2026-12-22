@@ -14,7 +14,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Headset } from '@element-plus/icons-vue'
 import { clientAiApi, type AIAsset, type AICatalogItem } from '@cs/api-sdk'
-import { t } from '../i18n'
+import { dateLocale, t } from '../i18n'
 import { setAssetDetail } from '../assetDetail'
 import { appInput } from '../appInput'
 import { priceLabel } from '../utils/modelPrice'
@@ -38,7 +38,7 @@ function paramDefOf(paramKey: string) {
   return spec?.paramDefs?.find((item) => item.key === paramKey)
 }
 
-const defaultStyles = [
+const defaultStyles = computed(() => [
   { value: '流行', label: t('music.stylePop') },
   { value: '轻音乐', label: t('music.styleLight') },
   { value: '钢琴', label: t('music.stylePiano') },
@@ -46,11 +46,11 @@ const defaultStyles = [
   { value: '国风', label: t('music.styleGuofeng') },
   { value: '氛围', label: t('music.styleAmbient') },
   { value: '摇滚', label: t('music.styleRock') },
-]
+])
 
 const styles = computed(() => {
   const options = (paramDefOf('style')?.options || []).filter(Boolean)
-  return options.length ? options.map((value) => ({ value, label: value })) : defaultStyles
+  return options.length ? options.map((value) => ({ value, label: value })) : defaultStyles.value
 })
 
 const types = computed(() => [
@@ -291,7 +291,7 @@ watch(
           </span>
           <span class="works-info">
             <span class="works-name">{{ styleLabel(item) }}</span>
-            <small>{{ new Date(item.createdAt).toLocaleString('zh-CN', { hour12: false }) }}</small>
+            <small>{{ new Date(item.createdAt).toLocaleString(dateLocale(), { hour12: false }) }}</small>
           </span>
           <span class="works-arrow">›</span>
         </button>

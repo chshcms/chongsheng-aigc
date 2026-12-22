@@ -337,7 +337,7 @@ watch(
               <input ref="imageInput" class="ref-input" type="file" accept="image/*" @change="onRefChange" />
             </div>
           </el-form-item>
-          <el-form-item label="模型">
+          <el-form-item :label="t('ai.model')">
             <ModelSelect v-model="model" capability="image" />
           </el-form-item>
           <el-form-item :label="t('ai.size')">
@@ -401,7 +401,7 @@ watch(
         :style="{ gridTemplateColumns: `repeat(${worksColumnCount}, minmax(0, 1fr))` }"
       >
         <button v-for="asset in shownWorks" :key="asset.id" type="button" class="thumb" @click="openWork(asset)">
-          <img :src="asset.thumbUrl || asset.url" alt="作品" />
+          <img :src="asset.thumbUrl || asset.url" :alt="t('works.untitled')" />
         </button>
         <p v-if="!loading && !shownWorks.length" class="empty">{{ t('image.noWorks') }}</p>
       </div>

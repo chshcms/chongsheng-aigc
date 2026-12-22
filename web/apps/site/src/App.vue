@@ -140,7 +140,7 @@ const isBuiltinByRoute = computed(() => Boolean(builtinViewByKey(appCodeFromRout
       <header v-if="!embed && !siteState.immersive && !siteState.decoPending && !siteState.globalPending && !siteState.globalNavbar" class="topbar">
         <div class="brand" @click="router.push('/')">
           <img v-if="siteState.profile?.logo" :src="siteState.profile.logo" alt="logo" />
-          <span>{{ siteState.profile?.title || siteState.profile?.name || 'AI 创作站点' }}</span>
+          <span>{{ siteState.profile?.title || siteState.profile?.name || t('deco.defaultTitle') }}</span>
         </div>
         <nav>
           <router-link

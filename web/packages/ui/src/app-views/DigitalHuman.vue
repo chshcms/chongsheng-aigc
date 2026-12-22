@@ -14,7 +14,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Loading, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { clientAiApi, type AIAsset, type AICatalogItem, type AIModelParam, type AITask } from '@cs/api-sdk'
-import { t } from '../i18n'
+import { dateLocale, t } from '../i18n'
 import { setAssetDetail } from '../assetDetail'
 import { voicePreview } from '../voicePreview'
 import { readAsDataUrl, readMediaDuration } from '../utils/media'
@@ -101,12 +101,12 @@ function previewVoice(item: TtsVoice) {
 
 onBeforeUnmount(() => voicePreview.stop())
 
-const MODES = [
-  { label: '极速', value: 'fast' },
-  { label: '标准', value: 'standard' },
+const MODES = computed(() => [
+  { label: t('digital.modeFast'), value: 'fast' },
+  { label: t('digital.modeStandard'), value: 'standard' },
   { label: '2K', value: '2k' },
   { label: '4K', value: '4k' },
-]
+])
 
 const creating = ref(false)
 const task = ref<AITask | null>(null)
@@ -464,7 +464,7 @@ onMounted(() => {
             <video v-else class="work-frame" :src="`${asset.url}#t=0.1`" muted playsinline preload="metadata" />
             <span class="work-play">▶</span>
           </span>
-          <small>{{ new Date(asset.createdAt).toLocaleString('zh-CN', { hour12: false }) }}</small>
+          <small>{{ new Date(asset.createdAt).toLocaleString(dateLocale(), { hour12: false }) }}</small>
         </button>
         <el-empty v-if="!loadingWorks && !shownWorks.length" :description="t('digital.noWorks')" />
       </div>
@@ -475,7 +475,7 @@ onMounted(() => {
         <MediaPlayer :src="preview.url" kind="video" />
         <p v-if="previewPrompt" class="work-prompt">{{ previewPrompt }}</p>
         <div class="work-dialog-meta">
-          <span>{{ new Date(preview.createdAt).toLocaleString('zh-CN', { hour12: false }) }}</span>
+          <span>{{ new Date(preview.createdAt).toLocaleString(dateLocale(), { hour12: false }) }}</span>
           <a :href="preview.url" target="_blank" rel="noreferrer" download>{{ t('digital.download') }}</a>
         </div>
       </template>
