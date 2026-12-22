@@ -524,6 +524,97 @@ async function submitPassword() {
   transform: translateY(-4px);
 }
 
+/* 笔记本小屏：压缩侧栏、头部与内容间距，侧栏菜单收紧到一屏内不出现滚动条。 */
+@media (min-width: 901px) and (max-width: 1560px), (min-width: 901px) and (max-height: 900px) {
+  .platform-aside {
+    width: 84px;
+    padding: 10px 6px 8px;
+  }
+
+  .platform-aside.collapsed {
+    width: 68px;
+  }
+
+  .aside-brand {
+    gap: 4px;
+    padding: 0 0 8px;
+  }
+
+  .aside-brand :deep(.brand__mark) {
+    width: 30px;
+    height: 30px;
+    padding: 5px;
+    border-radius: 9px;
+  }
+
+  .aside-brand__name {
+    font-size: 11px;
+    line-height: 1.2;
+  }
+
+  .aside-menu {
+    margin-top: 2px;
+  }
+
+  /* 菜单已压缩至一屏内，隐藏滚动条避免笔记本小屏出现侧边滚动条。 */
+  .aside-menu :deep(.el-scrollbar__bar) {
+    display: none;
+  }
+
+  .aside-nav {
+    gap: 3px;
+    padding: 2px 0;
+  }
+
+  .nav-item {
+    gap: 2px;
+    padding: 4px 3px;
+    border-radius: 8px;
+  }
+
+  .nav-icon .el-icon {
+    font-size: 16px !important;
+  }
+
+  .nav-label {
+    font-size: 11px;
+    line-height: 1.15;
+  }
+
+  .aside-collapse {
+    width: 26px;
+    height: 26px;
+    margin: 4px auto 0;
+  }
+
+  .platform-header {
+    height: 54px;
+    padding: 0 18px;
+  }
+
+  .header-title h1 {
+    font-size: 15px;
+  }
+
+  .header-title span {
+    font-size: 11.5px;
+  }
+
+  .platform-main {
+    padding: 12px 14px;
+  }
+
+  .subnav {
+    gap: 20px;
+    margin: 0 0 10px;
+  }
+
+  .subnav-item {
+    padding: 5px 2px 9px;
+    font-size: 13px;
+  }
+}
+
 /* 小屏：侧栏改为抽屉，主内容独占整宽；仅 platform-main 内部滚动。 */
 @media (max-width: 900px) {
   .platform-aside {

@@ -566,6 +566,23 @@ function hasPaidEdition(app: MarketApp | null): boolean {
   return Number(app.price || 0) > 0 || (Boolean(app.source_enabled) && Number(app.source_price || 0) > 0)
 }
 
+// 判断接口报错是否属于「未购买 / 未获取」：命中后直接弹出购买窗口，而不是展示错误提示。
+function isPurchaseRequiredError(err: any): boolean {
+  const status = Number(err?.status || 0)
+  if (status === 402) return true
+  const body = (err?.body || {}) as Record<string, unknown>
+  const code = String(body.code || body.error_code || '').toLowerCase()
+  if (/purchase|not[_-]?purchased|not[_-]?owned|payment[_-]?required|unpaid/.test(code)) return true
+  return isPurchaseRequiredMessage(String(err?.message || ''))
+}
+
+function isPurchaseRequiredMessage(message: string): boolean {
+  const text = message.trim()
+  if (!text) return false
+  if (/not\s*purchased|purchase\s*required|not\s*owned/i.test(text)) return true
+  return /购买|未购|未拥有|未获得|未获取|未开通|需先下单|请先下单/.test(text)
+}
+
 function ensureLogin(): boolean {
   if (!marketUser.value) {
     openAuth()
@@ -717,12 +734,17 @@ const licenseDialog = reactive({
   message: '',
 })
 
-async function installNow(app: MarketApp | null, orderId?: string) {
+async function installNow(app: MarketApp | null, orderId?: string, fromTrial = false) {
   if (!app || installing.value) return
   if (!ensureLogin()) return
   const userToken = marketClient.getUserToken()
   if (!userToken) {
     ElMessage.warning('请先登录应用市场')
+    return
+  }
+  // 付费授权版未安装且非试用、非下单回调时，视为未购买，直接弹出购买窗口。
+  if (!orderId && !fromTrial && Number(app.price || 0) > 0 && !isInstalled(app)) {
+    void openOrder(app, 'license')
     return
   }
   const updating = hasUpdate(app)
@@ -748,12 +770,12 @@ async function installNow(app: MarketApp | null, orderId?: string) {
         : '安装成功，应用已添加到应用列表',
     )
   } catch (err: any) {
-    const message = err?.message || '安装失败'
-    ElMessage.error(message)
-    // 未购买付费应用时引导去下单，而不是停留在安装失败提示。
-    if (String(message).includes('请先购买')) {
+    // 未购买付费应用时直接弹出购买窗口，不再停留在安装失败提示。
+    if (isPurchaseRequiredError(err)) {
       void openOrder(app, 'license')
+      return
     }
+    ElMessage.error(err?.message || '安装失败')
   } finally {
     installing.value = false
   }
@@ -800,7 +822,7 @@ async function startTrial(app: MarketApp | null) {
         cancelButtonText: '稍后',
         type: 'success',
       })
-      await installNow(app)
+      await installNow(app, undefined, true)
     } catch {
       // 用户取消安装
     }
@@ -815,6 +837,10 @@ async function downloadSource(app: MarketApp | null) {
   try {
     const res = await marketClient.sourceDownload(app.id, 'source')
     if (!res.download_url) {
+      if (isPurchaseRequiredMessage(String(res.message || ''))) {
+        void openOrder(app, 'source')
+        return
+      }
       ElMessage.info(res.message || '开发者暂未上传源码包')
       return
     }
@@ -836,6 +862,11 @@ async function downloadSource(app: MarketApp | null) {
     }
     ElMessage.success('已开始下载源码包')
   } catch (err: any) {
+    // 未购买源码版时直接弹出购买窗口。
+    if (isPurchaseRequiredError(err)) {
+      void openOrder(app, 'source')
+      return
+    }
     ElMessage.error(err?.message || '下载失败')
   }
 }
