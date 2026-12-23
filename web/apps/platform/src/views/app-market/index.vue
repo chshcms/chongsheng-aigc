@@ -561,9 +561,28 @@ function isPaidEdition(app: MarketApp | null, edition: MarketEdition): boolean {
   return editionPrice(app, edition) > 0
 }
 
-function hasPaidEdition(app: MarketApp | null): boolean {
+// 付费授权版未安装（即未购买）时，主按钮改为购买引导。
+function needsLicensePurchase(app: MarketApp | null | undefined): boolean {
   if (!app) return false
-  return Number(app.price || 0) > 0 || (Boolean(app.source_enabled) && Number(app.source_price || 0) > 0)
+  return Number(app.price || 0) > 0 && !isInstalled(app)
+}
+
+// 本次会话内已成功下载/获取源码版的应用，避免重复引导购买。
+const sourceOwned = reactive(new Set<string>())
+
+// 付费源码版未购买时，按钮改为购买引导。
+function needsSourcePurchase(app: MarketApp | null | undefined): boolean {
+  if (!app) return false
+  return Boolean(app.source_enabled) && Number(app.source_price || 0) > 0 && !sourceOwned.has(app.id)
+}
+
+function handleSourceAction(app: MarketApp | null) {
+  if (!app) return
+  if (needsSourcePurchase(app)) {
+    void openOrder(app, 'source')
+    return
+  }
+  void downloadSource(app)
 }
 
 // 判断接口报错是否属于「未购买 / 未获取」：命中后直接弹出购买窗口，而不是展示错误提示。
@@ -667,6 +686,7 @@ async function submitOrder() {
       // 免费 / 已购 / 模拟支付直接成功
       orderDialog.visible = false
       if (edition === 'source') {
+        sourceOwned.add(app.id)
         // 源码版不签发授权码，获取后到详情页下载源码包。
         ElMessage.success('源码版已获取，可在详情页下载源码包')
       } else {
@@ -701,6 +721,7 @@ function startPolling(orderId: string, edition: MarketEdition) {
         stopPolling()
         orderDialog.visible = false
         if (edition === 'source') {
+          if (orderDialog.app) sourceOwned.add(orderDialog.app.id)
           ElMessage.success('支付成功，可在详情页下载源码包')
         } else {
           ElMessage.success('支付成功')
@@ -860,6 +881,7 @@ async function downloadSource(app: MarketApp | null) {
     } else {
       window.open(res.download_url, '_blank')
     }
+    sourceOwned.add(app.id)
     ElMessage.success('已开始下载源码包')
   } catch (err: any) {
     // 未购买源码版时直接弹出购买窗口。
@@ -1206,6 +1228,7 @@ onBeforeUnmount(() => {
       destroy-on-close
       align-center
       append-to-body
+      :close-on-click-modal="false"
     >
       <div v-if="detailDialog.app" class="detail">
         <div class="detail-head">
@@ -1309,31 +1332,19 @@ onBeforeUnmount(() => {
                   : '安装中…'
                 : hasUpdate(detailDialog.app)
                   ? '更新授权版'
-                  : '安装授权版'
+                  : needsLicensePurchase(detailDialog.app)
+                    ? '购买授权版'
+                    : '安装授权版'
             }}
           </el-button>
           <el-button
             v-if="detailDialog.app.source_enabled"
             type="primary"
             :disabled="installing"
-            @click="downloadSource(detailDialog.app)"
+            @click="handleSourceAction(detailDialog.app)"
           >
-            下载源码包
+            {{ needsSourcePurchase(detailDialog.app) ? '购买源码版' : '下载源码包' }}
           </el-button>
-        </div>
-
-        <div v-if="hasPaidEdition(detailDialog.app)" class="detail-footer">
-          <div class="buy-actions">
-            <el-button
-              v-if="detailDialog.app.source_enabled && Number(detailDialog.app.source_price || 0) > 0"
-              @click="openOrder(detailDialog.app, 'source')"
-            >
-              购买源码版 {{ money(detailDialog.app.source_price) }}
-            </el-button>
-            <el-button v-if="Number(detailDialog.app.price || 0) > 0" type="primary" @click="openOrder(detailDialog.app, 'license')">
-              购买授权版 {{ money(detailDialog.app.price) }}
-            </el-button>
-          </div>
         </div>
       </div>
     </el-dialog>
@@ -2158,20 +2169,6 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--el-border-color-lighter);
 }
 
-.detail-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.buy-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 /* ─── 订单 ───────────────────────────────────────────────── */
 
 .order-body {
@@ -2486,15 +2483,6 @@ onBeforeUnmount(() => {
 
   .license-grid {
     grid-template-columns: 1fr;
-  }
-
-  .detail-footer,
-  .buy-actions {
-    width: 100%;
-  }
-
-  .buy-actions {
-    margin-left: 0;
   }
 }
 </style>
