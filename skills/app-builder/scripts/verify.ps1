@@ -89,6 +89,13 @@ if ($hasFrontend) {
         $errors.Add("前端源码禁止使用原生 JS 弹窗 alert/confirm/prompt：$($f.Name)")
       }
     }
+    # 语言实时切换：自行读取 cs-site-locale 且未使用 @cs/ui/i18n 时，必须监听宿主事件 cs-site-locale-change
+    $allWebText = ($webFiles | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }) -join "`n"
+    $usesUiLocale = $allWebText -match "from\s+['""]@cs/ui/i18n['""]"
+    $readsSiteLocale = $allWebText -match "cs-site-locale"
+    if ($readsSiteLocale -and -not $usesUiLocale -and $allWebText -notmatch "cs-site-locale-change") {
+      $errors.Add("前端读取 cs-site-locale 但未监听宿主语言切换事件 cs-site-locale-change（切换站点语言必须实时更新，不能依赖刷新）")
+    }
   }
 }
 

@@ -402,6 +402,7 @@ watch(siteTerminal, () => {
 
 .g-shell__fab-line {
   display: block;
+  width: 18px;
   height: 2px;
   border-radius: 1px;
   background: var(--site-ink, #1f2430);

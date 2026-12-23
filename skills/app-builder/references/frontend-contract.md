@@ -133,6 +133,19 @@ const t = (key: keyof typeof messages.zh) => messages[locale.value][key] ?? mess
 
 - 所有界面文案（按钮、标题、空状态、错误提示）都要有中文与英文两份。
 - 组件卸载后重新挂载时以 `locale.value` 当前值为准，不要缓存首次语言。
+- **切换语言必须实时生效，不能依赖刷新页面**：宿主 `setLocale` 会写入 `localStorage['cs-site-locale']` 并在同一窗口派发 `window` 事件 `cs-site-locale-change`（`event.detail` 为 `'zh' | 'en'`）。直接用 `@cs/ui/i18n` 的响应式 `locale` 即可自动更新；若插件自行读取 `cs-site-locale` 维护语言状态，必须注册监听并在回调中更新 Vue 响应式 `locale`，可同时监听 `storage`（`e.key === 'cs-site-locale'`）实现跨标签同步：
+
+```ts
+import { ref } from 'vue'
+
+const locale = ref<'zh' | 'en'>(localStorage.getItem('cs-site-locale') === 'en' ? 'en' : 'zh')
+window.addEventListener('cs-site-locale-change', (e) => {
+  const detail = (e as CustomEvent).detail
+  locale.value = detail === 'en' ? 'en' : detail === 'zh' ? 'zh' : (localStorage.getItem('cs-site-locale') === 'en' ? 'en' : 'zh')
+})
+```
+
+- 禁止只在模块初始化或 `mount` 时读取一次语言；禁止监听不存在的自定义事件名（正确事件是 `cs-site-locale-change`，不是 `cs:locale-change`）。交付前必须在页面上实际切换一次站点语言，确认文案立即更新。
 - 不要只写死中文；也不要把用户输入内容做自动翻译。
 
 ## 登录态与 401 处理（必须）

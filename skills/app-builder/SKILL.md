@@ -32,7 +32,7 @@ description: Generate a shippable ChongshengAIGC app plugin from a feature descr
 5. manifest 只允许白名单字段，禁止写 `workDir`、`routePrefix`、`entryPath`，详见 `references/manifest-schema.md`。
 6. 前端产物固定为 `module.mjs` + `module.css`；`vue` 必须打进包，不能设为 external。
 7. 前端必须适配站点主题：颜色、背景、边框只用站点下发的 `--site-*` CSS 变量（可带兜底值），禁止写死十六进制色值，禁止假设浅色背景；交付前必须在亮色与暗夜黑主题下各检查一次文字与背景对比度。
-8. 界面文案必须中英双语并跟随站点语言（`@cs/ui/i18n` 的 `locale` 或 `localStorage['cs-site-locale']`），禁止只写死中文文案。
+8. 界面文案必须中英双语并跟随站点语言（`@cs/ui/i18n` 的 `locale` 或 `localStorage['cs-site-locale']`），禁止只写死中文文案。切换站点语言时界面文案必须**实时响应、无需刷新页面**：优先 import `@cs/ui/i18n` 的响应式 `locale`；若自行读取 `cs-site-locale`，必须监听宿主派发的 `window` 事件 `cs-site-locale-change`（可同时监听 `storage` 跨标签同步）并更新 Vue 响应式变量，禁止只在模块初始化 / `mount` 时读取一次语言或监听不存在的事件名（`scripts/verify.ps1` 会静态校验）。
 9. 涉及模型选择时，直接使用 `/api/v1/client/ai/catalog?capability=<能力>` 返回的全部可用厂商与模型，只过滤禁用厂商（`enabled === false`）；禁止再按 `overridden === true`、模型是否声明支持图片/视频输入等前端自定义条件二次过滤（`overridden` 仅表示「内置目录被平台改过」，BYOK 厂商恒为 false，按它过滤会误杀可用模型）。每个选项必须同时显示厂商 LOGO（无 LOGO 用厂商首字占位）、模型名称、输入价格（如有）与输出价格。
 10. 交付必须产出并汇报两个包，缺一不可：
     - `dist/<code>-<version>.zip`：运行包，可直接导入总后台完成上架；
@@ -145,7 +145,7 @@ pnpm install
 实现界面时必须遵守：
 
 - 主题：样式统一使用 `var(--site-bg)`、`var(--site-surface)`、`var(--site-surface-soft)`、`var(--site-ink)`、`var(--site-muted)`、`var(--site-line)`、`var(--site-brand)`，不要写死颜色；暗色主题由站点装修配色下发。
-- 语言：文案走中英双语词条，跟随站点语言（`@cs/ui/i18n` 的 `locale`，存储键 `cs-site-locale`），不要在模板里只写死中文。
+- 语言：文案走中英双语词条，跟随站点语言（`@cs/ui/i18n` 的 `locale`，存储键 `cs-site-locale`），不要在模板里只写死中文；切换语言必须实时更新界面、无需刷新——宿主切换时会派发 `window` 事件 `cs-site-locale-change`（`detail` 为 `'zh' | 'en'`），自定义 `t()` 必须基于 Vue 响应式的 `locale` ref 并在该事件（及 `storage`）中更新，不能缓存首次语言。
 - 模型选择：调用 `/api/v1/client/ai/catalog?capability=<能力>` 后，直接展示返回的全部厂商与模型，仅过滤禁用厂商（`enabled === false`）；不要再按 `overridden === true` 或模型输入类型做二次过滤。选项展示厂商 LOGO、模型名、输入价格（如有）和输出价格。
 - 默认模型优先：目录中带 `default: true` 的模型必须排在选项列表最前（跨厂商时同样置顶；用稳定排序保留其余模型的相对顺序），并作为初始选中值；没有 `default` 标记时回退该能力目录的第一个模型。不要只按厂商返回顺序渲染，也不要只用首个厂商的模型做默认值。
 - 登录态：401 与登录按钮统一处理；Web 端跳 `/login?redirect=<当前路径>`，手机端（uni）跳 `/pages/login/index?redirect=<uni 路由>`；需要登录的页面未登录时展示登录按钮入口。参考 `references/frontend-contract.md` 的「登录态与 401 处理」。
