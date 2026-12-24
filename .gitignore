@@ -54,3 +54,6 @@ web/apps/*
 
 # uni 本地环境配置（含真实服务器域名，禁止提交）
 web/apps/uni/utils/config.local.uts
+
+# HBuilderX 本地工程配置，禁止提交
+.hbuilderx/
