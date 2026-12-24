@@ -21,7 +21,7 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { fetchPage } from '../../utils/api.uts'
 import { getSchemeKey, schemeOf } from '../../utils/site-theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
@@ -30,124 +30,116 @@ import { applyNavigationBarColor, withThemeVars } from '../../utils/theme.uts'
 import { isBottomNavPage, currentRoute } from '../../utils/bottom-nav.uts'
 import { emitReachBottom } from '../../utils/app-events.uts'
 
-export default {
-  data() {
-    return {
-      key: 'home',
-      title: '',
-      blocks: [] as any[],
-      pageStyle: {} as any,
-      // 当前配色方案：装修渲染器内切换后同步，驱动页面根容器背景更新。
-      pageScheme: schemeOf(getSchemeKey()) as any,
-      narrow: false,
-      loaded: false,
-      // 顶部状态栏高度：没有 cs-navbar 的页面（资产页 / 自带 navbar 物料）自行让出状态栏。
-      safeTop: 0,
-    }
-  },
-  onLoad(options: any) {
-    if (options != null && options.key != null && '' + options.key != '') {
-      this.key = '' + options.key
-    }
-    this.safeTop = getStatusBarHeight()
-    // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
-    applyNavigationBarColor()
-    this.detectWidth()
-    this.load()
-  },
-  // 小程序 / App 页面触底：转给装修渲染器自动加载列表下一页。
-  onReachBottom() {
-    emitReachBottom()
-  },
-  methods: {
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    // 装修渲染器内切换配色风格后，同步方案并刷新页面根容器底色。
-    onSchemeChange() {
-      this.pageScheme = schemeOf(getSchemeKey())
-      applyNavigationBarColor()
-    },
-    // 装修物料里是否已有顶部导航：有则不再叠加通用标题栏。
-    hasNavbar(): boolean {
-      for (var i = 0; i < this.blocks.length; i++) {
-        const b: any = this.blocks[i]
-        if (b != null && b.type == 'navbar') return true
-      }
-      return false
-    },
-    // 装修物料里是否有底部导航入口指向本页：有则属于底部导航页面，不再显示顶部导航。
-    inBottomNav(): boolean {
-      return isBottomNavPage(this.blocks, currentRoute())
-    },
-    // 桌面浏览器预览时按 480px 手机画布居中，与装修预览保持一致。
-    detectWidth() {
-      var width = 0
-      try {
-        const info = uni.getWindowInfo()
-        width = info.windowWidth
-      } catch (e) {
-        try {
-          width = uni.getSystemInfoSync().windowWidth
-        } catch (e2) {
-          width = 0
-        }
-      }
-      this.narrow = width > 480
-    },
-    // 装修页页面级背景色与限宽。
-    pageStyleObj(): any {
-      const out: any = {}
-      // 选择配色风格后，页面底色跟随风格，未选择时用装修配置。
-      const sc: any = this.pageScheme
-      if (sc != null && sc.background != null && '' + sc.background != '') {
-        out['backgroundColor'] = '' + sc.background
-      } else {
-        const style = this.pageStyle
-        if (style != null) {
-          const bg = style['background']
-          if (bg != null && '' + bg != '') out['backgroundColor'] = '' + bg
-        }
-      }
-      if (this.narrow) {
-        out['maxWidth'] = '480px'
-        out['marginLeft'] = 'auto'
-        out['marginRight'] = 'auto'
-      }
-      // 只有渲染了 cs-navbar 的页面才由标题栏让出状态栏，其余页面在页面级补齐。
-      // 吸顶导航会用自身背景填充状态栏区域，此时页面不再重复让出间距。
-      if (this.safeTop > 0 && (this.hasNavbar() || this.inBottomNav()) && !hasStickyNavbar(this.blocks) && !hasStickyTitleAtTop(this.blocks)) {
-        out['paddingTop'] = this.safeTop + 'px'
-      }
-      return withThemeVars(out)
-    },
-    async load() {
-      this.loaded = false
-      try {
-        const page = await fetchPage(this.key)
-        if (page != null) {
-          this.title = page.title != null ? '' + page.title : ''
-          const blocks = page.blocks
-          this.blocks = blocks == null ? [] : blocks
-          if (page.style != null) this.pageStyle = page.style
-          if (this.title != '') uni.setNavigationBarTitle({ title: this.title })
-        } else {
-          this.blocks = [] as any[]
-        }
-      } catch (e) {
-        this.blocks = [] as any[]
-      }
-      this.loaded = true
-    },
-  },
+const key = ref('home')
+const title = ref('')
+const blocks = ref<any[]>([])
+const pageStyle = ref<any>({})
+// 当前配色方案：装修渲染器内切换后同步，驱动页面根容器背景更新。
+const pageScheme = ref<any>(schemeOf(getSchemeKey()))
+const narrow = ref(false)
+const loaded = ref(false)
+// 顶部状态栏高度：没有 cs-navbar 的页面（资产页 / 自带 navbar 物料）自行让出状态栏。
+const safeTop = ref(0)
+
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
 }
+// 装修渲染器内切换配色风格后，同步方案并刷新页面根容器底色。
+function onSchemeChange() {
+  pageScheme.value = schemeOf(getSchemeKey())
+  applyNavigationBarColor()
+}
+// 装修物料里是否已有顶部导航：有则不再叠加通用标题栏。
+function hasNavbar(): boolean {
+  for (var i = 0; i < blocks.value.length; i++) {
+    const b: any = blocks.value[i]
+    if (b != null && b.type == 'navbar') return true
+  }
+  return false
+}
+// 装修物料里是否有底部导航入口指向本页：有则属于底部导航页面，不再显示顶部导航。
+function inBottomNav(): boolean {
+  return isBottomNavPage(blocks.value, currentRoute())
+}
+// 桌面浏览器预览时按 480px 手机画布居中，与装修预览保持一致。
+function detectWidth() {
+  var width = 0
+  try {
+    const info = uni.getWindowInfo()
+    width = info.windowWidth
+  } catch (e) {
+    try {
+      width = uni.getSystemInfoSync().windowWidth
+    } catch (e2) {
+      width = 0
+    }
+  }
+  narrow.value = width > 480
+}
+// 装修页页面级背景色与限宽。
+function pageStyleObj(): any {
+  const out: any = {}
+  // 选择配色风格后，页面底色跟随风格，未选择时用装修配置。
+  const sc: any = pageScheme.value
+  if (sc != null && sc.background != null && '' + sc.background != '') {
+    out['backgroundColor'] = '' + sc.background
+  } else {
+    const style = pageStyle.value
+    if (style != null) {
+      const bg = style['background']
+      if (bg != null && '' + bg != '') out['backgroundColor'] = '' + bg
+    }
+  }
+  if (narrow.value) {
+    out['maxWidth'] = '480px'
+    out['marginLeft'] = 'auto'
+    out['marginRight'] = 'auto'
+  }
+  // 只有渲染了 cs-navbar 的页面才由标题栏让出状态栏，其余页面在页面级补齐。
+  // 吸顶导航会用自身背景填充状态栏区域，此时页面不再重复让出间距。
+  if (safeTop.value > 0 && (hasNavbar() || inBottomNav()) && !hasStickyNavbar(blocks.value) && !hasStickyTitleAtTop(blocks.value)) {
+    out['paddingTop'] = safeTop.value + 'px'
+  }
+  return withThemeVars(out)
+}
+async function load() {
+  loaded.value = false
+  try {
+    const page = await fetchPage(key.value)
+    if (page != null) {
+      title.value = page.title != null ? '' + page.title : ''
+      const pageBlocks = page.blocks
+      blocks.value = pageBlocks == null ? [] : pageBlocks
+      if (page.style != null) pageStyle.value = page.style
+      if (title.value != '') uni.setNavigationBarTitle({ title: title.value })
+    } else {
+      blocks.value = [] as any[]
+    }
+  } catch (e) {
+    blocks.value = [] as any[]
+  }
+  loaded.value = true
+}
+onLoad((options: any) => {
+  if (options != null && options.key != null && '' + options.key != '') {
+    key.value = '' + options.key
+  }
+  safeTop.value = getStatusBarHeight()
+  // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
+  applyNavigationBarColor()
+  detectWidth()
+  load()
+})
+// 小程序 / App 页面触底：转给装修渲染器自动加载列表下一页。
+onReachBottom(() => {
+  emitReachBottom()
+})
 </script>
 
 <style>
 .page {
   width: 100%;
-  min-height: 100vh;
   padding: 0 0 64rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }

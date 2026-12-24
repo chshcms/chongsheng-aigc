@@ -130,7 +130,7 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { fmtTime, toast, backOrHome, fileUrl } from '../../utils/util.uts'
 import { getDetailItem, isDetailMine, clearDetailItem, setDetailItem } from '../../utils/detail.uts'
 import { assetDetail as assetDetailApi, deleteAsset as deleteAssetApi } from '../../utils/api.uts'
@@ -177,415 +177,407 @@ function fmtSize(bytes: number): string {
   return (bytes / 1024 / 1024).toFixed(1) + ' MB'
 }
 
-export default {
-  data() {
-    return {
-      loaded: false,
-      // 按 id 请求详情期间不展示「内容不存在」，避免首屏误判。
-      loading: false,
-      mine: false,
-      // 音频进度条强调色跟随装修主色。
-      accent: getAccent(),
-      id: '',
-      kind: '',
-      kindName: '',
-      title: '',
-      url: '',
-      cover: '',
-      author: '',
-      dateText: '',
-      content: '',
-      pixelText: '',
-      sizeText: '',
-      mimeText: '',
-      isImage: false,
-      isVideo: false,
-      isAudio: false,
-      playing: false,
-      // 播放按钮的三角形图标字形（图标字体）。
-      playGlyph: iconGlyph('CaretRight'),
-      progress: 0,
-      currentText: '00:00',
-      totalText: '00:00',
-      totalSeconds: 0,
-    }
-  },
-  // 小程序转发 / 朋友圈分享
-  // 资产详情依赖本地会话数据，直接分享详情会空白，这里导向对应 AI 应用页。
-  onShareAppMessage() {
-    return {
-      title: this.title != '' ? this.title : '崇胜AIGC',
-      path: '/pages/apps/detail?code=' + this.shareAppCode(),
-    }
-  },
-  onShareTimeline() {
-    return {
-      title: this.title != '' ? this.title : '崇胜AIGC',
-      query: 'code=' + this.shareAppCode(),
-    }
-  },
-  onLoad(options?: any) {
-    enableShareMenu()
-    // 小程序 web-view 跳到原生页（或刷新）时没有内存里的详情数据：
-    // 新链接只带 id，详情走接口；旧链接带回完整参数时直接用参数还原。
-    const assetID: string = options != null ? paramText(options.id) : ''
-    if (assetID == '') {
-      if (getDetailItem() == null && options != null) {
-        const url: string = paramText(options.url)
-        if (url != '') {
-          setDetailItem(
-            {
-              id: paramText(options.id),
-              kind: paramText(options.kind) != '' ? paramText(options.kind) : 'image',
-              title: paramText(options.title),
-              url: url,
-              cover: paramText(options.cover),
-              mime: paramText(options.mime),
-              createdAt: paramText(options.createdAt),
-              width: 0,
-              height: 0,
-              durationMs: 0,
-              sizeBytes: 0,
-            },
-            paramText(options.mine) != '0',
-          )
-        }
-      }
-      this.loadDetail()
-      return
-    }
-    // 带了资产 ID 时以接口为准：模块级缓存会跨次打开保留（小程序原生页栈复用同一份 JS 运行环境），
-    // 直接复用会一直显示第一次进入的内容，这里只用 ID 相同的缓存做首屏数据。
-    const cached: any = getDetailItem()
-    const cachedID: string = cached != null && cached.id != null ? '' + cached.id : ''
-    if (cachedID != assetID) {
-      clearDetailItem()
-      this.loaded = false
-    }
-    this.loadDetail()
-    this.fetchDetail(assetID)
-  },
-  onUnload() {
-    if (detailAudio != null) {
-      detailAudio.destroy()
-      detailAudio = null
-    }
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    // 按 ID 拉取详情：跳转只带 id，标题 / 地址 / 尺寸 / 是否本人等都由接口返回。
-    async fetchDetail(id: string) {
-      this.loading = true
-      try {
-        const detail = await assetDetailApi(id)
-        if (detail == null) return
-        const meta: any = detail.meta != null ? detail.meta : {}
-        var title = ''
-        if (meta.title != null && '' + meta.title != '') title = '' + meta.title
-        else if (meta.prompt != null) title = '' + meta.prompt
-        setDetailItem(
-          {
-            id: detail.id != null ? '' + detail.id : id,
-            kind: detail.kind != null ? '' + detail.kind : 'image',
-            title: title,
-            url: fileUrl(detail.url),
-            cover: fileUrl(detail.thumbUrl),
-            mime: detail.mime != null ? '' + detail.mime : '',
-            createdAt: detail.createdAt != null ? '' + detail.createdAt : '',
-            width: detail.width != null ? Number('' + detail.width) : 0,
-            height: detail.height != null ? Number('' + detail.height) : 0,
-            durationMs: detail.durationMs != null ? Number('' + detail.durationMs) : 0,
-            sizeBytes: detail.sizeBytes != null ? Number('' + detail.sizeBytes) : 0,
-            author: detail.userName != null ? '' + detail.userName : '',
-          },
-          detail.mine == true,
-        )
-        this.loadDetail()
-      } catch (e) {
-        // 接口失败时保留参数 / 内存里的数据，都没有则展示「内容不存在或已失效」。
-      } finally {
-        this.loading = false
-      }
-    },
-    loadDetail() {
-      const item = getDetailItem()
-      if (item == null) {
-        this.loaded = false
-        return
-      }
-      this.mine = isDetailMine()
-      this.id = item.id != null ? '' + item.id : ''
-      this.kind = item.kind != null ? '' + item.kind : ''
-      this.kindName = item.kindName != null && '' + item.kindName != '' ? '' + item.kindName : this.kindTextOf(this.kind)
-      this.title = item.title != null ? '' + item.title : this.kindName
-      this.content = item.title != null ? '' + item.title : ''
-      this.url = item.url != null ? '' + item.url : ''
-      var cover = item.cover != null ? '' + item.cover : ''
-      if (cover == '' && item.thumb != null) cover = '' + item.thumb
-      // 音频类资产常把音频地址当作缩略图，这里回退到内置封面。
-      if (cover == this.url) cover = ''
-      if (cover == '') cover = coverForKind(this.kind)
-      this.cover = cover
-      this.author = item.author != null ? '' + item.author : ''
-      this.isImage = this.kind == 'image'
-      this.isVideo = this.kind == 'video' || this.kind == 'digital'
-      this.isAudio = this.kind == 'audio' || this.kind == 'music' || this.kind == 'tts'
+const loaded = ref(false)
+// 按 id 请求详情期间不展示「内容不存在」，避免首屏误判。
+const loading = ref(false)
+const mine = ref(false)
+// 音频进度条强调色跟随装修主色。
+const accent = ref(getAccent())
+const id = ref('')
+const kind = ref('')
+const kindName = ref('')
+const title = ref('')
+const url = ref('')
+const cover = ref('')
+const author = ref('')
+const dateText = ref('')
+const content = ref('')
+const pixelText = ref('')
+const sizeText = ref('')
+const mimeText = ref('')
+const isImage = ref(false)
+const isVideo = ref(false)
+const isAudio = ref(false)
+const playing = ref(false)
+// 播放按钮的三角形图标字形（图标字体）。
+const playGlyph = ref(iconGlyph('CaretRight'))
+const progress = ref(0)
+const currentText = ref('00:00')
+const totalText = ref('00:00')
+const totalSeconds = ref(0)
 
-      const rawDate = item.date != null ? '' + item.date : ''
-      this.dateText = rawDate != '' ? rawDate : fmtTime(item.createdAt != null ? '' + item.createdAt : '')
-
-      const width = item.width != null ? Number('' + item.width) : 0
-      const height = item.height != null ? Number('' + item.height) : 0
-      this.pixelText = width > 0 && height > 0 ? width + ' × ' + height : ''
-
-      const durationMs = item.durationMs != null ? Number('' + item.durationMs) : 0
-      if (durationMs > 0) {
-        this.totalSeconds = durationMs / 1000
-        this.totalText = fmtDuration(this.totalSeconds)
-      }
-
-      const sizeBytes = item.sizeBytes != null ? Number('' + item.sizeBytes) : 0
-      this.sizeText = fmtSize(sizeBytes)
-      this.mimeText = item.mime != null ? '' + item.mime : ''
-
-      this.loaded = true
-      if (this.isAudio) this.prepareAudio()
-      if (this.isVideo) this.autoplayVideo()
-    },
-    // 视频进入页面自动播放；浏览器拦截有声播放时静音重试，与 PC 端行为一致。
-    autoplayVideo() {
-      // #ifdef H5
-      setTimeout(() => {
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
+}
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+function kindTextOf(kind: string): string {
+  if (kind == 'image') return translate('图片')
+  if (kind == 'video') return translate('视频')
+  if (kind == 'digital') return translate('数字人')
+  if (kind == 'music') return translate('音乐')
+  if (kind == 'audio') return translate('音频')
+  if (kind == 'tts') return translate('语音')
+  return translate('作品')
+}
+// 分享落点：按资产类型跳转对应的 AI 应用。
+function shareAppCode(): string {
+  if (kind.value == 'image') return 'image'
+  if (kind.value == 'video') return 'video'
+  if (kind.value == 'digital') return 'digital'
+  if (kind.value == 'music') return 'music'
+  if (kind.value == 'audio' || kind.value == 'tts') return 'speech'
+  return 'chat'
+}
+function fileName(): string {
+  var ext = ''
+  const dot = url.value.lastIndexOf('.')
+  if (dot >= 0) {
+    var tail = url.value.substring(dot + 1)
+    const cut = tail.indexOf('?')
+    if (cut >= 0) tail = tail.substring(0, cut)
+    if (tail.length > 0 && tail.length <= 5) ext = '.' + tail
+  }
+  const base = id.value != '' ? id.value : 'chongsheng-asset'
+  return base + ext
+}
+// 视频进入页面自动播放；浏览器拦截有声播放时静音重试，与 PC 端行为一致。
+function autoplayVideo() {
+  // #ifdef H5
+  setTimeout(() => {
+    try {
+      const el: any = document.getElementById('detail-video')
+      if (el == null) return
+      const retryMuted = () => {
         try {
-          const el: any = document.getElementById('detail-video')
-          if (el == null) return
-          const retryMuted = () => {
-            try {
-              el.muted = true
-            } catch (e) {
-              // 忽略
-            }
-            try {
-              const pending = el.play()
-              if (pending != null && pending.catch != null) pending.catch(() => {})
-            } catch (e) {
-              // 仍被拦截时保留手动播放
-            }
-          }
-          try {
-            const pending = el.play()
-            if (pending != null && pending.catch != null) pending.catch(retryMuted)
-          } catch (e) {
-            retryMuted()
-          }
+          el.muted = true
         } catch (e) {
           // 忽略
         }
-      }, 300)
-      // #endif
-    },
-    kindTextOf(kind: string): string {
-      if (kind == 'image') return translate('图片')
-      if (kind == 'video') return translate('视频')
-      if (kind == 'digital') return translate('数字人')
-      if (kind == 'music') return translate('音乐')
-      if (kind == 'audio') return translate('音频')
-      if (kind == 'tts') return translate('语音')
-      return translate('作品')
-    },
-    goBack() {
-      backOrHome()
-    },
-    prepareAudio() {
-      if (detailAudio != null || this.url == '') return
-      detailAudio = uni.createInnerAudioContext()
-      detailAudio.src = this.url
-      detailAudio.onTimeUpdate(() => {
-        const total = detailAudio.duration
-        if (total != null && total > 0) {
-          this.totalSeconds = total
-          this.totalText = fmtDuration(total)
+        try {
+          const pending = el.play()
+          if (pending != null && pending.catch != null) pending.catch(() => {})
+        } catch (e) {
+          // 仍被拦截时保留手动播放
         }
-        const current = detailAudio.currentTime
-        if (current != null && current >= 0) {
-          this.currentText = fmtDuration(current)
-          if (this.totalSeconds > 0) {
-            var pct = Math.round(current / this.totalSeconds * 100)
-            if (pct > 100) pct = 100
-            if (pct < 0) pct = 0
-            this.progress = pct
-          }
-        }
-      })
-      detailAudio.onEnded(() => {
-        this.playing = false
-        this.progress = 0
-        this.currentText = '00:00'
-      })
-      detailAudio.onError(() => {
-        this.playing = false
-        if (audioUserAction) toast(translate('音频播放失败'))
-      })
-      // 进入详情页后自动播放；浏览器拦截自动播放时保留手动播放入口。
-      try {
-        detailAudio.autoplay = true
-        detailAudio.play()
-        this.playing = true
-      } catch (e) {
-        this.playing = false
       }
-    },
-    toggleAudio() {
-      if (this.url == '') return
-      audioUserAction = true
-      this.prepareAudio()
-      if (this.playing) {
-        detailAudio.pause()
-        this.playing = false
+      try {
+        const pending = el.play()
+        if (pending != null && pending.catch != null) pending.catch(retryMuted)
+      } catch (e) {
+        retryMuted()
+      }
+    } catch (e) {
+      // 忽略
+    }
+  }, 300)
+  // #endif
+}
+function prepareAudio() {
+  if (detailAudio != null || url.value == '') return
+  detailAudio = uni.createInnerAudioContext()
+  detailAudio.src = url.value
+  detailAudio.onTimeUpdate(() => {
+    const total = detailAudio.duration
+    if (total != null && total > 0) {
+      totalSeconds.value = total
+      totalText.value = fmtDuration(total)
+    }
+    const current = detailAudio.currentTime
+    if (current != null && current >= 0) {
+      currentText.value = fmtDuration(current)
+      if (totalSeconds.value > 0) {
+        var pct = Math.round(current / totalSeconds.value * 100)
+        if (pct > 100) pct = 100
+        if (pct < 0) pct = 0
+        progress.value = pct
+      }
+    }
+  })
+  detailAudio.onEnded(() => {
+    playing.value = false
+    progress.value = 0
+    currentText.value = '00:00'
+  })
+  detailAudio.onError(() => {
+    playing.value = false
+    if (audioUserAction) toast(translate('音频播放失败'))
+  })
+  // 进入详情页后自动播放；浏览器拦截自动播放时保留手动播放入口。
+  try {
+    detailAudio.autoplay = true
+    detailAudio.play()
+    playing.value = true
+  } catch (e) {
+    playing.value = false
+  }
+}
+function toggleAudio() {
+  if (url.value == '') return
+  audioUserAction = true
+  prepareAudio()
+  if (playing.value) {
+    detailAudio.pause()
+    playing.value = false
+    return
+  }
+  if (progress.value >= 100) {
+    detailAudio.seek(0)
+    progress.value = 0
+    currentText.value = '00:00'
+  }
+  detailAudio.play()
+  playing.value = true
+}
+function seekAudio(e: any) {
+  if (detailAudio == null || totalSeconds.value <= 0) return
+  var value = 0
+  if (e != null && e.detail != null && e.detail.value != null) value = Number('' + e.detail.value)
+  if (value < 0) value = 0
+  if (value > 100) value = 100
+  const seconds = totalSeconds.value * value / 100
+  detailAudio.seek(seconds)
+  progress.value = value
+  currentText.value = fmtDuration(seconds)
+}
+// #ifdef H5
+function downloadInBrowser(url: string, name: string) {
+  uni.showLoading({ title: translate('下载中') })
+  // 先取回文件流再触发下载，避免跨域时 download 属性失效。
+  fetch(url)
+    .then((res) => {
+      if (!res.ok) throw new Error('bad status')
+      return res.blob()
+    })
+    .then((blob) => {
+      const href = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = href
+      link.download = name
+      link.click()
+      URL.revokeObjectURL(href)
+      uni.hideLoading()
+    })
+    .catch((e: any) => {
+      uni.hideLoading()
+      const link = document.createElement('a')
+      link.href = url
+      link.download = name
+      link.target = '_blank'
+      link.rel = 'noopener'
+      link.click()
+    })
+}
+// #endif
+function download() {
+  if (!mine.value || url.value == '') return
+  // #ifdef H5
+  downloadInBrowser(url.value, fileName())
+  // #endif
+  // #ifndef H5
+  uni.showLoading({ title: translate('下载中') })
+  uni.downloadFile({
+    url: url.value,
+    success: (res) => {
+      uni.hideLoading()
+      if (res.statusCode != 200) {
+        toast(translate('下载失败'))
         return
       }
-      if (this.progress >= 100) {
-        detailAudio.seek(0)
-        this.progress = 0
-        this.currentText = '00:00'
-      }
-      detailAudio.play()
-      this.playing = true
-    },
-    seekAudio(e: any) {
-      if (detailAudio == null || this.totalSeconds <= 0) return
-      var value = 0
-      if (e != null && e.detail != null && e.detail.value != null) value = Number('' + e.detail.value)
-      if (value < 0) value = 0
-      if (value > 100) value = 100
-      const seconds = this.totalSeconds * value / 100
-      detailAudio.seek(seconds)
-      this.progress = value
-      this.currentText = fmtDuration(seconds)
-    },
-    fileName(): string {
-      var ext = ''
-      const dot = this.url.lastIndexOf('.')
-      if (dot >= 0) {
-        var tail = this.url.substring(dot + 1)
-        const cut = tail.indexOf('?')
-        if (cut >= 0) tail = tail.substring(0, cut)
-        if (tail.length > 0 && tail.length <= 5) ext = '.' + tail
-      }
-      const base = this.id != '' ? this.id : 'chongsheng-asset'
-      return base + ext
-    },
-    download() {
-      if (!this.mine || this.url == '') return
-      // #ifdef H5
-      this.downloadInBrowser(this.url, this.fileName())
-      // #endif
-      // #ifndef H5
-      uni.showLoading({ title: translate('下载中') })
-      uni.downloadFile({
-        url: this.url,
-        success: (res) => {
-          uni.hideLoading()
-          if (res.statusCode != 200) {
-            toast(translate('下载失败'))
-            return
-          }
-          uni.saveFile({
-            tempFilePath: res.tempFilePath,
-            success: () => {
-              toast(translate('已保存到本地'))
-            },
-            fail: () => {
-              toast(translate('保存失败'))
-            },
-          })
+      uni.saveFile({
+        tempFilePath: res.tempFilePath,
+        success: () => {
+          toast(translate('已保存到本地'))
         },
         fail: () => {
-          uni.hideLoading()
-          toast(translate('下载失败'))
-        },
-      })
-      // #endif
-    },
-    // 删除本人资产：确认后调用接口，成功清理详情缓存并返回上一页。
-    removeAsset() {
-      if (!this.mine || this.id == '') return
-      uni.showModal({
-        title: translate('删除'),
-        content: translate('确定删除该作品吗？删除后将不再展示。'),
-        confirmText: translate('删除'),
-        cancelText: translate('取消'),
-        success: (res: any) => {
-          if (!res.confirm) return
-          deleteAssetApi(this.id)
-            .then(() => {
-              clearDetailItem()
-              emitAssetChanged()
-              toast(translate('已删除'))
-              setTimeout(() => {
-                uni.navigateBack()
-              }, 300)
-            })
-            .catch((err: any) => {
-              toast(err != null && err.message != null ? '' + err.message : translate('删除失败，请稍后重试'))
-            })
+          toast(translate('保存失败'))
         },
       })
     },
-    // 举报当前作品 / 资产内容。
-    reportAsset() {
-      var detail = '标题：' + this.title + '；类型：' + this.kindName + '；ID：' + this.id
-      if (this.content != '') detail = detail + '；内容：' + this.content
-      if (this.url != '') detail = detail + '；链接：' + this.url
-      reportContent(this.mine ? '资产' : '作品', detail)
+    fail: () => {
+      uni.hideLoading()
+      toast(translate('下载失败'))
     },
-    // 分享落点：按资产类型跳转对应的 AI 应用。
-    shareAppCode(): string {
-      if (this.kind == 'image') return 'image'
-      if (this.kind == 'video') return 'video'
-      if (this.kind == 'digital') return 'digital'
-      if (this.kind == 'music') return 'music'
-      if (this.kind == 'audio' || this.kind == 'tts') return 'speech'
-      return 'chat'
-    },
-    // #ifdef H5
-    downloadInBrowser(url: string, name: string) {
-      uni.showLoading({ title: translate('下载中') })
-      // 先取回文件流再触发下载，避免跨域时 download 属性失效。
-      fetch(url)
-        .then((res) => {
-          if (!res.ok) throw new Error('bad status')
-          return res.blob()
-        })
-        .then((blob) => {
-          const href = URL.createObjectURL(blob)
-          const link = document.createElement('a')
-          link.href = href
-          link.download = name
-          link.click()
-          URL.revokeObjectURL(href)
-          uni.hideLoading()
-        })
-        .catch((e: any) => {
-          uni.hideLoading()
-          const link = document.createElement('a')
-          link.href = url
-          link.download = name
-          link.target = '_blank'
-          link.rel = 'noopener'
-          link.click()
-        })
-    },
-    // #endif
-  },
+  })
+  // #endif
 }
+function loadDetail() {
+  const item = getDetailItem()
+  if (item == null) {
+    loaded.value = false
+    return
+  }
+  mine.value = isDetailMine()
+  id.value = item.id != null ? '' + item.id : ''
+  kind.value = item.kind != null ? '' + item.kind : ''
+  kindName.value = item.kindName != null && '' + item.kindName != '' ? '' + item.kindName : kindTextOf(kind.value)
+  title.value = item.title != null ? '' + item.title : kindName.value
+  content.value = item.title != null ? '' + item.title : ''
+  url.value = item.url != null ? '' + item.url : ''
+  var coverText = item.cover != null ? '' + item.cover : ''
+  if (coverText == '' && item.thumb != null) coverText = '' + item.thumb
+  // 音频类资产常把音频地址当作缩略图，这里回退到内置封面。
+  if (coverText == url.value) coverText = ''
+  if (coverText == '') coverText = coverForKind(kind.value)
+  cover.value = coverText
+  author.value = item.author != null ? '' + item.author : ''
+  isImage.value = kind.value == 'image'
+  isVideo.value = kind.value == 'video' || kind.value == 'digital'
+  isAudio.value = kind.value == 'audio' || kind.value == 'music' || kind.value == 'tts'
+
+  const rawDate = item.date != null ? '' + item.date : ''
+  dateText.value = rawDate != '' ? rawDate : fmtTime(item.createdAt != null ? '' + item.createdAt : '')
+
+  const width = item.width != null ? Number('' + item.width) : 0
+  const height = item.height != null ? Number('' + item.height) : 0
+  pixelText.value = width > 0 && height > 0 ? width + ' × ' + height : ''
+
+  const durationMs = item.durationMs != null ? Number('' + item.durationMs) : 0
+  if (durationMs > 0) {
+    totalSeconds.value = durationMs / 1000
+    totalText.value = fmtDuration(totalSeconds.value)
+  }
+
+  const sizeBytes = item.sizeBytes != null ? Number('' + item.sizeBytes) : 0
+  sizeText.value = fmtSize(sizeBytes)
+  mimeText.value = item.mime != null ? '' + item.mime : ''
+
+  loaded.value = true
+  if (isAudio.value) prepareAudio()
+  if (isVideo.value) autoplayVideo()
+}
+// 按 ID 拉取详情：跳转只带 id，标题 / 地址 / 尺寸 / 是否本人等都由接口返回。
+async function fetchDetail(id: string) {
+  loading.value = true
+  try {
+    const detail = await assetDetailApi(id)
+    if (detail == null) return
+    const meta: any = detail.meta != null ? detail.meta : {}
+    var titleText = ''
+    if (meta.title != null && '' + meta.title != '') titleText = '' + meta.title
+    else if (meta.prompt != null) titleText = '' + meta.prompt
+    setDetailItem(
+      {
+        id: detail.id != null ? '' + detail.id : id,
+        kind: detail.kind != null ? '' + detail.kind : 'image',
+        title: titleText,
+        url: fileUrl(detail.url),
+        cover: fileUrl(detail.thumbUrl),
+        mime: detail.mime != null ? '' + detail.mime : '',
+        createdAt: detail.createdAt != null ? '' + detail.createdAt : '',
+        width: detail.width != null ? Number('' + detail.width) : 0,
+        height: detail.height != null ? Number('' + detail.height) : 0,
+        durationMs: detail.durationMs != null ? Number('' + detail.durationMs) : 0,
+        sizeBytes: detail.sizeBytes != null ? Number('' + detail.sizeBytes) : 0,
+        author: detail.userName != null ? '' + detail.userName : '',
+      },
+      detail.mine == true,
+    )
+    loadDetail()
+  } catch (e) {
+    // 接口失败时保留参数 / 内存里的数据，都没有则展示「内容不存在或已失效」。
+  } finally {
+    loading.value = false
+  }
+}
+function goBack() {
+  backOrHome()
+}
+// 删除本人资产：确认后调用接口，成功清理详情缓存并返回上一页。
+function removeAsset() {
+  if (!mine.value || id.value == '') return
+  uni.showModal({
+    title: translate('删除'),
+    content: translate('确定删除该作品吗？删除后将不再展示。'),
+    confirmText: translate('删除'),
+    cancelText: translate('取消'),
+    success: (res: any) => {
+      if (!res.confirm) return
+      deleteAssetApi(id.value)
+        .then(() => {
+          clearDetailItem()
+          emitAssetChanged()
+          toast(translate('已删除'))
+          setTimeout(() => {
+            uni.navigateBack()
+          }, 300)
+        })
+        .catch((err: any) => {
+          toast(err != null && err.message != null ? '' + err.message : translate('删除失败，请稍后重试'))
+        })
+    },
+  })
+}
+// 举报当前作品 / 资产内容。
+function reportAsset() {
+  var detail = '标题：' + title.value + '；类型：' + kindName.value + '；ID：' + id.value
+  if (content.value != '') detail = detail + '；内容：' + content.value
+  if (url.value != '') detail = detail + '；链接：' + url.value
+  reportContent(mine.value ? '资产' : '作品', detail)
+}
+
+// 小程序转发 / 朋友圈分享
+// 资产详情依赖本地会话数据，直接分享详情会空白，这里导向对应 AI 应用页。
+onShareAppMessage(() => ({
+  title: title.value != '' ? title.value : '崇胜AIGC',
+  path: '/pages/apps/detail?code=' + shareAppCode(),
+}))
+onShareTimeline(() => ({
+  title: title.value != '' ? title.value : '崇胜AIGC',
+  query: 'code=' + shareAppCode(),
+}))
+
+onLoad((options?: any) => {
+  enableShareMenu()
+  // 小程序 web-view 跳到原生页（或刷新）时没有内存里的详情数据：
+  // 新链接只带 id，详情走接口；旧链接带回完整参数时直接用参数还原。
+  const assetID: string = options != null ? paramText(options.id) : ''
+  if (assetID == '') {
+    if (getDetailItem() == null && options != null) {
+      const queryUrl: string = paramText(options.url)
+      if (queryUrl != '') {
+        setDetailItem(
+          {
+            id: paramText(options.id),
+            kind: paramText(options.kind) != '' ? paramText(options.kind) : 'image',
+            title: paramText(options.title),
+            url: queryUrl,
+            cover: paramText(options.cover),
+            mime: paramText(options.mime),
+            createdAt: paramText(options.createdAt),
+            width: 0,
+            height: 0,
+            durationMs: 0,
+            sizeBytes: 0,
+          },
+          paramText(options.mine) != '0',
+        )
+      }
+    }
+    loadDetail()
+    return
+  }
+  // 带了资产 ID 时以接口为准：模块级缓存会跨次打开保留（小程序原生页栈复用同一份 JS 运行环境），
+  // 直接复用会一直显示第一次进入的内容，这里只用 ID 相同的缓存做首屏数据。
+  const cached: any = getDetailItem()
+  const cachedID: string = cached != null && cached.id != null ? '' + cached.id : ''
+  if (cachedID != assetID) {
+    clearDetailItem()
+    loaded.value = false
+  }
+  loadDetail()
+  fetchDetail(assetID)
+})
+
+onUnload(() => {
+  if (detailAudio != null) {
+    detailAudio.destroy()
+    detailAudio = null
+  }
+})
 </script>
 
 <style>
@@ -612,7 +604,6 @@ export default {
 
 .media-image {
   width: 100%;
-  display: block;
 }
 
 .media-video {
@@ -866,5 +857,10 @@ export default {
 .empty-btn-text {
   font-size: 28rpx;
   color: #ffffff;
+}
+
+.cs-icon {
+  font-family: 'cs-icons';
+  font-weight: normal;
 }
 </style>

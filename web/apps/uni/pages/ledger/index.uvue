@@ -38,156 +38,148 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { ledger as fetchLedger, wallet as fetchWallet } from '../../utils/api.uts'
 import { getToken } from '../../utils/storage.uts'
 import { fmtTime, money as fmtMoney, toast } from '../../utils/util.uts'
 import { withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 
-export default {
-  data() {
-    return {
-      page: 1,
-      pageSize: 20,
-      total: 0,
-      hasMore: false,
-      loading: false,
-      list: [] as any[],
-      wallet: null as any,
-    }
-  },
-  onLoad() {
-    if (getToken() == '') {
-      toast(translate('请先登录'))
-      uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/ledger/index') })
-      return
-    }
-    this.loadWallet()
-    this.load(true)
-  },
-  async onPullDownRefresh() {
-    try {
-      await this.loadWallet()
-      await this.load(true)
-    } finally {
-      uni.stopPullDownRefresh()
-    }
-  },
-  onReachBottom() {
-    if (!this.hasMore || this.loading) return
-    this.load(false)
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    balanceText(): string {
-      if (this.wallet == null) return '0.00'
-      return fmtMoney(this.wallet.balance)
-    },
-    totalRechargeText(): string {
-      if (this.wallet == null) return '0.00'
-      return fmtMoney(this.wallet.totalRecharge)
-    },
-    totalSpendText(): string {
-      if (this.wallet == null) return '0.00'
-      return fmtMoney(this.wallet.totalSpend)
-    },
-    async loadWallet() {
-      try {
-        this.wallet = await fetchWallet()
-      } catch (e) {
-        this.wallet = null
-      }
-    },
-    async load(reset: boolean) {
-      if (reset) {
-        this.page = 1
-        this.list = []
-      }
-      this.loading = true
-      try {
-        const res = await fetchLedger(this.page, this.pageSize)
-        const source: any[] = res != null && res.list != null ? res.list : []
-        const mapped: any[] = []
-        for (var i = 0; i < source.length; i++) {
-          const item = source[i]
-          const type = item.type != null ? '' + item.type : ''
-          const capability = item.capability != null ? '' + item.capability : ''
-          const amount = parseFloat('' + item.amount)
-          const positive = isNaN(amount) ? true : amount >= 0
-          const remark = item.remark != null ? '' + item.remark : ''
-          const typeText = this.typeLabel(type)
-          // 小额消费（按 token/字计费）保留 4 位小数，避免显示成 0.00。
-          const absAmount = isNaN(amount) ? 0 : Math.abs(amount)
-          const amountText = (positive ? '+' : '-') + (absAmount > 0 && absAmount < 0.01 ? absAmount.toFixed(4) : absAmount.toFixed(2))
-          mapped.push({
-            id: '' + item.id,
-            title: this.label(capability, type),
-            remarkText: remark,
-            typeLabel: typeText != '' ? typeText : (type == '' ? translate('账户变动') : type),
-            time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
-            amountText: amountText,
-            positive: positive,
-            balanceText: fmtMoney(item.balanceAfter),
-          })
-        }
-        this.list = reset ? mapped : this.list.concat(mapped)
-        this.total = res != null && res.total != null ? res.total : this.list.length
-        this.hasMore = this.list.length < this.total
-        if (this.hasMore) this.page = this.page + 1
-      } catch (e) {
-        if (reset) this.list = []
-        this.hasMore = false
-        toast((e as Error).message)
-      } finally {
-        this.loading = false
-      }
-    },
-    loadMore() {
-      if (!this.hasMore || this.loading) return
-      this.load(false)
-    },
-    label(capability: string, type: string): string {
-      const cap = this.capabilityLabel(capability)
-      if (cap != '') return cap
-      const typeText = this.typeLabel(type)
-      if (typeText != '') return typeText
-      return type == '' ? translate('账户变动') : type
-    },
-    capabilityLabel(capability: string): string {
-      if (capability == 'chat') return translate('AI 对话')
-      if (capability == 'image') return translate('AI 绘画')
-      if (capability == 'video') return translate('AI 视频')
-      if (capability == 'music') return translate('AI 音乐')
-      if (capability == 'speech' || capability == 'tts') return translate('语音合成')
-      if (capability == 'asr') return translate('语音识别')
-      if (capability == 'membership') return translate('会员开通')
-      if (capability == 'recharge') return translate('积分充值')
-      return ''
-    },
-    typeLabel(type: string): string {
-      if (type == 'recharge') return translate('充值')
-      if (type == 'consume') return translate('消费')
-      if (type == 'refund') return translate('退款')
-      if (type == 'grant') return translate('赠送')
-      if (type == 'adjust') return translate('调整')
-      if (type == 'subscription') return translate('会员开通')
-      return ''
-    },
-  },
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+const hasMore = ref(false)
+const loading = ref(false)
+const list = ref<any[]>([])
+const wallet = ref<any>(null)
+
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+function balanceText(): string {
+  if (wallet.value == null) return '0.00'
+  return fmtMoney(wallet.value.balance)
+}
+function totalRechargeText(): string {
+  if (wallet.value == null) return '0.00'
+  return fmtMoney(wallet.value.totalRecharge)
+}
+function totalSpendText(): string {
+  if (wallet.value == null) return '0.00'
+  return fmtMoney(wallet.value.totalSpend)
+}
+async function loadWallet() {
+  try {
+    wallet.value = await fetchWallet()
+  } catch (e) {
+    wallet.value = null
+  }
+}
+function capabilityLabel(capability: string): string {
+  if (capability == 'chat') return translate('AI 对话')
+  if (capability == 'image') return translate('AI 绘画')
+  if (capability == 'video') return translate('AI 视频')
+  if (capability == 'music') return translate('AI 音乐')
+  if (capability == 'speech' || capability == 'tts') return translate('语音合成')
+  if (capability == 'asr') return translate('语音识别')
+  if (capability == 'membership') return translate('会员开通')
+  if (capability == 'recharge') return translate('积分充值')
+  return ''
+}
+function typeLabel(type: string): string {
+  if (type == 'recharge') return translate('充值')
+  if (type == 'consume') return translate('消费')
+  if (type == 'refund') return translate('退款')
+  if (type == 'grant') return translate('赠送')
+  if (type == 'adjust') return translate('调整')
+  if (type == 'subscription') return translate('会员开通')
+  return ''
+}
+function label(capability: string, type: string): string {
+  const cap = capabilityLabel(capability)
+  if (cap != '') return cap
+  const typeText = typeLabel(type)
+  if (typeText != '') return typeText
+  return type == '' ? translate('账户变动') : type
+}
+async function load(reset: boolean) {
+  if (reset) {
+    page.value = 1
+    list.value = []
+  }
+  loading.value = true
+  try {
+    const res = await fetchLedger(page.value, pageSize.value)
+    const source: any[] = res != null && res.list != null ? res.list : []
+    const mapped: any[] = []
+    for (var i = 0; i < source.length; i++) {
+      const item = source[i]
+      const type = item.type != null ? '' + item.type : ''
+      const capability = item.capability != null ? '' + item.capability : ''
+      const amount = parseFloat('' + item.amount)
+      const positive = isNaN(amount) ? true : amount >= 0
+      const remark = item.remark != null ? '' + item.remark : ''
+      const typeText = typeLabel(type)
+      // 小额消费（按 token/字计费）保留 4 位小数，避免显示成 0.00。
+      const absAmount = isNaN(amount) ? 0 : Math.abs(amount)
+      const amountText = (positive ? '+' : '-') + (absAmount > 0 && absAmount < 0.01 ? absAmount.toFixed(4) : absAmount.toFixed(2))
+      mapped.push({
+        id: '' + item.id,
+        title: label(capability, type),
+        remarkText: remark,
+        typeLabel: typeText != '' ? typeText : (type == '' ? translate('账户变动') : type),
+        time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
+        amountText: amountText,
+        positive: positive,
+        balanceText: fmtMoney(item.balanceAfter),
+      })
+    }
+    list.value = reset ? mapped : list.value.concat(mapped)
+    total.value = res != null && res.total != null ? res.total : list.value.length
+    hasMore.value = list.value.length < total.value
+    if (hasMore.value) page.value = page.value + 1
+  } catch (e) {
+    if (reset) list.value = []
+    hasMore.value = false
+    toast((e as Error).message)
+  } finally {
+    loading.value = false
+  }
+}
+function loadMore() {
+  if (!hasMore.value || loading.value) return
+  load(false)
+}
+onLoad(() => {
+  if (getToken() == '') {
+    toast(translate('请先登录'))
+    uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/ledger/index') })
+    return
+  }
+  loadWallet()
+  load(true)
+})
+onPullDownRefresh(async () => {
+  try {
+    await loadWallet()
+    await load(true)
+  } finally {
+    uni.stopPullDownRefresh()
+  }
+})
+onReachBottom(() => {
+  if (!hasMore.value || loading.value) return
+  load(false)
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   padding: 32rpx 32rpx 64rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }

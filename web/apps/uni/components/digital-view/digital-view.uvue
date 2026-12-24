@@ -154,7 +154,7 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { generateDigitalHuman, taskDetail, cancelTask, assets as fetchAssets, aiCatalog } from '../../utils/api.uts'
 import { requireLogin, statusText, toast, fileUrl, fmtTime } from '../../utils/util.uts'
 import { tr as translate } from '../../utils/i18n.uts'
@@ -163,458 +163,449 @@ import { chooseLocalMedia, chooseLocalAudio, toDataUrl } from '../../utils/attac
 import { reportContent, reportDetail } from '../../utils/report.uts'
 import { setDetailItem } from '../../utils/detail.uts'
 
-export default {
-  props: {
-    // 装修应用容器设置的标题 / 副标题，覆盖界面默认文案。
-    title: { type: String, default: '' },
-    subtitle: { type: String, default: '' },
-    // 容器已含「我的作品」时隐藏组件自带的作品区，避免重复。
-    hideWorks: { type: Boolean, default: false },
-    // 装修里配置的作品区标题与展示数量（0 表示使用默认值）。
-    worksTitle: { type: String, default: '' },
-    worksLimit: { type: Number, default: 0 },
-  },
-  data() {
-    return {
-      image: '',
-      prompt: '',
-      audio: '',
-      // 驱动方式：文本驱动 / 音频驱动，仅提交当前选中的一项。
-      driveTab: 'text',
-      // 驱动音频时长（秒），用于按秒匹配价格与计费。
-      audioDuration: 0,
-      model: '',
-      // 当前选中的模型声明：提供价目与参数定义。
-      modelItem: null as any,
-      paramDefs: [] as any[],
-      mode: 'standard',
-      // 文本驱动合成音色，提交后由后端先合成音频再送数字人接口。
-      voice: 'longanyang',
-      // 试听使用的语音模型（providerKey::model），与后端默认 TTS 路由一致。
-      ttsModelValue: '',
-      voices: [
-        { label: '龙安洋', value: 'longanyang', desc: '通用男声' },
-        { label: '龙老伯', value: 'longlaobo_v3', desc: '老年男声' },
-        { label: '龙老姨', value: 'longlaoyi_v3', desc: '老年女声' },
-      ] as any[],
-      creating: false,
-      task: null as any,
-      resultUrl: '',
-      modes: [
-        { label: '极速', value: 'fast' },
-        { label: '标准', value: 'standard' },
-        { label: '2K 高清', value: '2k' },
-        { label: '4K 超清', value: '4k' },
-      ] as any[],
-      works: [] as any[],
-      worksLoading: false,
-    }
-  },
-  mounted() {
-    // 作品区被隐藏时不再请求作品接口，避免无意义的加载。
-    if (!this.hideWorks) this.loadWorks()
-    // 音色跟随语音合成目录动态加载，避免内置音色过少。
-    this.loadVoices()
-  },
-  methods: {
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    // 读取语音合成目录中默认模型的音色定义，数字人文本驱动复用同一套音色。
-    async loadVoices() {
-      try {
-        const list = await aiCatalog('tts')
-        if (list == null || list.length == 0) return
-        var spec: any = null
-        var specProvider = ''
-        // 第一轮与后端路由保持一致：优先选择标记为默认的语音合成模型。
-        for (var i = 0; i < list.length && spec == null; i++) {
-          const models: any[] = list[i].models != null ? list[i].models : []
-          for (var j = 0; j < models.length; j++) {
-            if (models[j].default == true) {
-              spec = models[j]
-              specProvider = '' + list[i].providerKey
-              break
-            }
-          }
-        }
-        // 目录都没有默认标记时，回退到第一个可用模型。
-        for (var i2 = 0; i2 < list.length && spec == null; i2++) {
-          const fallbackModels: any[] = list[i2].models != null ? list[i2].models : []
-          if (fallbackModels.length > 0) {
-            spec = fallbackModels[0]
-            specProvider = '' + list[i2].providerKey
-          }
-        }
-        if (spec == null || spec.paramDefs == null) return
-        this.ttsModelValue = specProvider + '::' + (spec.key != null ? '' + spec.key : '')
-        var def: any = null
-        for (var k = 0; k < spec.paramDefs.length; k++) {
-          if (spec.paramDefs[k].key == 'voice') def = spec.paramDefs[k]
-        }
-        if (def == null) return
-        const next: any[] = []
-        const items: any[] = def.items != null ? def.items : []
-        for (var m = 0; m < items.length; m++) {
-          next.push({
-            value: '' + items[m].value,
-            label: items[m].label != null ? '' + items[m].label : '' + items[m].value,
-            description: items[m].description != null ? '' + items[m].description : '',
-            age: items[m].age != null ? '' + items[m].age : '',
-            gender: items[m].gender != null ? '' + items[m].gender : '',
-            language: items[m].language != null ? '' + items[m].language : '',
-            tags: items[m].tags != null ? items[m].tags : [],
-          })
-        }
-        const opts: any[] = def.options != null ? def.options : []
-        if (next.length == 0) {
-          for (var n = 0; n < opts.length; n++) next.push({ value: '' + opts[n], label: '' + opts[n], desc: '' })
-        }
-        if (next.length == 0) return
-        this.voices = next
-        var matched = false
-        for (var p = 0; p < next.length; p++) {
-          if (next[p].value == this.voice) matched = true
-        }
-        if (!matched) {
-          const preferred = def.default != null ? '' + def.default : ''
-          var picked = next[0].value
-          for (var q = 0; q < next.length; q++) {
-            if (preferred != '' && next[q].value == preferred) picked = next[q].value
-          }
-          this.voice = picked
-        }
-      } catch (e) {
-      }
-    },
-    // 「更多」跳转我的资产页，用 reLaunch 避免页面栈叠加。
-    openAssets() {
-      uni.reLaunch({ url: '/pages/assets/index' })
-    },
-    // 数字人作品使用独立类型 digital，不再与普通视频混在一起。
-    async loadWorks() {
-      this.worksLoading = true
-      try {
-        const limit = this.worksLimit > 0 ? this.worksLimit : 12
-        const res = await fetchAssets(1, limit, 'digital')
-        const list: any[] = res != null && res.list != null ? res.list : []
-        const mapped: any[] = []
-        for (var i = 0; i < list.length; i++) {
-          const item = list[i]
-          const prompt = item.meta != null && item.meta.prompt != null && '' + item.meta.prompt != '' ? '' + item.meta.prompt : translate('数字人作品')
-          const drive = item.meta != null && '' + item.meta.drive == 'audio' ? translate('音频驱动') : translate('文本驱动')
-          mapped.push({
-            id: '' + item.id,
-            kind: 'digital',
-            kindName: translate('数字人'),
-            url: fileUrl(item.url),
-            title: prompt,
-            meta: drive,
-            time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
-            mine: true,
-          })
-          if (mapped.length >= limit) break
-        }
-        this.works = mapped
-      } catch (e) {
-        this.works = []
-      } finally {
-        this.worksLoading = false
-      }
-    },
-    // 打开作品详情页查看与下载。
-    openWork(item: any) {
-      if (item == null) return
-      setDetailItem(item, true)
-      uni.navigateTo({ url: '/pages/asset-detail/index' })
-    },
-    // 记录模型声明，并按模型参数重建清晰度选项。
-    onModelSelect(item: any) {
-      this.modelItem = item
-      this.paramDefs = item != null && item.paramDefs != null ? item.paramDefs : []
-      this.applyModes()
-    },
-    paramOptions(key: string): string[] {
-      const out: string[] = []
-      for (var i = 0; i < this.paramDefs.length; i++) {
-        const def = this.paramDefs[i]
-        if (def.key != key || def.options == null) continue
-        for (var j = 0; j < def.options.length; j++) {
-          if (def.options[j] != null && '' + def.options[j] != '') out.push('' + def.options[j])
-        }
-        break
-      }
-      return out
-    },
-    modeLabel(value: string): string {
-      const v = ('' + value).toLowerCase()
-      if (v == 'fast') return '极速'
-      if (v == '2k') return '2K 高清'
-      if (v == '4k') return '4K 超清'
-      return '标准'
-    },
-    applyModes() {
-      const options = this.paramOptions('mode')
-      if (options.length == 0) return
-      const next: any[] = []
-      for (var i = 0; i < options.length; i++) {
-        next.push({ label: this.modeLabel(options[i]), value: ('' + options[i]).toLowerCase() })
-      }
-      this.modes = next
-      var ok = false
-      for (var j = 0; j < next.length; j++) {
-        if (next[j].value == this.mode) ok = true
-      }
-      if (!ok && next.length > 0) this.mode = next[0].value
-    },
-    // 当前清晰度/音频时长对应的价格参数，与后台组合价配置一致。
-    priceParams(): any {
-      return {
-        mode: digitalModeVariant(this.mode),
-        duration: this.audioDuration > 0 ? '' + this.audioDuration : '',
-      }
-    },
-    selectedPrice(): any {
-      return matchModelPrice(this.modelItem, this.priceParams())
-    },
-    priceLabel(): string {
-      return priceText(this.selectedPrice(), this.modelItem)
-    },
-    inputPriceLabel(): string {
-      return inputPriceText(this.selectedPrice())
-    },
-    clearImage() {
-      this.image = ''
-    },
-    clearAudio() {
-      this.audio = ''
-      this.audioDuration = 0
-    },
-    // 形象图片：H5 走文件选择，小程序/App 从相册选择后转 data URL。
-    pickImage() {
-      const self: any = this
-      // #ifdef H5
-      const input = document.createElement('input')
-      input.type = 'file'
-      input.accept = 'image/*'
-      input.onchange = function (e: any) {
-        const target: any = e.target
-        const file = target.files != null && target.files.length > 0 ? target.files[0] : null
-        if (file == null) return
-        const reader = new FileReader()
-        reader.onload = function () {
-          self.image = '' + (reader.result != null ? reader.result : '')
-        }
-        reader.onerror = function () {
-          toast(translate('图片读取失败'))
-        }
-        reader.readAsDataURL(file)
-      }
-      input.click()
-      // #endif
-      // #ifndef H5
-      chooseLocalMedia('image', 1, function (files: any[]) {
-        if (files.length == 0) return
-        toDataUrl(files[0].path, files[0].name, 'image').then((url: string) => {
-          self.image = url
-        }).catch(function () {
-          toast(translate('图片读取失败'))
-        })
-      })
-      // #endif
-    },
-    // 驱动音频：H5 文件选择并读取时长，小程序/App 走聊天记录/文件选择。
-    pickAudio() {
-      // 选择音频时自动切到音频驱动页签，避免上传后看不到已选文件。
-      this.driveTab = 'audio'
-      const self: any = this
-      // #ifdef H5
-      const input = document.createElement('input')
-      input.type = 'file'
-      input.accept = 'audio/*'
-      input.onchange = function (e: any) {
-        const target: any = e.target
-        const file = target.files != null && target.files.length > 0 ? target.files[0] : null
-        if (file == null) return
-        const reader = new FileReader()
-        reader.onload = function () {
-          const data = '' + (reader.result != null ? reader.result : '')
-          self.audio = data
-          self.audioDuration = 0
-          const el = document.createElement('audio')
-          el.preload = 'metadata'
-          el.onloadedmetadata = function () {
-            self.audioDuration = el.duration > 0 ? Math.round(el.duration) : 0
-          }
-          el.src = data
-        }
-        reader.onerror = function () {
-          toast(translate('文件读取失败'))
-        }
-        reader.readAsDataURL(file)
-      }
-      input.click()
-      // #endif
-      // #ifndef H5
-      chooseLocalAudio(1, function (files: any[]) {
-        if (files.length == 0) return
-        const file = files[0]
-        toDataUrl(file.path, file.name, 'audio').then((url: string) => {
-          self.audio = url
-          self.probeAudioDuration(file.path)
-        }).catch(function () {
-          toast(translate('文件读取失败'))
-        })
-      })
-      // #endif
-    },
-    // 端内没有音频元数据接口，用 innerAudioContext 读取时长，超时按 0 处理。
-    probeAudioDuration(path: string) {
-      const self: any = this
-      const ctx = uni.createInnerAudioContext()
-      var settled = false
-      const finish = function (seconds: number) {
-        if (settled) return
-        settled = true
-        try { ctx.stop() } catch (e) {}
-        try { ctx.destroy() } catch (e) {}
-        self.audioDuration = seconds > 0 ? Math.round(seconds) : 0
-      }
-      ctx.onCanplay(function () {
-        const value = ctx.duration
-        finish(value != null && value > 0 ? Number('' + value) : 0)
-      })
-      ctx.onError(function () {
-        finish(0)
-      })
-      try {
-        ctx.src = path
-      } catch (e) {
-        finish(0)
-      }
-      setTimeout(function () {
-        finish(0)
-      }, 4000)
-    },
-    canSubmit(): boolean {
-      if (this.creating) return false
-      if (this.image.trim() == '') return false
-      if (this.driveTab == 'audio') return this.audio.trim() != ''
-      return this.prompt.trim() != ''
-    },
-    statusLabel(value: string): string {
-      return translate(statusText(value))
-    },
-    taskShortId(): string {
-      if (this.task == null || this.task.id == null) return ''
-      const id = '' + this.task.id
-      return id.length > 6 ? id.substring(id.length - 6) : id
-    },
-    barStyle(): any {
-      var progress = 0
-      if (this.task != null && this.task.progress != null) progress = this.task.progress
-      if (progress < 0) progress = 0
-      if (progress > 100) progress = 100
-      return { width: progress + '%' }
-    },
-    copyResult() {
-      if (this.resultUrl == '') return
-      uni.setClipboardData({ data: this.resultUrl })
-      toast(translate('链接已复制'))
-    },
-    // 举报本次生成的数字人视频。
-    reportResult() {
-      const urls: string[] = []
-      if (this.resultUrl != '') urls.push(this.resultUrl)
-      reportContent('AI数字人', reportDetail(this.prompt, urls))
-    },
-    async submit() {
-      if (this.creating) return
-      if (this.image.trim() == '') {
-        toast(translate('请上传形象图片'))
-        return
-      }
-      if (this.driveTab == 'audio') {
-        if (this.audio.trim() == '') {
-          toast(translate('请上传驱动音频'))
-          return
-        }
-      } else if (this.prompt.trim() == '') {
-        toast(translate('请填写驱动文本'))
-        return
-      }
-      if (!requireLogin('/pages/apps/detail?code=digital-human')) return
-      this.creating = true
-      this.task = null
-      this.resultUrl = ''
-      try {
-        const payload: any = {
-          image: this.image.trim(),
-          mode: this.mode,
-          scene: 'site.digital-human',
-          requestId: 'site-dh-' + Date.now(),
-        }
-        if (this.audioDuration > 0) payload.duration = this.audioDuration
-        // 模型选择值 providerKey::model 拆成后端入参。
-        const parts = this.model.split('::')
-        if (parts.length > 1) {
-          payload.providerKey = parts[0]
-          payload.model = parts[1]
-        }
-        // 只提交当前驱动方式对应的入参，避免隐藏的另一种方式干扰生成。
-        if (this.driveTab == 'audio') {
-          payload.audio = this.audio.trim()
-        } else if (this.prompt.trim() != '') {
-          payload.prompt = this.prompt.trim()
-          payload.voice = this.voice
-        }
-        const created = await generateDigitalHuman(payload)
-        if (created == null || created.id == null) {
-          toast(translate('任务创建失败，请重试'))
-          return
-        }
-        this.task = created
-        await this.poll('' + created.id)
-      } catch (err) {
-        toast((err as Error).message)
-      } finally {
-        this.creating = false
-      }
-    },
-    async poll(id: string) {
-      for (var i = 0; i < 90; i++) {
-        const current = await taskDetail(id)
-        this.task = current
-        if (current.status === 'succeeded' || current.status === 'failed' || current.status === 'canceled') {
-          if (current.status === 'succeeded') {
-            const list: any[] = current.assets != null ? current.assets : []
-            if (list.length > 0 && list[0].url != null) this.resultUrl = fileUrl(list[0].url)
-            toast(translate('数字人视频已生成'))
-          } else if (current.status === 'failed') {
-            toast(current.errorMsg != null ? '' + current.errorMsg : translate('生成失败'))
-          }
-          return
-        }
-        await new Promise<any>((resolve) => setTimeout(resolve, 2000))
-      }
-    },
-    async cancel() {
-      if (this.task == null) return
-      try {
-        this.task = await cancelTask(this.task.id)
-        toast(translate('任务已取消'))
-      } catch (err) {
-        toast((err as Error).message)
-      }
-    },
-  },
+const props = defineProps({
+  // 装修应用容器设置的标题 / 副标题，覆盖界面默认文案。
+  title: { type: String, default: '' },
+  subtitle: { type: String, default: '' },
+  // 容器已含「我的作品」时隐藏组件自带的作品区，避免重复。
+  hideWorks: { type: Boolean, default: false },
+  // 装修里配置的作品区标题与展示数量（0 表示使用默认值）。
+  worksTitle: { type: String, default: '' },
+  worksLimit: { type: Number, default: 0 },
+})
+
+const image = ref('')
+const prompt = ref('')
+const audio = ref('')
+// 驱动方式：文本驱动 / 音频驱动，仅提交当前选中的一项。
+const driveTab = ref('text')
+// 驱动音频时长（秒），用于按秒匹配价格与计费。
+const audioDuration = ref(0)
+const model = ref('')
+// 当前选中的模型声明：提供价目与参数定义。
+const modelItem = ref(null as any)
+const paramDefs = ref([] as any[])
+const mode = ref('standard')
+// 文本驱动合成音色，提交后由后端先合成音频再送数字人接口。
+const voice = ref('longanyang')
+// 试听使用的语音模型（providerKey::model），与后端默认 TTS 路由一致。
+const ttsModelValue = ref('')
+const voices = ref([
+  { label: '龙安洋', value: 'longanyang', desc: '通用男声' },
+  { label: '龙老伯', value: 'longlaobo_v3', desc: '老年男声' },
+  { label: '龙老姨', value: 'longlaoyi_v3', desc: '老年女声' },
+] as any[])
+const creating = ref(false)
+const task = ref(null as any)
+const resultUrl = ref('')
+const modes = ref([
+  { label: '极速', value: 'fast' },
+  { label: '标准', value: 'standard' },
+  { label: '2K 高清', value: '2k' },
+  { label: '4K 超清', value: '4k' },
+] as any[])
+const works = ref([] as any[])
+const worksLoading = ref(false)
+
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
 }
+// 读取语音合成目录中默认模型的音色定义，数字人文本驱动复用同一套音色。
+async function loadVoices() {
+  try {
+    const list = await aiCatalog('tts')
+    if (list == null || list.length == 0) return
+    var spec: any = null
+    var specProvider = ''
+    // 第一轮与后端路由保持一致：优先选择标记为默认的语音合成模型。
+    for (var i = 0; i < list.length && spec == null; i++) {
+      const models: any[] = list[i].models != null ? list[i].models : []
+      for (var j = 0; j < models.length; j++) {
+        if (models[j].default == true) {
+          spec = models[j]
+          specProvider = '' + list[i].providerKey
+          break
+        }
+      }
+    }
+    // 目录都没有默认标记时，回退到第一个可用模型。
+    for (var i2 = 0; i2 < list.length && spec == null; i2++) {
+      const fallbackModels: any[] = list[i2].models != null ? list[i2].models : []
+      if (fallbackModels.length > 0) {
+        spec = fallbackModels[0]
+        specProvider = '' + list[i2].providerKey
+      }
+    }
+    if (spec == null || spec.paramDefs == null) return
+    ttsModelValue.value = specProvider + '::' + (spec.key != null ? '' + spec.key : '')
+    var def: any = null
+    for (var k = 0; k < spec.paramDefs.length; k++) {
+      if (spec.paramDefs[k].key == 'voice') def = spec.paramDefs[k]
+    }
+    if (def == null) return
+    const next: any[] = []
+    const items: any[] = def.items != null ? def.items : []
+    for (var m = 0; m < items.length; m++) {
+      next.push({
+        value: '' + items[m].value,
+        label: items[m].label != null ? '' + items[m].label : '' + items[m].value,
+        description: items[m].description != null ? '' + items[m].description : '',
+        age: items[m].age != null ? '' + items[m].age : '',
+        gender: items[m].gender != null ? '' + items[m].gender : '',
+        language: items[m].language != null ? '' + items[m].language : '',
+        tags: items[m].tags != null ? items[m].tags : [],
+      })
+    }
+    const opts: any[] = def.options != null ? def.options : []
+    if (next.length == 0) {
+      for (var n = 0; n < opts.length; n++) next.push({ value: '' + opts[n], label: '' + opts[n], desc: '' })
+    }
+    if (next.length == 0) return
+    voices.value = next
+    var matched = false
+    for (var p = 0; p < next.length; p++) {
+      if (next[p].value == voice.value) matched = true
+    }
+    if (!matched) {
+      const preferred = def.default != null ? '' + def.default : ''
+      var picked = next[0].value
+      for (var q = 0; q < next.length; q++) {
+        if (preferred != '' && next[q].value == preferred) picked = next[q].value
+      }
+      voice.value = picked
+    }
+  } catch (e) {
+  }
+}
+// 「更多」跳转我的资产页，用 reLaunch 避免页面栈叠加。
+function openAssets() {
+  uni.reLaunch({ url: '/pages/assets/index' })
+}
+// 数字人作品使用独立类型 digital，不再与普通视频混在一起。
+async function loadWorks() {
+  worksLoading.value = true
+  try {
+    const limit = props.worksLimit > 0 ? props.worksLimit : 12
+    const res = await fetchAssets(1, limit, 'digital')
+    const list: any[] = res != null && res.list != null ? res.list : []
+    const mapped: any[] = []
+    for (var i = 0; i < list.length; i++) {
+      const item = list[i]
+      const prompt = item.meta != null && item.meta.prompt != null && '' + item.meta.prompt != '' ? '' + item.meta.prompt : translate('数字人作品')
+      const drive = item.meta != null && '' + item.meta.drive == 'audio' ? translate('音频驱动') : translate('文本驱动')
+      mapped.push({
+        id: '' + item.id,
+        kind: 'digital',
+        kindName: translate('数字人'),
+        url: fileUrl(item.url),
+        title: prompt,
+        meta: drive,
+        time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
+        mine: true,
+      })
+      if (mapped.length >= limit) break
+    }
+    works.value = mapped
+  } catch (e) {
+    works.value = []
+  } finally {
+    worksLoading.value = false
+  }
+}
+// 打开作品详情页查看与下载。
+function openWork(item: any) {
+  if (item == null) return
+  setDetailItem(item, true)
+  uni.navigateTo({ url: '/pages/asset-detail/index' })
+}
+function paramOptions(key: string): string[] {
+  const out: string[] = []
+  for (var i = 0; i < paramDefs.value.length; i++) {
+    const def = paramDefs.value[i]
+    if (def.key != key || def.options == null) continue
+    for (var j = 0; j < def.options.length; j++) {
+      if (def.options[j] != null && '' + def.options[j] != '') out.push('' + def.options[j])
+    }
+    break
+  }
+  return out
+}
+function modeLabel(value: string): string {
+  const v = ('' + value).toLowerCase()
+  if (v == 'fast') return '极速'
+  if (v == '2k') return '2K 高清'
+  if (v == '4k') return '4K 超清'
+  return '标准'
+}
+function applyModes() {
+  const options = paramOptions('mode')
+  if (options.length == 0) return
+  const next: any[] = []
+  for (var i = 0; i < options.length; i++) {
+    next.push({ label: modeLabel(options[i]), value: ('' + options[i]).toLowerCase() })
+  }
+  modes.value = next
+  var ok = false
+  for (var j = 0; j < next.length; j++) {
+    if (next[j].value == mode.value) ok = true
+  }
+  if (!ok && next.length > 0) mode.value = next[0].value
+}
+// 记录模型声明，并按模型参数重建清晰度选项。
+function onModelSelect(item: any) {
+  modelItem.value = item
+  paramDefs.value = item != null && item.paramDefs != null ? item.paramDefs : []
+  applyModes()
+}
+// 当前清晰度/音频时长对应的价格参数，与后台组合价配置一致。
+function priceParams(): any {
+  return {
+    mode: digitalModeVariant(mode.value),
+    duration: audioDuration.value > 0 ? '' + audioDuration.value : '',
+  }
+}
+function selectedPrice(): any {
+  return matchModelPrice(modelItem.value, priceParams())
+}
+function priceLabel(): string {
+  return priceText(selectedPrice(), modelItem.value)
+}
+function inputPriceLabel(): string {
+  return inputPriceText(selectedPrice())
+}
+function clearImage() {
+  image.value = ''
+}
+function clearAudio() {
+  audio.value = ''
+  audioDuration.value = 0
+}
+// 端内没有音频元数据接口，用 innerAudioContext 读取时长，超时按 0 处理。
+function probeAudioDuration(path: string) {
+  const ctx = uni.createInnerAudioContext()
+  var settled = false
+  const finish = function (seconds: number) {
+    if (settled) return
+    settled = true
+    try { ctx.stop() } catch (e) {}
+    try { ctx.destroy() } catch (e) {}
+    audioDuration.value = seconds > 0 ? Math.round(seconds) : 0
+  }
+  ctx.onCanplay(function () {
+    const value = ctx.duration
+    finish(value != null && value > 0 ? Number('' + value) : 0)
+  })
+  ctx.onError(function () {
+    finish(0)
+  })
+  try {
+    ctx.src = path
+  } catch (e) {
+    finish(0)
+  }
+  setTimeout(function () {
+    finish(0)
+  }, 4000)
+}
+// 形象图片：H5 走文件选择，小程序/App 从相册选择后转 data URL。
+function pickImage() {
+  // #ifdef H5
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = 'image/*'
+  input.onchange = function (e: any) {
+    const target: any = e.target
+    const file = target.files != null && target.files.length > 0 ? target.files[0] : null
+    if (file == null) return
+    const reader = new FileReader()
+    reader.onload = function () {
+      image.value = '' + (reader.result != null ? reader.result : '')
+    }
+    reader.onerror = function () {
+      toast(translate('图片读取失败'))
+    }
+    reader.readAsDataURL(file)
+  }
+  input.click()
+  // #endif
+  // #ifndef H5
+  chooseLocalMedia('image', 1, function (files: any[]) {
+    if (files.length == 0) return
+    toDataUrl(files[0].path, files[0].name, 'image').then((url: string) => {
+      image.value = url
+    }).catch(function () {
+      toast(translate('图片读取失败'))
+    })
+  })
+  // #endif
+}
+// 驱动音频：H5 文件选择并读取时长，小程序/App 走聊天记录/文件选择。
+function pickAudio() {
+  // 选择音频时自动切到音频驱动页签，避免上传后看不到已选文件。
+  driveTab.value = 'audio'
+  // #ifdef H5
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = 'audio/*'
+  input.onchange = function (e: any) {
+    const target: any = e.target
+    const file = target.files != null && target.files.length > 0 ? target.files[0] : null
+    if (file == null) return
+    const reader = new FileReader()
+    reader.onload = function () {
+      const data = '' + (reader.result != null ? reader.result : '')
+      audio.value = data
+      audioDuration.value = 0
+      const el = document.createElement('audio')
+      el.preload = 'metadata'
+      el.onloadedmetadata = function () {
+        audioDuration.value = el.duration > 0 ? Math.round(el.duration) : 0
+      }
+      el.src = data
+    }
+    reader.onerror = function () {
+      toast(translate('文件读取失败'))
+    }
+    reader.readAsDataURL(file)
+  }
+  input.click()
+  // #endif
+  // #ifndef H5
+  chooseLocalAudio(1, function (files: any[]) {
+    if (files.length == 0) return
+    const file = files[0]
+    toDataUrl(file.path, file.name, 'audio').then((url: string) => {
+      audio.value = url
+      probeAudioDuration(file.path)
+    }).catch(function () {
+      toast(translate('文件读取失败'))
+    })
+  })
+  // #endif
+}
+function canSubmit(): boolean {
+  if (creating.value) return false
+  if (image.value.trim() == '') return false
+  if (driveTab.value == 'audio') return audio.value.trim() != ''
+  return prompt.value.trim() != ''
+}
+function statusLabel(value: string): string {
+  return translate(statusText(value))
+}
+function taskShortId(): string {
+  if (task.value == null || task.value.id == null) return ''
+  const id = '' + task.value.id
+  return id.length > 6 ? id.substring(id.length - 6) : id
+}
+function barStyle(): any {
+  var progress = 0
+  if (task.value != null && task.value.progress != null) progress = task.value.progress
+  if (progress < 0) progress = 0
+  if (progress > 100) progress = 100
+  return { width: progress + '%' }
+}
+function copyResult() {
+  if (resultUrl.value == '') return
+  uni.setClipboardData({ data: resultUrl.value })
+  toast(translate('链接已复制'))
+}
+// 举报本次生成的数字人视频。
+function reportResult() {
+  const urls: string[] = []
+  if (resultUrl.value != '') urls.push(resultUrl.value)
+  reportContent('AI数字人', reportDetail(prompt.value, urls))
+}
+async function poll(id: string) {
+  for (var i = 0; i < 90; i++) {
+    const current = await taskDetail(id)
+    task.value = current
+    if (current.status === 'succeeded' || current.status === 'failed' || current.status === 'canceled') {
+      if (current.status === 'succeeded') {
+        const list: any[] = current.assets != null ? current.assets : []
+        if (list.length > 0 && list[0].url != null) resultUrl.value = fileUrl(list[0].url)
+        toast(translate('数字人视频已生成'))
+      } else if (current.status === 'failed') {
+        toast(current.errorMsg != null ? '' + current.errorMsg : translate('生成失败'))
+      }
+      return
+    }
+    await new Promise<any>((resolve) => setTimeout(resolve, 2000))
+  }
+}
+async function submit() {
+  if (creating.value) return
+  if (image.value.trim() == '') {
+    toast(translate('请上传形象图片'))
+    return
+  }
+  if (driveTab.value == 'audio') {
+    if (audio.value.trim() == '') {
+      toast(translate('请上传驱动音频'))
+      return
+    }
+  } else if (prompt.value.trim() == '') {
+    toast(translate('请填写驱动文本'))
+    return
+  }
+  if (!requireLogin('/pages/apps/detail?code=digital-human')) return
+  creating.value = true
+  task.value = null
+  resultUrl.value = ''
+  try {
+    const payload: any = {
+      image: image.value.trim(),
+      mode: mode.value,
+      scene: 'site.digital-human',
+      requestId: 'site-dh-' + Date.now(),
+    }
+    if (audioDuration.value > 0) payload.duration = audioDuration.value
+    // 模型选择值 providerKey::model 拆成后端入参。
+    const parts = model.value.split('::')
+    if (parts.length > 1) {
+      payload.providerKey = parts[0]
+      payload.model = parts[1]
+    }
+    // 只提交当前驱动方式对应的入参，避免隐藏的另一种方式干扰生成。
+    if (driveTab.value == 'audio') {
+      payload.audio = audio.value.trim()
+    } else if (prompt.value.trim() != '') {
+      payload.prompt = prompt.value.trim()
+      payload.voice = voice.value
+    }
+    const created = await generateDigitalHuman(payload)
+    if (created == null || created.id == null) {
+      toast(translate('任务创建失败，请重试'))
+      return
+    }
+    task.value = created
+    await poll('' + created.id)
+  } catch (err) {
+    toast((err as Error).message)
+  } finally {
+    creating.value = false
+  }
+}
+async function cancel() {
+  if (task.value == null) return
+  try {
+    task.value = await cancelTask(task.value.id)
+    toast(translate('任务已取消'))
+  } catch (err) {
+    toast((err as Error).message)
+  }
+}
+
+onMounted(() => {
+  // 作品区被隐藏时不再请求作品接口，避免无意义的加载。
+  if (!props.hideWorks) loadWorks()
+  // 音色跟随语音合成目录动态加载，避免内置音色过少。
+  loadVoices()
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   /* 页面留白由应用容器统一绘制，避免与外层容器叠加。 */
   background-color: var(--cs-bg, #f6f8fc);
 }
@@ -1056,9 +1047,6 @@ export default {
   font-size: 24rpx;
   overflow: hidden;
   text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .work-meta {

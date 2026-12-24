@@ -63,102 +63,92 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { fetchSite } from '../../utils/api.uts'
 import { go } from '../../utils/util.uts'
 import { withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 
-export default {
-  data() {
-    return {
-      keyword: '',
-      openKey: '',
-      // FAQ 加载状态：加载完成前展示加载中，避免闪现空态。
-      loading: false,
-      faqs: [] as any[],
-      filtered: [] as any[],
-    }
-  },
-  watch: {
-    keyword() {
-      this.applySearch()
-    },
-  },
-  onLoad() {
-    this.load()
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    async load() {
-      this.loading = true
-      try {
-        const site = await fetchSite()
-        const source: any[] = site != null && site.faqs != null ? site.faqs : []
-        const mapped: any[] = []
-        for (var i = 0; i < source.length; i++) {
-          const item = source[i]
-          const question = item.question != null ? '' + item.question : translate('问题')
-          const answer = item.answer != null ? '' + item.answer : ''
-          mapped.push({
-            key: '' + i,
-            question: question,
-            answer: answer,
-            answerLines: this.splitLines(answer),
-            searchText: (question + ' ' + answer).toLowerCase(),
-          })
-        }
-        this.faqs = mapped
-        if (mapped.length > 0) this.openKey = mapped[0].key
-      } catch (e) {
-        this.faqs = []
-      }
-      this.loading = false
-      this.applySearch()
-    },
-    // 内容按换行拆行渲染（uvue 不支持 v-html / 多行文本）。
-    splitLines(text: string): string[] {
-      if (text == '' || text.trim() == '') return [translate('暂无说明')] as string[]
-      const parts = text.split('\n')
-      const result: string[] = []
-      for (var i = 0; i < parts.length; i++) {
-        if (parts[i].trim() != '') result.push(parts[i])
-      }
-      if (result.length == 0) result.push(translate('暂无说明'))
-      return result
-    },
-    applySearch() {
-      const keyword = this.keyword.trim().toLowerCase()
-      if (keyword == '') {
-        this.filtered = this.faqs
-        return
-      }
-      const result: any[] = []
-      for (var i = 0; i < this.faqs.length; i++) {
-        if (this.faqs[i].searchText.indexOf(keyword) >= 0) result.push(this.faqs[i])
-      }
-      this.filtered = result
-    },
-    toggle(item: any) {
-      this.openKey = this.openKey == item.key ? '' : item.key
-    },
-    goPath(path: string) {
-      go(path)
-    },
-  },
+const keyword = ref('')
+const openKey = ref('')
+// FAQ 加载状态：加载完成前展示加载中，避免闪现空态。
+const loading = ref(false)
+const faqs = ref<any[]>([])
+const filtered = ref<any[]>([])
+
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+// 内容按换行拆行渲染（uvue 不支持 v-html / 多行文本）。
+function splitLines(text: string): string[] {
+  if (text == '' || text.trim() == '') return [translate('暂无说明')] as string[]
+  const parts = text.split('\n')
+  const result: string[] = []
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i].trim() != '') result.push(parts[i])
+  }
+  if (result.length == 0) result.push(translate('暂无说明'))
+  return result
+}
+function applySearch() {
+  const keywordText = keyword.value.trim().toLowerCase()
+  if (keywordText == '') {
+    filtered.value = faqs.value
+    return
+  }
+  const result: any[] = []
+  for (var i = 0; i < faqs.value.length; i++) {
+    if (faqs.value[i].searchText.indexOf(keywordText) >= 0) result.push(faqs.value[i])
+  }
+  filtered.value = result
+}
+function toggle(item: any) {
+  openKey.value = openKey.value == item.key ? '' : item.key
+}
+function goPath(path: string) {
+  go(path)
+}
+async function load() {
+  loading.value = true
+  try {
+    const site = await fetchSite()
+    const source: any[] = site != null && site.faqs != null ? site.faqs : []
+    const mapped: any[] = []
+    for (var i = 0; i < source.length; i++) {
+      const item = source[i]
+      const question = item.question != null ? '' + item.question : translate('问题')
+      const answer = item.answer != null ? '' + item.answer : ''
+      mapped.push({
+        key: '' + i,
+        question: question,
+        answer: answer,
+        answerLines: splitLines(answer),
+        searchText: (question + ' ' + answer).toLowerCase(),
+      })
+    }
+    faqs.value = mapped
+    if (mapped.length > 0) openKey.value = mapped[0].key
+  } catch (e) {
+    faqs.value = []
+  }
+  loading.value = false
+  applySearch()
+}
+watch(keyword, () => {
+  applySearch()
+})
+onLoad(() => {
+  load()
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   padding: 32rpx 32rpx 64rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }

@@ -9,14 +9,6 @@
 // 小程序原生组件实例自带 createSelectorQuery，优先使用；其余平台回退到 uni 的查询。
 function createQuery(ctx: any): any {
   if (ctx == null) return uni.createSelectorQuery()
-  const scope: any = ctx.$scope
-  if (scope != null) {
-    try {
-      if (scope.createSelectorQuery != null) return scope.createSelectorQuery()
-    } catch (e) {
-      // 实例不支持时使用 uni 的查询
-    }
-  }
   return uni.createSelectorQuery().in(ctx)
 }
 

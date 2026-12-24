@@ -55,143 +55,135 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { feedbacks, createFeedback } from '../../utils/api.uts'
 import { getToken } from '../../utils/storage.uts'
 import { fmtTime, toast } from '../../utils/util.uts'
 import { withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 
-export default {
-  data() {
-    return {
-      content: '',
-      contact: '',
-      page: '',
-      submitting: false,
-      // 列表加载状态：加载完成前不展示空态。
-      loading: false,
-      list: [] as any[],
-    }
-  },
-  onLoad(options: any) {
-    if (options != null && options.page != null && '' + options.page != '') {
-      this.page = decodeURIComponent('' + options.page)
-    }
-    if (getToken() != '') this.load()
-  },
-  // 手机端下拉刷新：重新拉取反馈记录。
-  async onPullDownRefresh() {
-    try {
-      if (getToken() != '') await this.load()
-    } finally {
-      uni.stopPullDownRefresh()
-    }
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    async load() {
-      if (getToken() == '') return
-      this.loading = true
-      try {
-        const data = await feedbacks()
-        const source: any[] = Array.isArray(data) ? data : (data != null && data.list != null ? data.list : [])
-        const mapped: any[] = []
-        for (var i = 0; i < source.length; i++) {
-          const item = source[i]
-          const status = item.status != null ? '' + item.status : ''
-          const content = item.content != null ? '' + item.content : ''
-          const reply = item.reply != null ? '' + item.reply : ''
-          const contact = item.contact != null ? '' + item.contact : ''
-          mapped.push({
-            id: '' + item.id,
-            content: content,
-            lines: this.splitLines(content),
-            page: item.page != null && '' + item.page != '' ? '' + item.page : translate('未标注页面'),
-            contactText: contact != '' ? translate('联系方式：') + contact : '',
-            reply: reply,
-            replyLines: this.splitLines(reply),
-            status: status,
-            statusLabel: this.statusLabel(status),
-            statusClass: this.statusClass(status),
-            time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
-          })
-        }
-        this.list = mapped
-      } catch (e) {
-        this.list = []
-      }
-      this.loading = false
-    },
-    // 正文按换行拆行渲染（uvue 不支持 v-html / 多行文本）。
-    splitLines(text: string): string[] {
-      if (text == '') return [''] as string[]
-      const parts = text.split('\n')
-      const result: string[] = []
-      for (var i = 0; i < parts.length; i++) {
-        if (parts[i].trim() != '') result.push(parts[i])
-      }
-      if (result.length == 0) result.push('')
-      return result
-    },
-    statusLabel(status: string): string {
-      if (status == 'open') return translate('处理中')
-      if (status == 'replied') return translate('已回复')
-      if (status == 'closed') return translate('已关闭')
-      return status == '' ? translate('处理中') : status
-    },
-    statusClass(status: string): string {
-      if (status == 'replied') return 'status-replied'
-      if (status == 'closed') return 'status-closed'
-      return 'status-open'
-    },
-    async submit() {
-      if (this.submitting) return
-      const content = this.content.trim()
-      if (content == '') {
-        toast(translate('请填写反馈内容'))
-        return
-      }
-      if (content.length > 500) {
-        toast(translate('反馈内容不能超过 500 字'))
-        return
-      }
-      if (getToken() == '') {
-        toast(translate('请先登录'))
-        uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/feedback/index') })
-        return
-      }
-      this.submitting = true
-      try {
-        await createFeedback({
-          content: content,
-          contact: this.contact.trim(),
-          page: this.page.trim(),
-        })
-        toast(translate('反馈已提交'))
-        this.content = ''
-        this.contact = ''
-        this.load()
-      } catch (err) {
-        toast((err as Error).message)
-      } finally {
-        this.submitting = false
-      }
-    },
-  },
+const content = ref('')
+const contact = ref('')
+const page = ref('')
+const submitting = ref(false)
+// 列表加载状态：加载完成前不展示空态。
+const loading = ref(false)
+const list = ref<any[]>([])
+
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+// 正文按换行拆行渲染（uvue 不支持 v-html / 多行文本）。
+function splitLines(text: string): string[] {
+  if (text == '') return [''] as string[]
+  const parts = text.split('\n')
+  const result: string[] = []
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i].trim() != '') result.push(parts[i])
+  }
+  if (result.length == 0) result.push('')
+  return result
+}
+function statusLabel(status: string): string {
+  if (status == 'open') return translate('处理中')
+  if (status == 'replied') return translate('已回复')
+  if (status == 'closed') return translate('已关闭')
+  return status == '' ? translate('处理中') : status
+}
+function statusClass(status: string): string {
+  if (status == 'replied') return 'status-replied'
+  if (status == 'closed') return 'status-closed'
+  return 'status-open'
+}
+async function load() {
+  if (getToken() == '') return
+  loading.value = true
+  try {
+    const data = await feedbacks()
+    const source: any[] = Array.isArray(data) ? data : (data != null && data.list != null ? data.list : [])
+    const mapped: any[] = []
+    for (var i = 0; i < source.length; i++) {
+      const item = source[i]
+      const status = item.status != null ? '' + item.status : ''
+      const contentText = item.content != null ? '' + item.content : ''
+      const reply = item.reply != null ? '' + item.reply : ''
+      const contactText = item.contact != null ? '' + item.contact : ''
+      mapped.push({
+        id: '' + item.id,
+        content: contentText,
+        lines: splitLines(contentText),
+        page: item.page != null && '' + item.page != '' ? '' + item.page : translate('未标注页面'),
+        contactText: contactText != '' ? translate('联系方式：') + contactText : '',
+        reply: reply,
+        replyLines: splitLines(reply),
+        status: status,
+        statusLabel: statusLabel(status),
+        statusClass: statusClass(status),
+        time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
+      })
+    }
+    list.value = mapped
+  } catch (e) {
+    list.value = []
+  }
+  loading.value = false
+}
+async function submit() {
+  if (submitting.value) return
+  const contentValue = content.value.trim()
+  if (contentValue == '') {
+    toast(translate('请填写反馈内容'))
+    return
+  }
+  if (contentValue.length > 500) {
+    toast(translate('反馈内容不能超过 500 字'))
+    return
+  }
+  if (getToken() == '') {
+    toast(translate('请先登录'))
+    uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/feedback/index') })
+    return
+  }
+  submitting.value = true
+  try {
+    await createFeedback({
+      content: contentValue,
+      contact: contact.value.trim(),
+      page: page.value.trim(),
+    })
+    toast(translate('反馈已提交'))
+    content.value = ''
+    contact.value = ''
+    load()
+  } catch (err) {
+    toast((err as Error).message)
+  } finally {
+    submitting.value = false
+  }
+}
+onLoad((options: any) => {
+  if (options != null && options.page != null && '' + options.page != '') {
+    page.value = decodeURIComponent('' + options.page)
+  }
+  if (getToken() != '') load()
+})
+// 手机端下拉刷新：重新拉取反馈记录。
+onPullDownRefresh(async () => {
+  try {
+    if (getToken() != '') await load()
+  } finally {
+    uni.stopPullDownRefresh()
+  }
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   padding: 32rpx 32rpx 64rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }

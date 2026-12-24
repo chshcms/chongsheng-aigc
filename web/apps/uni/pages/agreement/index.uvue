@@ -7,7 +7,7 @@
       <scroll-view
         class="tabs-bar"
         direction="horizontal"
-        :scroll-x="true"
+       
         :show-scrollbar="false"
         :scroll-into-view="tabAnchor"
         :scroll-left="tabScrollLeft"
@@ -31,7 +31,7 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { fetchSite } from '../../utils/api.uts'
 import { backOrHome } from '../../utils/util.uts'
 import { withThemeVars } from '../../utils/theme.uts'
@@ -41,153 +41,144 @@ const TERMS_BODY: string = '欢迎使用本站服务。注册或使用本站账�
 const PRIVACY_BODY: string = '我们重视你的个人信息保护。\n1. 我们仅收集为你提供服务所必需的信息，如账号、联系方式与创作记录。\n2. 我们不会将你的个人信息出售给第三方。\n3. 创作内容仅用于生成结果展示与你个人的作品管理。\n4. 你可以通过站内反馈申请更正或删除个人信息。\n5. 我们采用合理的安全措施保护数据安全。'
 const PAYMENT_BODY: string = '充值付款说明。\n1. 充值金额将计入你的账户余额，可用于本站付费能力消费。\n2. 在线支付由第三方支付渠道完成，本站不保存你的支付密码。\n3. 余额与套餐权益以站内实际到账为准。\n4. 如遇支付异常，请通过在线反馈或客服渠道联系我们。\n5. 已消费的虚拟权益不支持退款，法律另有规定的除外。'
 
-export default {
-  data() {
-    return {
-      activeKey: 'terms',
-      items: [] as any[],
-      current: null as any,
-      lines: [] as string[],
-      // 标签条滚动位置：点击标签后按标签实际位置滚动到中间。
-      tabAnchor: '',
-      tabScrollLeft: 0,
-      tabScrollNow: 0,
-    }
-  },
-  onLoad(options: any) {
-    if (options != null && options.key != null && '' + options.key != '') {
-      this.activeKey = '' + options.key
-    }
-    this.load()
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    // 内置协议标题参与翻译，接口返回的标题保持原样。
-    currentTitle(): string {
-      if (this.current == null) return translate('协议')
-      return this.current.builtin ? translate('' + this.current.title) : '' + this.current.title
-    },
-    async load() {
-      var site: any = null
-      try {
-        site = await fetchSite()
-      } catch (e) {
-        site = null
-      }
-      const list: any[] = []
-      if (site != null && site.agreements != null) {
-        const source: any[] = site.agreements
-        for (var i = 0; i < source.length; i++) {
-          const item = source[i]
-          list.push({ key: '' + item.key, title: '' + item.title, content: '' + item.content, builtin: false })
-        }
-      }
-      this.ensureAgreement(list, 'terms', '用户协议', TERMS_BODY)
-      this.ensureAgreement(list, 'privacy', '隐私政策', PRIVACY_BODY)
-      this.ensureAgreement(list, 'payment', '充值协议', PAYMENT_BODY)
-      this.items = list
-      this.syncCurrent()
-      // 进入页面时把当前选中的标签滚到中间。
-      var activeIndex = 0
-      for (var k = 0; k < list.length; k++) {
-        if (list[k].key == this.activeKey) activeIndex = k
-      }
-      this.centerTab(activeIndex)
-    },
-    ensureAgreement(list: any[], key: string, title: string, body: string) {
-      var hit: any = null
-      for (var i = 0; i < list.length; i++) {
-        if (list[i].key == key) hit = list[i]
-      }
-      if (hit == null) {
-        list.push({ key: key, title: title, content: body, builtin: true })
-        return
-      }
-      if (hit.content == null || ('' + hit.content).trim() == '') {
-        hit.content = body
-        hit.builtin = true
-      }
-    },
-    syncCurrent() {
-      var hit: any = null
-      for (var i = 0; i < this.items.length; i++) {
-        if (this.items[i].key == this.activeKey) hit = this.items[i]
-      }
-      this.current = hit
-      if (hit == null) {
-        this.lines = []
-        return
-      }
-      const text = '' + hit.content
-      const source = text.split('\n')
-      const result: string[] = []
-      for (var j = 0; j < source.length; j++) {
-        const line = source[j].trim()
-        if (line != '') result.push(hit.builtin ? translate(line) : line)
-      }
-      this.lines = result
-      uni.setNavigationBarTitle({ title: this.currentTitle() })
-    },
-    select(key: string, index: number) {
-      if (key != this.activeKey) {
-        this.activeKey = key
-        this.syncCurrent()
-        uni.pageScrollTo({ scrollTop: 0, duration: 0 })
-      }
-      this.centerTab(index)
-    },
-    // 记录当前滚动位置：滚动到中间时用它换算出标签在内容里的坐标。
-    onTabsScroll(e: any) {
-      const detail: any = e != null ? e.detail : null
-      if (detail != null && detail.scrollLeft != null) this.tabScrollNow = parseFloat('' + detail.scrollLeft)
-    },
-    // 把指定标签滚动到可视区中间；取不到位置时退回 scroll-into-view（至少保证可见）。
-    centerTab(index: number) {
-      if (index < 0) return
-      const id = 'agreement-tab-' + index
-      const page: any = this
-      setTimeout(function () {
-        try {
-          const query: any = uni.createSelectorQuery()
-          query.select('.tabs-bar').boundingClientRect()
-          query.select('.tabs-bar').scrollOffset()
-          query.select('#' + id).boundingClientRect()
-          query.exec((res: any) => {
-            const list: any[] = res as any[]
-            if (list == null || list.length < 3 || list[0] == null || list[2] == null) {
-              page.tabAnchor = id
-              return
-            }
-            const bar: any = list[0]
-            const off: any = list[1]
-            const tab: any = list[2]
-            const current = off != null && off.scrollLeft != null ? parseFloat('' + off.scrollLeft) : page.tabScrollNow
-            var left = current + (tab.left - bar.left) - (bar.width - tab.width) / 2
-            if (left < 0) left = 0
-            page.tabScrollLeft = left
-          })
-        } catch (e) {
-          page.tabAnchor = id
-        }
-      }, 50)
-    },
-    back() {
-      backOrHome()
-    },
-  },
+const activeKey = ref('terms')
+const items = ref<any[]>([])
+const current = ref<any>(null)
+const lines = ref<string[]>([])
+// 标签条滚动位置：点击标签后按标签实际位置滚动到中间。
+const tabAnchor = ref('')
+const tabScrollLeft = ref(0)
+const tabScrollNow = ref(0)
+
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+// 内置协议标题参与翻译，接口返回的标题保持原样。
+function currentTitle(): string {
+  if (current.value == null) return translate('协议')
+  return current.value.builtin ? translate('' + current.value.title) : '' + current.value.title
+}
+function ensureAgreement(list: any[], key: string, title: string, body: string) {
+  var hit: any = null
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].key == key) hit = list[i]
+  }
+  if (hit == null) {
+    list.push({ key: key, title: title, content: body, builtin: true })
+    return
+  }
+  if (hit.content == null || ('' + hit.content).trim() == '') {
+    hit.content = body
+    hit.builtin = true
+  }
+}
+function syncCurrent() {
+  var hit: any = null
+  for (var i = 0; i < items.value.length; i++) {
+    if (items.value[i].key == activeKey.value) hit = items.value[i]
+  }
+  current.value = hit
+  if (hit == null) {
+    lines.value = []
+    return
+  }
+  const text = '' + hit.content
+  const source = text.split('\n')
+  const result: string[] = []
+  for (var j = 0; j < source.length; j++) {
+    const line = source[j].trim()
+    if (line != '') result.push(hit.builtin ? translate(line) : line)
+  }
+  lines.value = result
+  uni.setNavigationBarTitle({ title: currentTitle() })
+}
+// 记录当前滚动位置：滚动到中间时用它换算出标签在内容里的坐标。
+function onTabsScroll(e: any) {
+  const detail: any = e != null ? e.detail : null
+  if (detail != null && detail.scrollLeft != null) tabScrollNow.value = parseFloat('' + detail.scrollLeft)
+}
+// 把指定标签滚动到可视区中间；取不到位置时退回 scroll-into-view（至少保证可见）。
+function centerTab(index: number) {
+  if (index < 0) return
+  const id = 'agreement-tab-' + index
+  setTimeout(() => {
+    try {
+      const query: any = uni.createSelectorQuery()
+      query.select('.tabs-bar').boundingClientRect()
+      query.select('.tabs-bar').scrollOffset()
+      query.select('#' + id).boundingClientRect()
+      query.exec((res: any) => {
+        const list: any[] = res as any[]
+        if (list == null || list.length < 3 || list[0] == null || list[2] == null) {
+          tabAnchor.value = id
+          return
+        }
+        const bar: any = list[0]
+        const off: any = list[1]
+        const tab: any = list[2]
+        const currentScroll = off != null && off.scrollLeft != null ? parseFloat('' + off.scrollLeft) : tabScrollNow.value
+        var left = currentScroll + (tab.left - bar.left) - (bar.width - tab.width) / 2
+        if (left < 0) left = 0
+        tabScrollLeft.value = left
+      })
+    } catch (e) {
+      tabAnchor.value = id
+    }
+  }, 50)
+}
+async function load() {
+  var site: any = null
+  try {
+    site = await fetchSite()
+  } catch (e) {
+    site = null
+  }
+  const list: any[] = []
+  if (site != null && site.agreements != null) {
+    const source: any[] = site.agreements
+    for (var i = 0; i < source.length; i++) {
+      const item = source[i]
+      list.push({ key: '' + item.key, title: '' + item.title, content: '' + item.content, builtin: false })
+    }
+  }
+  ensureAgreement(list, 'terms', '用户协议', TERMS_BODY)
+  ensureAgreement(list, 'privacy', '隐私政策', PRIVACY_BODY)
+  ensureAgreement(list, 'payment', '充值协议', PAYMENT_BODY)
+  items.value = list
+  syncCurrent()
+  // 进入页面时把当前选中的标签滚到中间。
+  var activeIndex = 0
+  for (var k = 0; k < list.length; k++) {
+    if (list[k].key == activeKey.value) activeIndex = k
+  }
+  centerTab(activeIndex)
+}
+function select(key: string, index: number) {
+  if (key != activeKey.value) {
+    activeKey.value = key
+    syncCurrent()
+    uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+  }
+  centerTab(index)
+}
+function back() {
+  backOrHome()
+}
+onLoad((options: any) => {
+  if (options != null && options.key != null && '' + options.key != '') {
+    activeKey.value = '' + options.key
+  }
+  load()
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   padding: 28rpx 32rpx 64rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }

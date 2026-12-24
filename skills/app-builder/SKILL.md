@@ -36,7 +36,7 @@ description: Generate a shippable ChongshengAIGC app plugin from a feature descr
 9. 涉及模型选择时，直接使用 `/api/v1/client/ai/catalog?capability=<能力>` 返回的全部可用厂商与模型，只过滤禁用厂商（`enabled === false`）；禁止再按 `overridden === true`、模型是否声明支持图片/视频输入等前端自定义条件二次过滤（`overridden` 仅表示「内置目录被平台改过」，BYOK 厂商恒为 false，按它过滤会误杀可用模型）。每个选项必须同时显示厂商 LOGO（无 LOGO 用厂商首字占位）、模型名称、输入价格（如有）与输出价格。
 10. 交付必须产出并汇报两个包，缺一不可：
     - `dist/<code>-<version>.zip`：运行包，可直接导入总后台完成上架；
-    - `dist/<code>-<version>-src.zip`：源码包，根目录为 `<code>-source/`，含 `manifest.json`、`module.mjs`、`module.css`（可选）与 `backend/`（`go.mod`、`go.sum`、`cmd/<code>/main.go`、`internal/` 及其依赖的公共包）；不包含 `web/apps/<code>/` 前端源码，用于提交上架审核 / 源码交付。
+    - `dist/<code>-<version>-src.zip`：源码包，根目录为 `<code>-source/`，含 `manifest.json`、`module.mjs`、`module.css`（可选）与 `backend/`（`go.mod`、`go.sum`、`cmd/<code>/main.go`）；不包含 `web/apps/<code>/` 前端源码，也不包含 `server/internal/plugin` 目录，用于提交上架审核 / 源码交付。
     版本规则：新建应用的初版 `version` 一律从 `1.0.0` 开始（不要用 `0.1.0`、`1.0`、日期等自定义起始版本）；首个正式发布前可用同一 `version` 重新打包；已提交上架或分发后再次改动需先提升 manifest `version`。只交源码或只构建不打包视为未完成。
 11. 交付前必须通过 `scripts/verify.ps1`；验证失败不得声称完成。
 12. 登录态必须显式处理：接口 401 与登录按钮统一走同一跳转逻辑，优先调用 `ctx.onAuthRequired`。Web 端（站点 / 租户后台 / 总后台）登录页为 `/login?redirect=<当前完整路径>`；手机端（uni H5 / APP / 小程序）登录页为 `/pages/login/index?redirect=<uni 路由>`，禁止跳 `/login`。需要登录才能使用的页面，未登录时必须显示登录按钮入口，不能只留空白或直接报错。
@@ -56,6 +56,8 @@ description: Generate a shippable ChongshengAIGC app plugin from a feature descr
 21. 严禁使用原生 JS 弹窗（`alert()`、`confirm()`、`prompt()`、`window.alert/confirm/prompt`）：包括删除确认、错误提示、普通告知等所有场景，必须使用应用内自定义弹窗组件（沿用站点 `--site-*` 主题变量、`modal-mask/modal` 样式，支持遮罩点击与 Esc 关闭、确认/取消按钮、危险操作红色主按钮），文案中英双语跟随站点语言；`scripts/verify.ps1` 会扫描前端源码，命中原生弹窗直接判定自检失败。
 
 22. 调用 ffmpeg / ffprobe 等外部命令行工具时必须使用公共 SDK 的 `sdk.ResolveFFmpeg()` / `sdk.ResolveFFprobe()`（其他工具用 `sdk.ResolveExecutable(configKey, fallbackName)`），禁止硬编码 `exec.Command("ffmpeg", ...)`；路径优先级为环境变量（`CS_` 前缀，如 `CS_MEDIA_FFMPEG_PATH`）> 配置文件（如 `media.ffmpeg_path`）> 系统 PATH。读取其他配置项统一用 `sdk.ConfigString(key)`，禁止各应用重复实现配置文件加载逻辑。
+
+23. 宿主布局与宽度必须 100% 适配，禁止给根容器 / 页头内层 / 主内容区设置固定 `max-width`（如 1180px、1440px）并 `margin: 0 auto` 居中：站点应用页 `/app/<code>` 的宿主 `.main` 已是全宽、无内边距，插件只需 `width: 100%; max-width: none` + 左右内边距（PC 24px / 移动 12px），否则宽屏出现左右大片留白（表现为「页面宽度不是 100%」）。租户后台宿主已提供返回栏、TAB、容器内边距与背景，插件根容器必须 `padding: 0; min-height: 0; background: transparent`，不要自建重复大标题 / 独立背景 / `min-height: 100vh`；插件内页头不得 `sticky` 吸顶（避免与站点 64px 顶栏叠压）。Teleport 到 `body` 的弹窗 / 自定义下拉必须带独立浮层 class 承载同一套 CSS 变量与公共样式，否则浮层内按钮、输入框、边框全部失样式。详见 `references/frontend-contract.md` 的「宿主布局与宽度适配」。
 
 ## 工作流
 
@@ -152,6 +154,7 @@ pnpm install
 - 首屏样式：`src/index.ts` 必须在 `mount` 里 `await ensureCss(ctx.app.code)` 后再创建 Vue 应用（模板已实现），样式按应用 code 幂等注入；不要先挂载再异步补样式。
 - 下拉 / 浮层：自定义下拉按视口空间自动向上或向下展开（下方不足时向上），面板设置 `max-height` + 内部滚动，避免移动端被底部裁切或必须滚动整页。
 - 后台管理页：有管理需求时，在同一个 `App.vue` 里按 `props.context.view`（管理菜单 key）分支渲染管理界面；站点页面与管理页共用同一份 `module.mjs`。管理页自包含（不依赖宿主 UI 组件库），样式变量在租户后台可能未注入，必须带兜底值。
+- 布局与宽度：根容器、页头内层、主内容区一律 `width: 100%; max-width: none`，禁止固定 `max-width`（1440 / 1180 等）居中导致宽屏左右留白；站点应用页只加左右内边距（PC 24px、移动 12px）并 `overflow-x: clip`，页头不要吸顶；后台管理页去掉插件自身 `padding` / 背景 / `min-height: 100vh` 与重复页头，只渲染内容区；Teleport 到 `body` 的浮层要带独立 class 让 CSS 变量与按钮样式生效。参考 `references/frontend-contract.md` 的「宿主布局与宽度适配」。
 - 点数：扣点数的提交动作先用 `checkPoints()` 预检，不足时弹窗「去充值 / 取消」且不落库，详见 `references/frontend-contract.md` 的「点数预检」。
 - 跨端跳转：登录、详情、充值等只用宿主能力，详情数据写进 URL 参数，不自行跳 H5，详见「跨端跳转由宿主接管」。
 - 弹窗：删除确认、错误提示等一律使用应用内自定义弹窗（跟随站点主题与中英文切换），禁止 `alert()`、`confirm()`、`prompt()` 等原生 JS 弹窗。
@@ -205,16 +208,14 @@ powershell -ExecutionPolicy Bypass -File "<skill-dir>\scripts\pack.ps1" -Code <c
 └── backend/                 # Go 后端源码
     ├── go.mod               # 必需
     ├── go.sum
-    ├── cmd/
-    │   └── <code>/
-    │       └── main.go      # package main（必需）
-    └── internal/
-        └── ...              # 依赖的公共包（如 plugin/sdk）
+    └── cmd/
+        └── <code>/
+            └── main.go      # package main（必需）
 ```
 
 - 前端不交付源码，禁止把 `web/apps/<code>/` 打进源码包；`module.mjs` / `module.css` 直接取构建产物。
-- `backend/go.mod` 的 module 路径与主框架一致（`github.com/chongsheng-aigc/server`），把 main.go 引用的公共包（如 `server/internal/plugin/sdk`）复制到 `backend/internal/` 下。
-- 在 `backend/` 执行 `go mod tidy` 补全依赖与 `go.sum`，并用 `go build ./cmd/<code>` 验证可独立编译后再打包。
+- 源码包**不要**连同 `server/internal/plugin` 目录一起打包（不需要附带 `plugin/sdk` 等框架公共包源码），只保留应用自身的 `cmd/<code>/` 后端源码。
+- `backend/go.mod` 的 module 路径与主框架一致（`github.com/chongsheng-aigc/server`），在 `backend/` 执行 `go mod tidy` 补全依赖与 `go.sum` 后再打包。
 
 - 版本处理：从未在总后台提交 / 上架过的包，可直接用同一 `version` 重新构建打包覆盖；已经提交上架或分发后再改动，必须先提升 manifest `version` 再打包，避免缓存与版本混淆。
 - 没有这两个 zip 就不要声称任务完成；汇报时必须给出两个路径。

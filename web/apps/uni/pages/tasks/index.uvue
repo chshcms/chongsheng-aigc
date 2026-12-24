@@ -4,7 +4,7 @@
 
     <view class="tabs">
       <view v-for="tab in tabs" :key="tab.value" :class="['tab', status === tab.value ? 'tab-active' : '']" @click="switchStatus(tab.value)">
-        <text class="tab-text">{{ tab.label }}</text>
+        <text :class="['tab-text', status === tab.value ? 'tab-text-active' : '']">{{ tab.label }}</text>
       </view>
     </view>
 
@@ -39,147 +39,139 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { tasks as fetchTasks, cancelTask } from '../../utils/api.uts'
 import { getToken } from '../../utils/storage.uts'
 import { fmtTime, toast } from '../../utils/util.uts'
 import { withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 
-export default {
-  data() {
-    return {
-      page: 1,
-      pageSize: 20,
-      total: 0,
-      hasMore: false,
-      loading: false,
-      status: '',
-      list: [] as any[],
-      tabs: [
-        { value: '', label: '全部' },
-        { value: 'running', label: '进行中' },
-        { value: 'succeeded', label: '已完成' },
-        { value: 'failed', label: '失败' },
-      ],
-    }
-  },
-  onLoad() {
-    if (getToken() == '') {
-      toast(translate('请先登录'))
-      uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/tasks/index') })
-      return
-    }
-    this.load(true)
-  },
-  async onPullDownRefresh() {
-    try {
-      await this.load(true)
-    } finally {
-      uni.stopPullDownRefresh()
-    }
-  },
-  onReachBottom() {
-    if (!this.hasMore || this.loading) return
-    this.load(false)
-  },
-  methods: {
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    tr(text: string): string {
-      return translate(text)
-    },
-    capabilityLabel(capability: string): string {
-      var map: any = {
-        chat: 'AI 对话',
-        image: '图片生成',
-        video: '视频生成',
-        music: '音乐生成',
-        tts: '语音合成',
-        asr: '语音识别',
-        digital_human: '数字人视频',
-      }
-      var label = map[capability]
-      return label == null ? 'AI 任务' : label
-    },
-    statusInfo(status: string): any {
-      if (status == 'succeeded') return { label: '已完成', cls: 'status-ok' }
-      if (status == 'failed') return { label: '失败', cls: 'status-fail' }
-      if (status == 'canceled') return { label: '已取消', cls: 'status-muted' }
-      if (status == 'canceling') return { label: '取消中', cls: 'status-muted' }
-      if (status == 'running') return { label: '生成中', cls: 'status-run' }
-      return { label: '排队中', cls: 'status-run' }
-    },
-    mapItem(item: any): any {
-      var info = this.statusInfo('' + item.status)
-      var params: any = item.params == null ? {} : item.params
-      var prompt = params.prompt == null ? '' : '' + params.prompt
-      if (prompt == '' && params.text != null) prompt = '' + params.text
-      return {
-        id: '' + item.id,
-        capabilityLabel: this.capabilityLabel('' + item.capability),
-        model: item.model == null ? '' : '' + item.model,
-        statusLabel: info.label,
-        statusClass: info.cls,
-        promptText: prompt.length > 60 ? prompt.substring(0, 60) + '…' : prompt,
-        errorMsg: item.errorMsg == null ? '' : '' + item.errorMsg,
-        time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
-        canCancel: item.status == 'queued' || item.status == 'running',
-      }
-    },
-    async load(reset: boolean) {
-      if (this.loading) return
-      this.loading = true
-      if (reset) {
-        this.page = 1
-        this.hasMore = false
-        this.list = []
-      }
-      try {
-        // 进行中 = 排队中 + 生成中，用逗号分隔由后端做 IN 过滤。
-        var status = this.status == 'running' ? 'queued,running' : this.status
-        var res = await fetchTasks(this.page, this.pageSize, '', status)
-        var rows: any[] = res.list == null ? [] : res.list
-        var mapped: any[] = []
-        for (var i = 0; i < rows.length; i++) {
-          mapped.push(this.mapItem(rows[i]))
-        }
-        this.list = this.list.concat(mapped)
-        this.total = res.total == null ? 0 : res.total
-        this.hasMore = this.list.length < this.total
-        if (this.hasMore) this.page = this.page + 1
-      } catch (e) {
-        toast(e instanceof Error ? e.message : translate('加载失败'))
-      } finally {
-        this.loading = false
-      }
-    },
-    loadMore() {
-      if (!this.hasMore || this.loading) return
-      this.load(false)
-    },
-    switchStatus(value: string) {
-      if (this.status == value) return
-      this.status = value
-      this.load(true)
-    },
-    async onCancel(id: string) {
-      try {
-        await cancelTask(id)
-        toast(this.tr('已取消'))
-        await this.load(true)
-      } catch (e) {
-        toast(e instanceof Error ? e.message : this.tr('取消失败'))
-      }
-    },
-  },
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+const hasMore = ref(false)
+const loading = ref(false)
+const status = ref('')
+const list = ref<any[]>([])
+const tabs = ref([
+  { value: '', label: '全部' },
+  { value: 'running', label: '进行中' },
+  { value: 'succeeded', label: '已完成' },
+  { value: 'failed', label: '失败' },
+])
+
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+function tr(text: string): string {
+  return translate(text)
+}
+function capabilityLabel(capability: string): string {
+  var map: any = {
+    chat: 'AI 对话',
+    image: '图片生成',
+    video: '视频生成',
+    music: '音乐生成',
+    tts: '语音合成',
+    asr: '语音识别',
+    digital_human: '数字人视频',
+  }
+  var label = map[capability]
+  return label == null ? 'AI 任务' : label
+}
+function statusInfo(status: string): any {
+  if (status == 'succeeded') return { label: '已完成', cls: 'status-ok' }
+  if (status == 'failed') return { label: '失败', cls: 'status-fail' }
+  if (status == 'canceled') return { label: '已取消', cls: 'status-muted' }
+  if (status == 'canceling') return { label: '取消中', cls: 'status-muted' }
+  if (status == 'running') return { label: '生成中', cls: 'status-run' }
+  return { label: '排队中', cls: 'status-run' }
+}
+function mapItem(item: any): any {
+  var info = statusInfo('' + item.status)
+  var params: any = item.params == null ? {} : item.params
+  var prompt = params.prompt == null ? '' : '' + params.prompt
+  if (prompt == '' && params.text != null) prompt = '' + params.text
+  return {
+    id: '' + item.id,
+    capabilityLabel: capabilityLabel('' + item.capability),
+    model: item.model == null ? '' : '' + item.model,
+    statusLabel: info.label,
+    statusClass: info.cls,
+    promptText: prompt.length > 60 ? prompt.substring(0, 60) + '…' : prompt,
+    errorMsg: item.errorMsg == null ? '' : '' + item.errorMsg,
+    time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
+    canCancel: item.status == 'queued' || item.status == 'running',
+  }
+}
+async function load(reset: boolean) {
+  if (loading.value) return
+  loading.value = true
+  if (reset) {
+    page.value = 1
+    hasMore.value = false
+    list.value = []
+  }
+  try {
+    // 进行中 = 排队中 + 生成中，用逗号分隔由后端做 IN 过滤。
+    var statusQuery = status.value == 'running' ? 'queued,running' : status.value
+    var res = await fetchTasks(page.value, pageSize.value, '', statusQuery)
+    var rows: any[] = res.list == null ? [] : res.list
+    var mapped: any[] = []
+    for (var i = 0; i < rows.length; i++) {
+      mapped.push(mapItem(rows[i]))
+    }
+    list.value = list.value.concat(mapped)
+    total.value = res.total == null ? 0 : res.total
+    hasMore.value = list.value.length < total.value
+    if (hasMore.value) page.value = page.value + 1
+  } catch (e) {
+    toast(e instanceof Error ? e.message : translate('加载失败'))
+  } finally {
+    loading.value = false
+  }
+}
+function loadMore() {
+  if (!hasMore.value || loading.value) return
+  load(false)
+}
+function switchStatus(value: string) {
+  if (status.value == value) return
+  status.value = value
+  load(true)
+}
+async function onCancel(id: string) {
+  try {
+    await cancelTask(id)
+    toast(tr('已取消'))
+    await load(true)
+  } catch (e) {
+    toast(e instanceof Error ? e.message : tr('取消失败'))
+  }
+}
+onLoad(() => {
+  if (getToken() == '') {
+    toast(translate('请先登录'))
+    uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/tasks/index') })
+    return
+  }
+  load(true)
+})
+onPullDownRefresh(async () => {
+  try {
+    await load(true)
+  } finally {
+    uni.stopPullDownRefresh()
+  }
+})
+onReachBottom(() => {
+  if (!hasMore.value || loading.value) return
+  load(false)
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   background-color: var(--cs-bg, #f5f6fa);
   padding-bottom: 40rpx;
 }
@@ -203,7 +195,7 @@ export default {
   font-size: 26rpx;
   color: var(--cs-text, #1f2937);
 }
-.tab-active .tab-text {
+.tab-text-active {
   color: var(--cs-primary, #4f46e5);
   font-weight: 600;
 }

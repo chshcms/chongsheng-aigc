@@ -74,10 +74,18 @@ if (loggedIn.value) ping()
 </template>
 
 <style scoped>
-/* 颜色全部走站点主题变量，自动适配亮色 / 暗夜黑主题。 */
+/* 颜色全部走站点主题变量，自动适配亮色 / 暗夜黑主题。
+   根容器 100% 铺满宿主应用页宽度，禁止设置固定 max-width 居中。 */
 .app-root {
-  padding: 20px;
+  width: 100%;
+  max-width: none;
+  padding: 20px 24px;
   color: var(--site-ink, #1f2329);
+}
+@media (max-width: 760px) {
+  .app-root {
+    padding: 14px 12px;
+  }
 }
 .app-head {
   display: flex;

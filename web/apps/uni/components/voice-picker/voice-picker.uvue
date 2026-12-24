@@ -14,7 +14,7 @@
         <text class="vp-title">{{ tr(title) }}</text>
         <text class="vp-done" @click="close">{{ tr('完成') }}</text>
       </view>
-      <scroll-view class="vp-body" :scroll-y="true">
+      <scroll-view class="vp-body">
         <view
           v-for="(item, i) in options"
           :key="i"
@@ -45,173 +45,166 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { previewSpeech } from '../../utils/api.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 import { fileUrl, toast } from '../../utils/util.uts'
 import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
 
 // 音色选择：点击字段弹出底部选择面板，展示名称、备注、性别/年龄等并支持试听。
-export default {
-  props: {
-    value: { type: String, default: '' },
-    options: { type: Array, default: function () { return [] } },
-    title: { type: String, default: '选择音色' },
-    // 试听使用的语音模型，格式 providerKey::model；为空时由后端选择默认模型。
-    ttsModel: { type: String, default: '' },
-  },
-  emits: ['change'],
-  data() {
-    return {
-      panel: false,
-      // 正在合成试听音频的音色值。
-      previewing: '',
-      // 正在播放试听的音色值。
-      playing: '',
-      audio: null as any,
-      // 试听音频按音色缓存，避免重复合成产生费用。
-      sampleCache: {} as any,
-    }
-  },
-  watch: {
-    panel: function (value: any) {
-      if (value) lockPageScroll()
-      else unlockPageScroll()
-    },
-  },
-  unmounted() {
-    if (this.panel) unlockPageScroll()
-    this.stopPlay()
-    if (this.audio != null) {
-      this.audio.destroy()
-      this.audio = null
-    }
-  },
-  methods: {
-    tr(text: string): string {
-      return translate(text)
-    },
-    noop() {},
-    findSelected(): any {
-      for (var i = 0; i < this.options.length; i++) {
-        if (this.options[i].value == this.value) return this.options[i]
-      }
-      return null
-    },
-    selectedLabel(): string {
-      const item = this.findSelected()
-      if (item != null) return translate('' + item.label)
-      return translate('选择音色')
-    },
-    selectedMeta(): string {
-      const item = this.findSelected()
-      return item != null ? this.itemMeta(item) : ''
-    },
-    // 备注：兼容后端 description 与历史 desc 字段。
-    itemDesc(item: any): string {
-      if (item == null) return ''
-      if (item.description != null && '' + item.description != '') return translate('' + item.description)
-      if (item.desc != null && '' + item.desc != '') return translate('' + item.desc)
-      return ''
-    },
-    // 性别 / 年龄 / 语言合并展示。
-    itemMeta(item: any): string {
-      if (item == null) return ''
-      const parts: string[] = []
-      if (item.age != null && '' + item.age != '') parts.push(translate('' + item.age))
-      if (item.gender != null && '' + item.gender != '') parts.push(translate('' + item.gender))
-      if (item.language != null && '' + item.language != '') parts.push('' + item.language)
-      var out = ''
-      for (var i = 0; i < parts.length; i++) {
-        if (out != '') out += ' · '
-        out += parts[i]
-      }
-      return out
-    },
-    previewGlyph(item: any): string {
-      if (this.previewing == item.value) return '…'
-      if (this.playing == item.value) return '❚❚'
-      return '▶'
-    },
-    previewText(item: any): string {
-      if (this.previewing == item.value) return translate('合成中')
-      if (this.playing == item.value) return translate('停止')
-      return translate('试听')
-    },
-    open() {
-      this.panel = true
-    },
-    close() {
-      this.panel = false
-      this.stopPlay()
-    },
-    pick(item: any) {
-      this.panel = false
-      this.stopPlay()
-      if (item == null) return
-      if (item.value != this.value) this.$emit('change', '' + item.value)
-    },
-    // 试听：首次点击合成一段短文本，之后直接播放缓存。
-    async preview(item: any) {
-      if (item == null || this.previewing != '') return
-      if (this.playing == item.value) {
-        this.stopPlay()
-        return
-      }
-      const cached = this.sampleCache[item.value]
-      if (cached != null && '' + cached != '') {
-        this.playUrl('' + cached, '' + item.value)
-        return
-      }
-      this.previewing = item.value
-      try {
-        const text = '你好，我是' + (item.label != null ? '' + item.label : '') + '，很高兴为你服务。'
-        const payload: any = { text: text, voice: item.value, format: 'mp3' }
-        const parts = ('' + this.ttsModel).split('::')
-        if (parts.length > 1) {
-          payload.providerKey = parts[0]
-          payload.model = parts[1]
-        }
-        const asset = await previewSpeech(payload)
-        if (asset == null || asset.url == null || '' + asset.url == '') {
-          throw new Error(translate('试听合成失败'))
-        }
-        this.sampleCache[item.value] = '' + asset.url
-        this.playUrl('' + asset.url, '' + item.value)
-      } catch (e) {
-        toast((e as Error).message)
-      } finally {
-        this.previewing = ''
-      }
-    },
-    ensureAudio() {
-      if (this.audio != null) return
-      const ctx: any = uni.createInnerAudioContext()
-      const self: any = this
-      ctx.onEnded(function () {
-        self.playing = ''
-      })
-      ctx.onError(function () {
-        self.playing = ''
-        toast(translate('音频播放失败'))
-      })
-      this.audio = ctx
-    },
-    playUrl(url: string, voiceValue: string) {
-      const src = fileUrl(url)
-      if (src == '') return
-      this.ensureAudio()
-      this.audio.stop()
-      this.audio.src = src
-      this.audio.play()
-      this.playing = voiceValue
-    },
-    stopPlay() {
-      if (this.audio != null) this.audio.stop()
-      this.playing = ''
-    },
-  },
+const props = defineProps({
+  value: { type: String, default: '' },
+  options: { type: Array, default: function () { return [] } },
+  title: { type: String, default: '选择音色' },
+  // 试听使用的语音模型，格式 providerKey::model；为空时由后端选择默认模型。
+  ttsModel: { type: String, default: '' },
+})
+const emit = defineEmits(['change'])
+
+const panel = ref(false)
+// 正在合成试听音频的音色值。
+const previewing = ref('')
+// 正在播放试听的音色值。
+const playing = ref('')
+const audio = ref(null as any)
+// 试听音频按音色缓存，避免重复合成产生费用。
+const sampleCache = ref({} as any)
+
+function tr(text: string): string {
+  return translate(text)
 }
+function noop() {}
+function findSelected(): any {
+  for (var i = 0; i < props.options.length; i++) {
+    if (props.options[i].value == props.value) return props.options[i]
+  }
+  return null
+}
+function selectedLabel(): string {
+  const item = findSelected()
+  if (item != null) return translate('' + item.label)
+  return translate('选择音色')
+}
+// 性别 / 年龄 / 语言合并展示。
+function itemMeta(item: any): string {
+  if (item == null) return ''
+  const parts: string[] = []
+  if (item.age != null && '' + item.age != '') parts.push(translate('' + item.age))
+  if (item.gender != null && '' + item.gender != '') parts.push(translate('' + item.gender))
+  if (item.language != null && '' + item.language != '') parts.push('' + item.language)
+  var out = ''
+  for (var i = 0; i < parts.length; i++) {
+    if (out != '') out += ' · '
+    out += parts[i]
+  }
+  return out
+}
+function selectedMeta(): string {
+  const item = findSelected()
+  return item != null ? itemMeta(item) : ''
+}
+// 备注：兼容后端 description 与历史 desc 字段。
+function itemDesc(item: any): string {
+  if (item == null) return ''
+  if (item.description != null && '' + item.description != '') return translate('' + item.description)
+  if (item.desc != null && '' + item.desc != '') return translate('' + item.desc)
+  return ''
+}
+function previewGlyph(item: any): string {
+  if (previewing.value == item.value) return '…'
+  if (playing.value == item.value) return '❚❚'
+  return '▶'
+}
+function previewText(item: any): string {
+  if (previewing.value == item.value) return translate('合成中')
+  if (playing.value == item.value) return translate('停止')
+  return translate('试听')
+}
+function ensureAudio() {
+  if (audio.value != null) return
+  const ctx: any = uni.createInnerAudioContext()
+  ctx.onEnded(function () {
+    playing.value = ''
+  })
+  ctx.onError(function () {
+    playing.value = ''
+    toast(translate('音频播放失败'))
+  })
+  audio.value = ctx
+}
+function playUrl(url: string, voiceValue: string) {
+  const src = fileUrl(url)
+  if (src == '') return
+  ensureAudio()
+  audio.value.stop()
+  audio.value.src = src
+  audio.value.play()
+  playing.value = voiceValue
+}
+function stopPlay() {
+  if (audio.value != null) audio.value.stop()
+  playing.value = ''
+}
+// 试听：首次点击合成一段短文本，之后直接播放缓存。
+async function preview(item: any) {
+  if (item == null || previewing.value != '') return
+  if (playing.value == item.value) {
+    stopPlay()
+    return
+  }
+  const cached = sampleCache.value[item.value]
+  if (cached != null && '' + cached != '') {
+    playUrl('' + cached, '' + item.value)
+    return
+  }
+  previewing.value = item.value
+  try {
+    const text = '你好，我是' + (item.label != null ? '' + item.label : '') + '，很高兴为你服务。'
+    const payload: any = { text: text, voice: item.value, format: 'mp3' }
+    const parts = ('' + props.ttsModel).split('::')
+    if (parts.length > 1) {
+      payload.providerKey = parts[0]
+      payload.model = parts[1]
+    }
+    const asset = await previewSpeech(payload)
+    if (asset == null || asset.url == null || '' + asset.url == '') {
+      throw new Error(translate('试听合成失败'))
+    }
+    sampleCache.value[item.value] = '' + asset.url
+    playUrl('' + asset.url, '' + item.value)
+  } catch (e) {
+    toast((e as Error).message)
+  } finally {
+    previewing.value = ''
+  }
+}
+function open() {
+  panel.value = true
+}
+function close() {
+  panel.value = false
+  stopPlay()
+}
+function pick(item: any) {
+  panel.value = false
+  stopPlay()
+  if (item == null) return
+  if (item.value != props.value) emit('change', '' + item.value)
+}
+
+watch(panel, (value: any) => {
+  if (value) lockPageScroll()
+  else unlockPageScroll()
+})
+
+onUnmounted(() => {
+  if (panel.value) unlockPageScroll()
+  stopPlay()
+  if (audio.value != null) {
+    audio.value.destroy()
+    audio.value = null
+  }
+})
 </script>
 
 <style>
@@ -261,7 +254,7 @@ export default {
   left: 0;
   right: 0;
   bottom: 0;
-  max-height: 72vh;
+  max-height: 580px;
   border-top-left-radius: 32rpx;
   border-top-right-radius: 32rpx;
   z-index: 901;
@@ -291,7 +284,7 @@ export default {
 }
 
 .vp-body {
-  max-height: 60vh;
+  max-height: 480px;
 }
 
 .vp-item {

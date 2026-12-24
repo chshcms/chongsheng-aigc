@@ -84,63 +84,55 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { fetchSite } from '../../utils/api.uts'
 import { go } from '../../utils/util.uts'
 import { withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 
-export default {
-  data() {
-    return {
-	  year: new Date().getFullYear(),
-      site: null as any,
-      icpFiling: '',
-      policeFiling: '',
-    }
-  },
-  onLoad() {
-    this.load()
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    siteName(): string {
-      if (this.site == null) return translate('崇胜AIGC')
-      const title = this.site.title || this.site.name
-      return title != null && '' + title != '' ? '' + title : translate('崇胜AIGC')
-    },
-    siteDesc(): string {
-      if (this.site == null || this.site.description == null || '' + this.site.description == '') {
-        return translate('一站式 AI 内容创作平台')
-      }
-      return '' + this.site.description
-    },
-    async load() {
-      try {
-        this.site = await fetchSite()
-      } catch (e) {
-        this.site = null
-      }
-      this.icpFiling = this.site != null && this.site.icpFiling != null ? ('' + this.site.icpFiling).trim() : ''
-      this.policeFiling = this.site != null && this.site.policeFiling != null ? ('' + this.site.policeFiling).trim() : ''
-    },
-    goPath(path: string) {
-      go(path)
-    },
-  },
+const year = ref(new Date().getFullYear())
+const site = ref<any>(null)
+const icpFiling = ref('')
+const policeFiling = ref('')
+
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+function siteName(): string {
+  if (site.value == null) return translate('崇胜AIGC')
+  const title = site.value.title || site.value.name
+  return title != null && '' + title != '' ? '' + title : translate('崇胜AIGC')
+}
+function siteDesc(): string {
+  if (site.value == null || site.value.description == null || '' + site.value.description == '') {
+    return translate('一站式 AI 内容创作平台')
+  }
+  return '' + site.value.description
+}
+async function load() {
+  try {
+    site.value = await fetchSite()
+  } catch (e) {
+    site.value = null
+  }
+  icpFiling.value = site.value != null && site.value.icpFiling != null ? ('' + site.value.icpFiling).trim() : ''
+  policeFiling.value = site.value != null && site.value.policeFiling != null ? ('' + site.value.policeFiling).trim() : ''
+}
+function goPath(path: string) {
+  go(path)
+}
+onLoad(() => {
+  load()
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   padding: 32rpx 32rpx 64rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }

@@ -19,7 +19,7 @@
       <text class="section-title">{{ tr('基本资料') }}</text>
       <text class="label">{{ tr('昵称') }}</text>
       <view class="row">
-        <input class="input" v-model="nickname" :placeholder="tr('请输入昵称')" maxlength="20" />
+        <input class="input row-input" v-model="nickname" :placeholder="tr('请输入昵称')" maxlength="20" />
         <view class="save-btn" @click="saveNickname"><text class="save-text">{{ tr('保存') }}</text></view>
       </view>
       <text class="label">{{ tr('手机号') }}</text>
@@ -142,7 +142,7 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { fetchProfile, updateProfile, changePassword, logoutApi, uploadAvatar, wallet, fetchWatermarkPref, updateWatermarkPref } from '../../utils/api.uts'
 import { getToken, saveUser, clearAuth, getStoredUser } from '../../utils/storage.uts'
 import { go, toast, fmtTime, money, fileUrl } from '../../utils/util.uts'
@@ -151,316 +151,308 @@ import { getAccent, withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
 
-export default {
-  data() {
-    // 快捷入口图标跟随当前装修主色。
-    const accent = getAccent()
-    return {
-      user: null as any,
-      nickname: '',
-      avatar: '',
-      balance: 0,
-      oldPassword: '',
-      newPassword: '',
-      confirmPassword: '',
-      saving: false,
-      pwdVisible: false,
-      // AI 合规水印：非会员强制显示，会员按站点策略可手动关闭。
-      watermark: null as any,
-      savingWatermark: false,
-      watermarkAck: false,
-      watermarkAckVisible: false,
-      shortcuts: [
-        { label: '资产', path: '/pages/assets/index', icon: 'PictureFilled', color: accent },
-        { label: '任务', path: '/pages/tasks/index', icon: 'List', color: accent },
-        { label: '充值', path: '/pages/recharge/index', icon: 'Wallet', color: accent },
-        { label: '流水', path: '/pages/ledger/index', icon: 'Memo', color: accent },
-        { label: '通知', path: '/pages/notices/index', icon: 'Bell', color: accent },
-        //{ label: '协议', path: '/pages/agreement/index', icon: 'Document', color: accent },
-        { label: '联系', path: '/pages/contact/index', icon: 'Phone', color: accent },
-      ],
-    }
-  },
-  onLoad() {
-    if (getToken() == '') {
-      toast(translate('请先登录'))
-      uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/settings/index') })
-      return
-    }
-    const cached = getStoredUser()
-    if (cached != null) this.applyUser(cached)
-    this.load()
-    this.loadWatermark()
-  },
-  watch: {
-    // 修改密码弹窗打开时锁住页面滚动，关闭后恢复。
-    pwdVisible: function (value: any) {
-      if (value) lockPageScroll()
-      else unlockPageScroll()
-    },
-    // 关闭显示水印的合规提示弹窗同样锁定页面滚动。
-    watermarkAckVisible: function (value: any) {
-      if (value) lockPageScroll()
-      else unlockPageScroll()
-    },
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    applyUser(user: any) {
-      this.user = user
-      this.nickname = user.nickname != null ? '' + user.nickname : ''
-      this.avatar = fileUrl(user.avatar)
-      if (user.walletBalance != null) this.balance = parseFloat('' + user.walletBalance)
-    },
-    async load() {
-      try {
-        const data = await fetchProfile()
-        this.applyUser(data)
-        saveUser(data)
-      } catch (e) {
-        // 使用缓存资料
-      }
-      try {
-        const w = await wallet()
-        if (w != null && w.balance != null) this.balance = parseFloat('' + w.balance)
-      } catch (e) {
-        // 余额加载失败时使用资料中的 walletBalance
-      }
-    },
-    async loadWatermark() {
-      try {
-        this.watermark = await fetchWatermarkPref()
-      } catch (e) {
-        // 未开启水印或无权限时不展示该卡片
-        this.watermark = null
-      }
-    },
-    watermarkHint(): string {
-      if (this.watermark == null) return ''
-      if (this.watermark.canClose != true) return translate('当前账号不支持关闭显示水印，AI 生成内容将保留水印标识。')
-      if (this.watermark.isMember == true) return translate('会员可关闭显示水印，关闭后仍保留文件元数据中的隐式标识。')
-      return translate('站点已开放所有用户关闭显示水印，关闭后仍保留文件元数据中的隐式标识。')
-    },
-    toggleWatermark() {
-      if (this.watermark == null || this.savingWatermark) return
-      if (this.watermark.canClose != true) {
-        toast(translate('当前账号不支持关闭显示水印'))
-        return
-      }
-      // 关闭前弹合规提示，开启直接提交。
-      if (this.watermark.enabled != true) {
-        this.saveWatermark(true)
-        return
-      }
-      this.watermarkAck = false
-      this.watermarkAckVisible = true
-    },
-    toggleWatermarkAck() {
-      this.watermarkAck = !this.watermarkAck
-    },
-    closeWatermarkAck() {
-      this.watermarkAckVisible = false
-    },
-    async saveWatermark(enabled: boolean) {
-      this.savingWatermark = true
-      try {
-        this.watermark = await updateWatermarkPref(enabled)
-        toast(translate(enabled ? '已开启显示水印' : '已关闭显示水印'))
-      } catch (err) {
-        toast((err as Error).message)
-        this.loadWatermark()
-      } finally {
-        this.savingWatermark = false
-      }
-    },
-    async confirmDisableWatermark() {
-      if (this.savingWatermark) return
-      if (!this.watermarkAck) {
-        toast(translate('请先勾选合规提示'))
-        return
-      }
-      this.watermarkAckVisible = false
-      await this.saveWatermark(false)
-    },
-    nickFirst(): string {
-      if (this.nickname != '') return this.nickname.substring(0, 1)
-      return translate('我')
-    },
-    accountText(): string {
-      if (this.user == null) return ''
-      if (this.user.phone != null && '' + this.user.phone != '') return '' + this.user.phone
-      if (this.user.email != null && '' + this.user.email != '') return '' + this.user.email
-      return ''
-    },
-    phoneText(): string {
-      if (this.user == null || this.user.phone == null || '' + this.user.phone == '') return translate('未绑定')
-      return '' + this.user.phone
-    },
-    emailText(): string {
-      if (this.user == null || this.user.email == null || '' + this.user.email == '') return translate('未绑定')
-      return '' + this.user.email
-    },
-    levelText(): string {
-      if (this.user == null || this.user.level == null) return translate('普通会员')
-      return '' + this.user.level
-    },
-    planText(): string {
-      if (this.user == null || this.user.planName == null || '' + this.user.planName == '') return translate('未开通')
-      return '' + this.user.planName
-    },
-    balanceText(): string {
-      if (this.balance != null && !isNaN(this.balance)) return money(this.balance)
-      if (this.user != null && this.user.walletBalance != null) return money(this.user.walletBalance)
-      return '0.00'
-    },
-    createdAtText(): string {
-      if (this.user == null || this.user.createdAt == null) return '—'
-      const text = fmtTime('' + this.user.createdAt)
-      if (text == '') return '—'
-      return text
-    },
-    shortcutGlyph(item: any): string {
-      if (item == null) return ''
-      return iconGlyph('' + item.icon)
-    },
-    shortcutStyle(item: any): any {
-      const color = item != null && item.color != null ? '' + item.color : ''
-      return { color: color != '' ? color : '#1c2837' }
-    },
-    goShortcut(item: any) {
-      if (item == null || item.path == null) return
-      go('' + item.path)
-    },
-    openPwd() {
-      this.oldPassword = ''
-      this.newPassword = ''
-      this.confirmPassword = ''
-      this.pwdVisible = true
-    },
-    closePwd() {
-      this.pwdVisible = false
-    },
-    noop() {},
-    changeAvatar() {
-      uni.chooseImage({
-        count: 1,
-        success: async (res: any) => {
-          if (res.tempFilePaths == null || res.tempFilePaths.length == 0) return
-          const file = res.tempFiles != null && res.tempFiles.length > 0 ? res.tempFiles[0] : null
-          if (file != null) {
-            const size = file.size != null ? parseFloat('' + file.size) : 0
-            if (size > 5 * 1024 * 1024) {
-              toast(translate('请选择 5MB 以内的图片'))
-              return
-            }
-            if (file.type != null && ('' + file.type).indexOf('image') < 0) {
-              toast(translate('请选择 5MB 以内的图片'))
-              return
-            }
-          }
-          try {
-            const data = await uploadAvatar('' + res.tempFilePaths[0])
-            const url = data != null && data.url != null ? '' + data.url : ''
-            if (url == '') {
-              toast(translate('上传失败'))
-              return
-            }
-            await updateProfile({ avatar: url })
-            this.avatar = fileUrl(url)
-            if (this.user != null) this.user.avatar = url
-            saveUser(this.user)
-            toast(translate('头像已更新'))
-          } catch (err) {
-            toast((err as Error).message)
-          }
-        },
-      })
-    },
-    async saveNickname() {
-      const value = this.nickname.trim()
-      if (value == '') {
-        toast(translate('昵称不能为空'))
-        return
-      }
-      try {
-        await updateProfile({ nickname: value })
-        if (this.user == null) this.user = {}
-        this.user.nickname = value
-        saveUser(this.user)
-        toast(translate('昵称已更新'))
-      } catch (err) {
-        toast((err as Error).message)
-      }
-    },
-    needsOldPassword(): boolean {
-      return this.user != null && this.user.hasPassword === true
-    },
-    async savePassword() {
-      if (this.saving) return
-      if (this.needsOldPassword() && this.oldPassword == '') {
-        toast(translate('请填写当前密码'))
-        return
-      }
-      if (this.newPassword == '') {
-        toast(translate('请填写新密码'))
-        return
-      }
-      if (this.newPassword.length < 6) {
-        toast(translate('新密码至少 6 位'))
-        return
-      }
-      if (this.newPassword != this.confirmPassword) {
-        toast(translate('两次输入的新密码不一致'))
-        return
-      }
-      this.saving = true
-      try {
-        await changePassword(this.oldPassword, this.newPassword)
-        if (this.user != null) this.user.hasPassword = true
-        this.oldPassword = ''
-        this.newPassword = ''
-        this.confirmPassword = ''
-        this.pwdVisible = false
-        toast(translate('密码修改成功'))
-      } catch (err) {
-        toast((err as Error).message)
-      } finally {
-        this.saving = false
-      }
-    },
-    logout() {
-      uni.showModal({
-        title: translate('退出登录'),
-        content: translate('确定要退出当前账号吗？'),
-        success: async (res: any) => {
-          if (!res.confirm) return
-          try {
-            await logoutApi()
-          } catch (e) {
-            // 忽略退出接口异常
-          }
-          clearAuth()
-          uni.reLaunch({ url: '/pages/index/index' })
-        },
-      })
-    },
-    goPath(path: string) {
-      go(path)
-    },
-  },
+// 快捷入口图标跟随当前装修主色。
+const accent = getAccent()
+const user = ref<any>(null)
+const nickname = ref('')
+const avatar = ref('')
+const balance = ref(0)
+const oldPassword = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+const saving = ref(false)
+const pwdVisible = ref(false)
+// AI 合规水印：非会员强制显示，会员按站点策略可手动关闭。
+const watermark = ref<any>(null)
+const savingWatermark = ref(false)
+const watermarkAck = ref(false)
+const watermarkAckVisible = ref(false)
+const shortcuts = ref<any[]>([
+  { label: '资产', path: '/pages/assets/index', icon: 'PictureFilled', color: accent },
+  { label: '任务', path: '/pages/tasks/index', icon: 'List', color: accent },
+  { label: '充值', path: '/pages/recharge/index', icon: 'Wallet', color: accent },
+  { label: '流水', path: '/pages/ledger/index', icon: 'Memo', color: accent },
+  { label: '通知', path: '/pages/notices/index', icon: 'Bell', color: accent },
+  //{ label: '协议', path: '/pages/agreement/index', icon: 'Document', color: accent },
+  { label: '联系', path: '/pages/contact/index', icon: 'Phone', color: accent },
+])
+
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+function applyUser(data: any) {
+  user.value = data
+  nickname.value = data.nickname != null ? '' + data.nickname : ''
+  avatar.value = fileUrl(data.avatar)
+  if (data.walletBalance != null) balance.value = parseFloat('' + data.walletBalance)
+}
+async function loadWatermark() {
+  try {
+    watermark.value = await fetchWatermarkPref()
+  } catch (e) {
+    // 未开启水印或无权限时不展示该卡片
+    watermark.value = null
+  }
+}
+async function saveWatermark(enabled: boolean) {
+  savingWatermark.value = true
+  try {
+    watermark.value = await updateWatermarkPref(enabled)
+    toast(translate(enabled ? '已开启显示水印' : '已关闭显示水印'))
+  } catch (err) {
+    toast((err as Error).message)
+    loadWatermark()
+  } finally {
+    savingWatermark.value = false
+  }
+}
+async function load() {
+  try {
+    const data = await fetchProfile()
+    applyUser(data)
+    saveUser(data)
+  } catch (e) {
+    // 使用缓存资料
+  }
+  try {
+    const w = await wallet()
+    if (w != null && w.balance != null) balance.value = parseFloat('' + w.balance)
+  } catch (e) {
+    // 余额加载失败时使用资料中的 walletBalance
+  }
+}
+function watermarkHint(): string {
+  if (watermark.value == null) return ''
+  if (watermark.value.canClose != true) return translate('当前账号不支持关闭显示水印，AI 生成内容将保留水印标识。')
+  if (watermark.value.isMember == true) return translate('会员可关闭显示水印，关闭后仍保留文件元数据中的隐式标识。')
+  return translate('站点已开放所有用户关闭显示水印，关闭后仍保留文件元数据中的隐式标识。')
+}
+function toggleWatermark() {
+  if (watermark.value == null || savingWatermark.value) return
+  if (watermark.value.canClose != true) {
+    toast(translate('当前账号不支持关闭显示水印'))
+    return
+  }
+  // 关闭前弹合规提示，开启直接提交。
+  if (watermark.value.enabled != true) {
+    saveWatermark(true)
+    return
+  }
+  watermarkAck.value = false
+  watermarkAckVisible.value = true
+}
+function toggleWatermarkAck() {
+  watermarkAck.value = !watermarkAck.value
+}
+function closeWatermarkAck() {
+  watermarkAckVisible.value = false
+}
+async function confirmDisableWatermark() {
+  if (savingWatermark.value) return
+  if (!watermarkAck.value) {
+    toast(translate('请先勾选合规提示'))
+    return
+  }
+  watermarkAckVisible.value = false
+  await saveWatermark(false)
+}
+function nickFirst(): string {
+  if (nickname.value != '') return nickname.value.substring(0, 1)
+  return translate('我')
+}
+function accountText(): string {
+  if (user.value == null) return ''
+  if (user.value.phone != null && '' + user.value.phone != '') return '' + user.value.phone
+  if (user.value.email != null && '' + user.value.email != '') return '' + user.value.email
+  return ''
+}
+function phoneText(): string {
+  if (user.value == null || user.value.phone == null || '' + user.value.phone == '') return translate('未绑定')
+  return '' + user.value.phone
+}
+function emailText(): string {
+  if (user.value == null || user.value.email == null || '' + user.value.email == '') return translate('未绑定')
+  return '' + user.value.email
+}
+function levelText(): string {
+  if (user.value == null || user.value.level == null) return translate('普通会员')
+  return '' + user.value.level
+}
+function planText(): string {
+  if (user.value == null || user.value.planName == null || '' + user.value.planName == '') return translate('未开通')
+  return '' + user.value.planName
+}
+function balanceText(): string {
+  if (balance.value != null && !isNaN(balance.value)) return money(balance.value)
+  if (user.value != null && user.value.walletBalance != null) return money(user.value.walletBalance)
+  return '0.00'
+}
+function createdAtText(): string {
+  if (user.value == null || user.value.createdAt == null) return '—'
+  const text = fmtTime('' + user.value.createdAt)
+  if (text == '') return '—'
+  return text
+}
+function shortcutGlyph(item: any): string {
+  if (item == null) return ''
+  return iconGlyph('' + item.icon)
+}
+function shortcutStyle(item: any): any {
+  const color = item != null && item.color != null ? '' + item.color : ''
+  return { color: color != '' ? color : '#1c2837' }
+}
+function goShortcut(item: any) {
+  if (item == null || item.path == null) return
+  go('' + item.path)
+}
+function openPwd() {
+  oldPassword.value = ''
+  newPassword.value = ''
+  confirmPassword.value = ''
+  pwdVisible.value = true
+}
+function closePwd() {
+  pwdVisible.value = false
+}
+function noop() {}
+function changeAvatar() {
+  uni.chooseImage({
+    count: 1,
+    success: async (res: any) => {
+      if (res.tempFilePaths == null || res.tempFilePaths.length == 0) return
+      const file = res.tempFiles != null && res.tempFiles.length > 0 ? res.tempFiles[0] : null
+      if (file != null) {
+        const size = file.size != null ? parseFloat('' + file.size) : 0
+        if (size > 5 * 1024 * 1024) {
+          toast(translate('请选择 5MB 以内的图片'))
+          return
+        }
+        if (file.type != null && ('' + file.type).indexOf('image') < 0) {
+          toast(translate('请选择 5MB 以内的图片'))
+          return
+        }
+      }
+      try {
+        const data = await uploadAvatar('' + res.tempFilePaths[0])
+        const url = data != null && data.url != null ? '' + data.url : ''
+        if (url == '') {
+          toast(translate('上传失败'))
+          return
+        }
+        await updateProfile({ avatar: url })
+        avatar.value = fileUrl(url)
+        if (user.value != null) user.value.avatar = url
+        saveUser(user.value)
+        toast(translate('头像已更新'))
+      } catch (err) {
+        toast((err as Error).message)
+      }
+    },
+  })
+}
+async function saveNickname() {
+  const value = nickname.value.trim()
+  if (value == '') {
+    toast(translate('昵称不能为空'))
+    return
+  }
+  try {
+    await updateProfile({ nickname: value })
+    if (user.value == null) user.value = {}
+    user.value.nickname = value
+    saveUser(user.value)
+    toast(translate('昵称已更新'))
+  } catch (err) {
+    toast((err as Error).message)
+  }
+}
+function needsOldPassword(): boolean {
+  return user.value != null && user.value.hasPassword === true
+}
+async function savePassword() {
+  if (saving.value) return
+  if (needsOldPassword() && oldPassword.value == '') {
+    toast(translate('请填写当前密码'))
+    return
+  }
+  if (newPassword.value == '') {
+    toast(translate('请填写新密码'))
+    return
+  }
+  if (newPassword.value.length < 6) {
+    toast(translate('新密码至少 6 位'))
+    return
+  }
+  if (newPassword.value != confirmPassword.value) {
+    toast(translate('两次输入的新密码不一致'))
+    return
+  }
+  saving.value = true
+  try {
+    await changePassword(oldPassword.value, newPassword.value)
+    if (user.value != null) user.value.hasPassword = true
+    oldPassword.value = ''
+    newPassword.value = ''
+    confirmPassword.value = ''
+    pwdVisible.value = false
+    toast(translate('密码修改成功'))
+  } catch (err) {
+    toast((err as Error).message)
+  } finally {
+    saving.value = false
+  }
+}
+function logout() {
+  uni.showModal({
+    title: translate('退出登录'),
+    content: translate('确定要退出当前账号吗？'),
+    success: async (res: any) => {
+      if (!res.confirm) return
+      try {
+        await logoutApi()
+      } catch (e) {
+        // 忽略退出接口异常
+      }
+      clearAuth()
+      uni.reLaunch({ url: '/pages/index/index' })
+    },
+  })
+}
+function goPath(path: string) {
+  go(path)
+}
+
+// 修改密码弹窗打开时锁住页面滚动，关闭后恢复。
+watch(pwdVisible, (value: any) => {
+  if (value) lockPageScroll()
+  else unlockPageScroll()
+})
+// 关闭显示水印的合规提示弹窗同样锁定页面滚动。
+watch(watermarkAckVisible, (value: any) => {
+  if (value) lockPageScroll()
+  else unlockPageScroll()
+})
+
+onLoad(() => {
+  if (getToken() == '') {
+    toast(translate('请先登录'))
+    uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/settings/index') })
+    return
+  }
+  const cached = getStoredUser()
+  if (cached != null) applyUser(cached)
+  load()
+  loadWatermark()
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   padding: 32rpx 32rpx 80rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }
@@ -581,7 +573,7 @@ export default {
   align-items: center;
 }
 
-.row .input {
+.row-input {
   flex: 1;
 }
 
@@ -876,5 +868,10 @@ export default {
   color: var(--cs-text, #1c2837);
   font-size: 24rpx;
   line-height: 36rpx;
+}
+
+.cs-icon {
+  font-family: 'cs-icons';
+  font-weight: normal;
 }
 </style>

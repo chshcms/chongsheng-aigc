@@ -33,6 +33,16 @@
 - [ ] 构建产出 `dist/module.mjs` + `dist/module.css`
 - [ ] `vue` 已打包，未设 external
 
+## 布局与宽度适配
+
+- [ ] 站点页根容器、页头内层、主内容区均为 `width: 100%; max-width: none`，没有固定 `max-width`（1180 / 1440 等）居中造成的宽屏左右留白
+- [ ] 站点页只在内容区保留左右内边距（PC 24px / 移动 12px），窄屏无横向滚动（宽表格有 `overflow-x: auto` 容器）
+- [ ] 插件内页头不吸顶（不与站点 64px sticky 顶栏叠压），宽度撑满
+- [ ] 后台管理页根容器 `padding: 0; min-height: 0; background: transparent`，没有自建重复标题 / 独立背景 / `min-height: 100vh`
+- [ ] 后台表格、表单、弹窗宽度撑满宿主管理容器，两栏布局在窄容器下可折叠为单列
+- [ ] Teleport 到 body 的弹窗 / 自定义下拉带独立浮层 class，内部按钮、输入框、边框与主题变量生效正常
+- [ ] 在 1920 / 1440 / 768 / 375 宽度下分别检查前台与后台：无左右留白、无横向滚动、弹窗不溢出
+
 ## 主题与语言
 
 - [ ] 颜色、背景、边框使用 `--site-*` 变量，没有写死十六进制色值
@@ -86,7 +96,7 @@
 - [ ] 新建应用初版 manifest `version` 为 `1.0.0`（禁止从 `0.x` 或日期版本起步）
 - [ ] manifest `version` 已按状态处理：从未提交上架可保持原版本；已提交上架或分发后再次改动必须提升
 - [ ] 已执行 `scripts/pack.ps1` 生成 `dist/<code>-<version>.zip`，可导入总后台提交上架
-- [ ] 已生成源码包 `dist/<code>-<version>-src.zip`（根目录 `<code>-source/`：`manifest.json`、`module.mjs`、`module.css` 与 `backend/`（`go.mod`、`go.sum`、`cmd/<code>/main.go`、`internal/...`）；不含前端源码，`backend/` 已验证可独立 `go build`）
+- [ ] 已生成源码包 `dist/<code>-<version>-src.zip`（根目录 `<code>-source/`：`manifest.json`、`module.mjs`、`module.css` 与 `backend/`（`go.mod`、`go.sum`、`cmd/<code>/main.go`）；不含前端源码，也不包含 `server/internal/plugin` 目录）
 
 ## 体验
 

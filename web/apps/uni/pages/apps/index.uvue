@@ -23,7 +23,7 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { fetchPage } from '../../utils/api.uts'
 import { getSchemeKey, schemeOf } from '../../utils/site-theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
@@ -32,118 +32,110 @@ import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
 import { applyNavigationBarColor, withThemeVars } from '../../utils/theme.uts'
 import { emitReachBottom } from '../../utils/app-events.uts'
 
-export default {
-  data() {
-    return {
-      // 装修页数据：仅渲染后台配置的 apps 页面物料。
-      blocks: [] as any[],
-      pageStyle: {} as any,
-      // 当前配色方案：装修渲染器内切换后同步，驱动页面根容器背景更新。
-      pageScheme: schemeOf(getSchemeKey()) as any,
-      decoLoaded: false,
-      narrow: false,
-      // 顶部状态栏高度：应用中心没有 cs-navbar，需要页面自行让出状态栏。
-      safeTop: 0,
-    }
-  },
-  onLoad() {
-    this.safeTop = getStatusBarHeight()
-    // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
-    applyNavigationBarColor()
-    // #ifdef H5
-    this.detectWidth()
-    // #endif
-    // 底部导航切换会重建页面：先用缓存立即渲染上次内容，再后台刷新。
-    const cached: any = readPageCache('apps')
-    if (cached != null) {
-      this.blocks = cached.blocks
-      if (cached.style != null) this.pageStyle = cached.style
-      this.decoLoaded = true
-    }
-    this.loadDeco()
-  },
-  async onPullDownRefresh() {
-    try {
-      await this.loadDeco()
-    } finally {
-      uni.stopPullDownRefresh()
-    }
-  },
-  // 小程序 / App 页面触底：转给装修渲染器自动加载列表下一页。
-  onReachBottom() {
-    emitReachBottom()
-  },
-  methods: {
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    // 装修渲染器内切换配色风格后，同步方案并刷新页面根容器底色。
-    onSchemeChange() {
-      this.pageScheme = schemeOf(getSchemeKey())
-      applyNavigationBarColor()
-    },
-    // 桌面浏览器预览时按 480px 手机画布居中，与装修预览保持一致。
-    detectWidth() {
-      var width = 0
-      try {
-        const info = uni.getWindowInfo()
-        width = info.windowWidth
-      } catch (e) {
-        try {
-          width = uni.getSystemInfoSync().windowWidth
-        } catch (e2) {
-          width = 0
-        }
-      }
-      this.narrow = width > 480
-    },
-    // 装修页页面级背景色 + 窄屏居中。
-    pageStyleObj(): any {
-      const out: any = {}
-      // 选择配色风格后，页面底色跟随风格，未选择时用装修配置。
-      const sc: any = this.pageScheme
-      if (sc != null && sc.background != null && '' + sc.background != '') {
-        out['backgroundColor'] = '' + sc.background
-      } else if (this.pageStyle != null) {
-        const bg = this.pageStyle['background']
-        if (bg != null && '' + bg != '') out['backgroundColor'] = '' + bg
-      }
-      if (this.narrow) {
-        out['maxWidth'] = '480px'
-        out['marginLeft'] = 'auto'
-        out['marginRight'] = 'auto'
-      }
-      // 吸顶导航会用自身背景填充状态栏区域，此时页面不再重复让出间距。
-      if (this.safeTop > 0 && !hasStickyNavbar(this.blocks) && !hasStickyTitleAtTop(this.blocks)) out['paddingTop'] = this.safeTop + 'px'
-      return withThemeVars(out)
-    },
-    async loadDeco() {
-      // 有缓存时不再切回加载态，避免每次切换底部导航都闪一次「加载中」。
-      if (this.blocks.length == 0) this.decoLoaded = false
-      try {
-        const page = await fetchPage('apps')
-        if (page != null) {
-          const blocks = page.blocks
-          this.blocks = blocks == null ? [] : blocks
-          if (page.style != null) this.pageStyle = page.style
-          writePageCache('apps', this.blocks, this.pageStyle)
-        } else if (this.blocks.length == 0) {
-          this.blocks = [] as any[]
-        }
-      } catch (e) {
-        // 刷新失败时保留缓存内容，避免已展示的页面突然变成错误页。
-        if (this.blocks.length == 0) this.blocks = [] as any[]
-      }
-      this.decoLoaded = true
-    },
-  },
+// 装修页数据：仅渲染后台配置的 apps 页面物料。
+const blocks = ref<any[]>([])
+const pageStyle = ref<any>({})
+// 当前配色方案：装修渲染器内切换后同步，驱动页面根容器背景更新。
+const pageScheme = ref<any>(schemeOf(getSchemeKey()))
+const decoLoaded = ref(false)
+const narrow = ref(false)
+// 顶部状态栏高度：应用中心没有 cs-navbar，需要页面自行让出状态栏。
+const safeTop = ref(0)
+
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
 }
+// 装修渲染器内切换配色风格后，同步方案并刷新页面根容器底色。
+function onSchemeChange() {
+  pageScheme.value = schemeOf(getSchemeKey())
+  applyNavigationBarColor()
+}
+// 桌面浏览器预览时按 480px 手机画布居中，与装修预览保持一致。
+function detectWidth() {
+  var width = 0
+  try {
+    const info = uni.getWindowInfo()
+    width = info.windowWidth
+  } catch (e) {
+    try {
+      width = uni.getSystemInfoSync().windowWidth
+    } catch (e2) {
+      width = 0
+    }
+  }
+  narrow.value = width > 480
+}
+// 装修页页面级背景色 + 窄屏居中。
+function pageStyleObj(): any {
+  const out: any = {}
+  // 选择配色风格后，页面底色跟随风格，未选择时用装修配置。
+  const sc: any = pageScheme.value
+  if (sc != null && sc.background != null && '' + sc.background != '') {
+    out['backgroundColor'] = '' + sc.background
+  } else if (pageStyle.value != null) {
+    const bg = pageStyle.value['background']
+    if (bg != null && '' + bg != '') out['backgroundColor'] = '' + bg
+  }
+  if (narrow.value) {
+    out['maxWidth'] = '480px'
+    out['marginLeft'] = 'auto'
+    out['marginRight'] = 'auto'
+  }
+  // 吸顶导航会用自身背景填充状态栏区域，此时页面不再重复让出间距。
+  if (safeTop.value > 0 && !hasStickyNavbar(blocks.value) && !hasStickyTitleAtTop(blocks.value)) out['paddingTop'] = safeTop.value + 'px'
+  return withThemeVars(out)
+}
+async function loadDeco() {
+  // 有缓存时不再切回加载态，避免每次切换底部导航都闪一次「加载中」。
+  if (blocks.value.length == 0) decoLoaded.value = false
+  try {
+    const page = await fetchPage('apps')
+    if (page != null) {
+      const list = page.blocks
+      blocks.value = list == null ? [] : list
+      if (page.style != null) pageStyle.value = page.style
+      writePageCache('apps', blocks.value, pageStyle.value)
+    } else if (blocks.value.length == 0) {
+      blocks.value = [] as any[]
+    }
+  } catch (e) {
+    // 刷新失败时保留缓存内容，避免已展示的页面突然变成错误页。
+    if (blocks.value.length == 0) blocks.value = [] as any[]
+  }
+  decoLoaded.value = true
+}
+onLoad(() => {
+  safeTop.value = getStatusBarHeight()
+  // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
+  applyNavigationBarColor()
+  // #ifdef H5
+  detectWidth()
+  // #endif
+  // 底部导航切换会重建页面：先用缓存立即渲染上次内容，再后台刷新。
+  const cached: any = readPageCache('apps')
+  if (cached != null) {
+    blocks.value = cached.blocks
+    if (cached.style != null) pageStyle.value = cached.style
+    decoLoaded.value = true
+  }
+  loadDeco()
+})
+onPullDownRefresh(async () => {
+  try {
+    await loadDeco()
+  } finally {
+    uni.stopPullDownRefresh()
+  }
+})
+// 小程序 / App 页面触底：转给装修渲染器自动加载列表下一页。
+onReachBottom(() => {
+  emitReachBottom()
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   background-color: var(--cs-bg, #f6f8fc);
 }
 

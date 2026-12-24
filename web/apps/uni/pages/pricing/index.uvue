@@ -72,199 +72,193 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { billingSummary, billingPlans } from '../../utils/api.uts'
 import { getToken } from '../../utils/storage.uts'
 import { go, money, fmtTime, toast } from '../../utils/util.uts'
 import { withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 
-export default {
-  data() {
-    return {
-      logged: false,
-      loading: false,
-      mode: '',
-      summary: null as any,
-      plans: [] as any[],
-    }
-  },
-  onShow() {
-    this.logged = getToken() != ''
-    this.load()
-  },
-  async onPullDownRefresh() {
-    try {
-      this.logged = getToken() != ''
-      await this.load()
-    } finally {
-      uni.stopPullDownRefresh()
-    }
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    isIndependent(): boolean {
-      return this.mode == 'independent'
-    },
-    currentPlan(): string {
-      if (this.summary == null || this.summary.subscription == null) return translate('未开通')
-      const plan = this.summary.subscription
-      return plan.planName != null && '' + plan.planName != '' ? '' + plan.planName : translate('未开通')
-    },
-    expireText(): string {
-      if (this.summary == null || this.summary.subscription == null) return translate('按量使用余额')
-      const plan = this.summary.subscription
-      if (plan.expireAt != null && '' + plan.expireAt != '') return translate('到期时间 ') + fmtTime('' + plan.expireAt)
-      return translate('长期有效')
-    },
-    balanceText(): string {
-      if (this.summary == null || this.summary.wallet == null) return '0.00'
-      return money(this.summary.wallet.balance)
-    },
-    async load() {
-      this.loading = true
-      try {
-        if (this.logged) {
-          try {
-            this.summary = await billingSummary()
-            this.mode = this.summary != null && this.summary.mode != null ? '' + this.summary.mode : ''
-          } catch (e) {
-            this.summary = null
-            this.mode = ''
-          }
-        }
-        this.plans = await this.buildPlans()
-      } catch (e) {
-        this.plans = []
-      } finally {
-        this.loading = false
-      }
-    },
-    async buildPlans(): Promise<any[]> {
-      const data = await billingPlans()
-      const raw: any[] = Array.isArray(data) ? data : []
-      // 与 PC Pricing.vue 一致：下架（disabled）套餐不展示、不可下单。
-      const list: any[] = raw.filter((row) => (row != null && row.status != null ? '' + row.status : '') != 'disabled')
-      var currentCode = ''
-      if (this.summary != null && this.summary.mode != null && '' + this.summary.mode == 'independent' && this.summary.subscription != null && this.summary.subscription.planCode != null) {
-        currentCode = '' + this.summary.subscription.planCode
-      }
-      const result: any[] = []
-      for (var i = 0; i < list.length; i++) {
-        const item = list[i]
-        const code = item.code != null ? '' + item.code : ''
-        const features: string[] = []
-        if (item.features != null && Array.isArray(item.features)) {
-          const source: string[] = item.features
-          for (var j = 0; j < source.length; j++) features.push('' + source[j])
-        }
-        result.push({
-          id: '' + item.id,
-          code: code,
-          name: item.name != null ? '' + item.name : translate('套餐'),
-          description: item.description != null && '' + item.description != '' ? '' + item.description : translate('解锁完整创作能力'),
-          priceText: money(item.price),
-          periodDays: item.periodDays != null ? item.periodDays : 30,
-          quotas: this.quotaList(item.quota),
-          features: features,
-          current: currentCode != '' && currentCode == code,
-        })
-      }
-      return result
-    },
-    quotaList(quota: any): any[] {
-      const out: any[] = []
-      if (quota == null) return out
-      if (Array.isArray(quota)) {
-        const list: any[] = quota
-        for (var i = 0; i < list.length; i++) {
-          const q = list[i]
-          const capability = q.capability != null ? '' + q.capability : ''
-          const limit = q.limit != null ? q.limit : 0
-          const unit = q.unit != null && '' + q.unit != '' ? '' + q.unit : this.quotaUnit(capability)
-          const text = this.amountText(limit)
-          out.push({ label: this.quotaLabel(capability), value: unit != '' ? text + ' ' + unit : text })
-        }
-        return out
-      }
-      const keys: string[] = Object.keys(quota)
-      for (var k = 0; k < keys.length; k++) {
-        const key = keys[k]
-        const limit = parseFloat('' + quota[key])
-        if (!(limit > 0)) continue
-        const text = this.amountText(limit)
-        const unit = this.quotaUnit(key)
-        out.push({ label: this.quotaLabel(key), value: unit != '' ? text + ' ' + unit : text })
-      }
-      return out
-    },
-    amountText(value: any): string {
-      const num = parseFloat('' + value)
-      if (isNaN(num)) return '0'
-      if (num == Math.floor(num)) return '' + num
-      return num.toFixed(2)
-    },
-    quotaLabel(capability: string): string {
-      if (capability == 'chat') return translate('对话额度')
-      if (capability == 'embedding') return translate('向量化')
-      if (capability == 'rerank') return translate('重排')
-      if (capability == 'image') return translate('图片')
-      if (capability == 'video') return translate('视频')
-      if (capability == 'audio') return translate('音频')
-      if (capability == 'tts') return translate('语音合成')
-      if (capability == 'asr') return translate('语音识别')
-      if (capability == 'music') return translate('音乐')
-      if (capability == 'moderation') return translate('内容审核')
-      if (capability == 'credit') return translate('积分')
-      return capability
-    },
-    quotaUnit(capability: string): string {
-      if (capability == 'chat' || capability == 'embedding' || capability == 'rerank') return translate('千 tokens')
-      if (capability == 'image') return translate('张')
-      if (capability == 'video' || capability == 'audio') return translate('秒')
-      if (capability == 'tts') return translate('千字符')
-      if (capability == 'asr') return translate('分钟')
-      if (capability == 'music') return translate('首')
-      if (capability == 'moderation') return translate('次')
-      return ''
-    },
-    buy(item: any) {
-      const target = '/pages/recharge/index?tab=plans&plan=' + encodeURIComponent(item.code)
-      if (getToken() == '') {
-        toast(translate('请先登录'))
-        uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(target) })
-        return
-      }
-      go(target)
-    },
-    requireAndGo(path: string) {
-      if (getToken() == '') {
-        toast(translate('请先登录'))
-        uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(path) })
-        return
-      }
-      go(path)
-    },
-    goPath(path: string) {
-      go(path)
-    },
-    goLogin() {
-      uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/pricing/index') })
-    },
-  },
+const logged = ref(false)
+const loading = ref(false)
+const mode = ref('')
+const summary = ref<any>(null)
+const plans = ref<any[]>([])
+
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+function quotaUnit(capability: string): string {
+  if (capability == 'chat' || capability == 'embedding' || capability == 'rerank') return translate('千 tokens')
+  if (capability == 'image') return translate('张')
+  if (capability == 'video' || capability == 'audio') return translate('秒')
+  if (capability == 'tts') return translate('千字符')
+  if (capability == 'asr') return translate('分钟')
+  if (capability == 'music') return translate('首')
+  if (capability == 'moderation') return translate('次')
+  return ''
+}
+function quotaLabel(capability: string): string {
+  if (capability == 'chat') return translate('对话额度')
+  if (capability == 'embedding') return translate('向量化')
+  if (capability == 'rerank') return translate('重排')
+  if (capability == 'image') return translate('图片')
+  if (capability == 'video') return translate('视频')
+  if (capability == 'audio') return translate('音频')
+  if (capability == 'tts') return translate('语音合成')
+  if (capability == 'asr') return translate('语音识别')
+  if (capability == 'music') return translate('音乐')
+  if (capability == 'moderation') return translate('内容审核')
+  if (capability == 'credit') return translate('积分')
+  return capability
+}
+function amountText(value: any): string {
+  const num = parseFloat('' + value)
+  if (isNaN(num)) return '0'
+  if (num == Math.floor(num)) return '' + num
+  return num.toFixed(2)
+}
+function quotaList(quota: any): any[] {
+  const out: any[] = []
+  if (quota == null) return out
+  if (Array.isArray(quota)) {
+    const list: any[] = quota
+    for (var i = 0; i < list.length; i++) {
+      const q = list[i]
+      const capability = q.capability != null ? '' + q.capability : ''
+      const limit = q.limit != null ? q.limit : 0
+      const unit = q.unit != null && '' + q.unit != '' ? '' + q.unit : quotaUnit(capability)
+      const text = amountText(limit)
+      out.push({ label: quotaLabel(capability), value: unit != '' ? text + ' ' + unit : text })
+    }
+    return out
+  }
+  const keys: string[] = Object.keys(quota)
+  for (var k = 0; k < keys.length; k++) {
+    const key = keys[k]
+    const limit = parseFloat('' + quota[key])
+    if (!(limit > 0)) continue
+    const text = amountText(limit)
+    const unit = quotaUnit(key)
+    out.push({ label: quotaLabel(key), value: unit != '' ? text + ' ' + unit : text })
+  }
+  return out
+}
+async function buildPlans(): Promise<any[]> {
+  const data = await billingPlans()
+  const raw: any[] = Array.isArray(data) ? data : []
+  // 与 PC Pricing.vue 一致：下架（disabled）套餐不展示、不可下单。
+  const list: any[] = raw.filter((row) => (row != null && row.status != null ? '' + row.status : '') != 'disabled')
+  var currentCode = ''
+  if (summary.value != null && summary.value.mode != null && '' + summary.value.mode == 'independent' && summary.value.subscription != null && summary.value.subscription.planCode != null) {
+    currentCode = '' + summary.value.subscription.planCode
+  }
+  const result: any[] = []
+  for (var i = 0; i < list.length; i++) {
+    const item = list[i]
+    const code = item.code != null ? '' + item.code : ''
+    const features: string[] = []
+    if (item.features != null && Array.isArray(item.features)) {
+      const source: string[] = item.features
+      for (var j = 0; j < source.length; j++) features.push('' + source[j])
+    }
+    result.push({
+      id: '' + item.id,
+      code: code,
+      name: item.name != null ? '' + item.name : translate('套餐'),
+      description: item.description != null && '' + item.description != '' ? '' + item.description : translate('解锁完整创作能力'),
+      priceText: money(item.price),
+      periodDays: item.periodDays != null ? item.periodDays : 30,
+      quotas: quotaList(item.quota),
+      features: features,
+      current: currentCode != '' && currentCode == code,
+    })
+  }
+  return result
+}
+async function load() {
+  loading.value = true
+  try {
+    if (logged.value) {
+      try {
+        summary.value = await billingSummary()
+        mode.value = summary.value != null && summary.value.mode != null ? '' + summary.value.mode : ''
+      } catch (e) {
+        summary.value = null
+        mode.value = ''
+      }
+    }
+    plans.value = await buildPlans()
+  } catch (e) {
+    plans.value = []
+  } finally {
+    loading.value = false
+  }
+}
+function isIndependent(): boolean {
+  return mode.value == 'independent'
+}
+function currentPlan(): string {
+  if (summary.value == null || summary.value.subscription == null) return translate('未开通')
+  const plan = summary.value.subscription
+  return plan.planName != null && '' + plan.planName != '' ? '' + plan.planName : translate('未开通')
+}
+function expireText(): string {
+  if (summary.value == null || summary.value.subscription == null) return translate('按量使用余额')
+  const plan = summary.value.subscription
+  if (plan.expireAt != null && '' + plan.expireAt != '') return translate('到期时间 ') + fmtTime('' + plan.expireAt)
+  return translate('长期有效')
+}
+function balanceText(): string {
+  if (summary.value == null || summary.value.wallet == null) return '0.00'
+  return money(summary.value.wallet.balance)
+}
+function buy(item: any) {
+  const target = '/pages/recharge/index?tab=plans&plan=' + encodeURIComponent(item.code)
+  if (getToken() == '') {
+    toast(translate('请先登录'))
+    uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(target) })
+    return
+  }
+  go(target)
+}
+function requireAndGo(path: string) {
+  if (getToken() == '') {
+    toast(translate('请先登录'))
+    uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent(path) })
+    return
+  }
+  go(path)
+}
+function goPath(path: string) {
+  go(path)
+}
+function goLogin() {
+  uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/pricing/index') })
+}
+
+onPageShow(() => {
+  logged.value = getToken() != ''
+  load()
+})
+
+onPullDownRefresh(async () => {
+  try {
+    logged.value = getToken() != ''
+    await load()
+  } finally {
+    uni.stopPullDownRefresh()
+  }
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   padding: 32rpx 32rpx 64rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }

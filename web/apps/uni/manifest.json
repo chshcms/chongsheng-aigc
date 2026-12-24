@@ -6,7 +6,12 @@
 	"versionName": "0.1.0",
 	"versionCode": "1",
 	"locale": "zh-Hans",
-	"uni-app-x": {},
+	"uni-app-x": {
+		"vapor": true,
+		"styleIsolationVersion": "2",
+		"vapor-render-target": "bytecode",
+		"vapor-default-script-lang": "ts"
+	},
 	"app": {
 		"distribute": {
 			"android": {

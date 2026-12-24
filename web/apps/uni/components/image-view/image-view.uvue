@@ -110,7 +110,7 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { generateImage, taskDetail, cancelTask, assets as fetchAssets } from '../../utils/api.uts'
 import { requireLogin, statusText, toast, fileUrl } from '../../utils/util.uts'
 import { tr as translate } from '../../utils/i18n.uts'
@@ -127,392 +127,383 @@ import { chooseLocalMedia, toDataUrl } from '../../utils/attach-picker.uts'
 import { reportContent, reportDetail } from '../../utils/report.uts'
 import { setDetailItem } from '../../utils/detail.uts'
 
-export default {
-  data() {
-    return {
-      prompt: '',
-      model: '',
-      size: '1024x1024',
-      // 比例仅当模型声明 ratio 参数时展示。
-      ratio: '',
-      ratios: [] as any[],
-      count: 1,
-      creating: false,
-      task: null as any,
-      result: [] as any[],
-      works: [] as any[],
-      worksLoading: false,
-      // 当前模型的参数定义，用于让尺寸选项跟随模型变化。
-      paramDefs: [] as any[],
-      // 当前选中的模型声明：提供价目、输入类型与限制。
-      modelItem: null as any,
-      // 当前模型的输入限制（text=字数上限，image=参考图数量上限）。
-      inputLimits: {} as any,
-      // 已选参考图，按顺序以 data URL 提交。
-      refs: [] as string[],
-      sizes: [
-        { label: '方图 1024×1024', value: '1024x1024' },
-        { label: '竖图 768×1024', value: '768x1024' },
-        { label: '横图 1024×768', value: '1024x768' },
-      ],
-      counts: [
-        { label: '1 张', value: 1 },
-        { label: '2 张', value: 2 },
-        { label: '3 张', value: 3 },
-        { label: '4 张', value: 4 },
-      ],
-    }
-  },
-  props: {
-    // 统一应用详情页内嵌时传入的初始提示词。
-    initialPrompt: { type: String, default: '' },
-    // 装修应用容器可覆盖的标题与副标题。
-    title: { type: String, default: '' },
-    subtitle: { type: String, default: '' },
-    // 容器内容已包含「我的作品」时，隐藏组件自带的作品区，避免重复。
-    hideWorks: { type: Boolean, default: false },
-    // 装修里配置的作品区标题与展示数量（0 表示使用默认值）。
-    worksTitle: { type: String, default: '' },
-    worksLimit: { type: Number, default: 0 },
-  },
-  mounted() {
-    if (this.initialPrompt != '') {
-      this.prompt = decodeURIComponent(this.initialPrompt).trim()
-    }
-    // 作品区被隐藏时不再请求作品接口，避免无意义的加载。
-    if (!this.hideWorks) this.loadWorks()
-  },
-  watch: {
-    // 详情页点击推荐文案后把新文案回填到输入框，无需重新挂载组件。
-    initialPrompt: function (value: any) {
-      if (value == null || value == '') return
-      try {
-        this.prompt = decodeURIComponent('' + value).trim()
-      } catch (e) {
-        this.prompt = ('' + value).trim()
-      }
-    },
-  },
-  methods: {
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    statusText(value: string): string {
-      return translate(statusText(value))
-    },
-    // 读取当前模型声明中的参数选项。
-    paramOptions(key: string): string[] {
-      const out: string[] = []
-      for (var i = 0; i < this.paramDefs.length; i++) {
-        const def = this.paramDefs[i]
-        if (def.key != key || def.options == null) continue
-        for (var j = 0; j < def.options.length; j++) {
-          if (def.options[j] != null && '' + def.options[j] != '') out.push('' + def.options[j])
-        }
-        break
-      }
-      return out
-    },
-    sizeDefaults(): any[] {
-      return [
-        { label: '方图 1024×1024', value: '1024x1024' },
-        { label: '竖图 768×1024', value: '768x1024' },
-        { label: '横图 1024×768', value: '1024x768' },
-      ]
-    },
-    // 模型切换后重建尺寸选项，并纠正失效的当前值。
-    onModelSelect(item: any) {
-      this.modelItem = item
-      this.paramDefs = item != null && item.paramDefs != null ? item.paramDefs : []
-      this.inputLimits = item != null && item.inputLimits != null ? item.inputLimits : {}
-      this.applySizeOptions()
-      const limit = this.promptLimit()
-      if (this.prompt.length > limit) this.prompt = this.prompt.substring(0, limit)
-      // 不支持图片输入的模型清空参考图；数量上限变小时移除超出的素材。
-      if (!this.refAllowed()) this.refs = []
-      while (this.refs.length > this.refLimit()) this.refs.splice(this.refs.length - 1, 1)
-    },
-    // 模型未声明输入类型时按支持图片处理，避免加载完成前按钮闪没。
-    refAllowed(): boolean {
-      if (this.modelItem == null) return true
-      const kinds = modelInputKinds(this.modelItem)
-      return kinds.length == 0 || kinds.indexOf('image') >= 0
-    },
-    // 参考图数量上限：取模型 inputLimits.image，未配置时默认 3 张，后端单任务最多 4 张。
-    refLimit(): number {
-      var value = inputCountLimit(this.modelItem, 'image', 3)
-      if (value > 4) value = 4
-      return value
-    },
-    // 画面描述字数上限：取模型 inputLimits.text，未配置时默认 500 字。
-    promptLimit(): number {
-      return inputCharLimit(this.modelItem, 500)
-    },
-    canAddRef(): boolean {
-      return this.refAllowed() && this.refs.length < this.refLimit()
-    },
-    // 当前尺寸档位对应的价格参数，与后台组合价配置保持一致。
-    priceParams(): any {
-      return { size: imageSizeVariant(this.imageSizeFor()) }
-    },
-    selectedPrice(): any {
-      return matchModelPrice(this.modelItem, this.priceParams())
-    },
-    priceLabel(): string {
-      return priceText(this.selectedPrice(), this.modelItem)
-    },
-    inputPriceLabel(): string {
-      return inputPriceText(this.selectedPrice())
-    },
-    // 参考图按顺序命名：图片1、图片2…
-    refLabel(index: number): string {
-      return translate('图片') + (index + 1)
-    },
-    removeRef(index: number) {
-      this.refs.splice(index, 1)
-    },
-    pickRefImage() {
-      if (!this.canAddRef()) {
-        toast(translate('参考图数量已达上限'))
-        return
-      }
-      const self: any = this
-      // #ifdef H5
-      const input = document.createElement('input')
-      input.type = 'file'
-      input.accept = 'image/*'
-      input.onchange = function (e: any) {
-        const target: any = e.target
-        const file = target.files != null && target.files.length > 0 ? target.files[0] : null
-        if (file == null) return
-        if (file.type.split('/')[0] != 'image') {
-          toast(translate('请选择图片文件'))
-          return
-        }
-        const reader = new FileReader()
-        reader.onload = function () {
-          self.refs.push('' + (reader.result != null ? reader.result : ''))
-        }
-        reader.onerror = function () {
-          toast(translate('图片读取失败'))
-        }
-        reader.readAsDataURL(file)
-      }
-      input.click()
-      // #endif
-      // #ifndef H5
-      // 小程序 / App：从相册选图，按剩余数量多选。
-      const remain = this.refLimit() - this.refs.length
-      chooseLocalMedia('image', remain, function (files: any[]) {
-        for (var i = 0; i < files.length; i++) self.addLocalRef(files[i])
-      })
-      // #endif
-    },
-    addLocalRef(file: any) {
-      const self: any = this
-      if (this.refs.length >= this.refLimit()) return
-      toDataUrl('' + file.path, '' + file.name, 'image').then(function (url: string) {
-        if (self.refs.length >= self.refLimit()) return
-        self.refs.push(url)
-      }).catch(function () {
-        toast(translate('图片读取失败'))
-      })
-    },
-    applySizeOptions() {
-      const base = this.paramOptions('size')
-      const next: any[] = []
-      if (base.length > 0) {
-        for (var i = 0; i < base.length; i++) next.push({ label: base[i], value: base[i] })
-      } else {
-        const defaults = this.sizeDefaults()
-        for (var k = 0; k < defaults.length; k++) next.push(defaults[k])
-      }
-      this.sizes = next
-      var valid = false
-      for (var m = 0; m < next.length; m++) {
-        if (next[m].value == this.size) valid = true
-      }
-      if (!valid && next.length > 0) this.size = next[0].value
+const props = defineProps({
+  // 统一应用详情页内嵌时传入的初始提示词。
+  initialPrompt: { type: String, default: '' },
+  // 装修应用容器可覆盖的标题与副标题。
+  title: { type: String, default: '' },
+  subtitle: { type: String, default: '' },
+  // 容器内容已包含「我的作品」时，隐藏组件自带的作品区，避免重复。
+  hideWorks: { type: Boolean, default: false },
+  // 装修里配置的作品区标题与展示数量（0 表示使用默认值）。
+  worksTitle: { type: String, default: '' },
+  worksLimit: { type: Number, default: 0 },
+})
 
-      // 比例：仅模型声明了 ratio 参数时展示，默认取第一项。
-      const ratioOptions = this.paramOptions('ratio')
-      const rnext: any[] = []
-      for (var n = 0; n < ratioOptions.length; n++) rnext.push({ label: ratioOptions[n], value: ratioOptions[n] })
-      this.ratios = rnext
-      var ratioOk = false
-      for (var q = 0; q < rnext.length; q++) {
-        if (rnext[q].value == this.ratio) ratioOk = true
-      }
-      if (!ratioOk) this.ratio = rnext.length > 0 ? rnext[0].value : ''
-    },
-    // 清晰度 + 比例合成后台需要的 WxH；无比例参数时直接使用清晰度值。
-    imageSizeFor(): string {
-      if (this.ratios.length == 0 || this.ratio == '') return this.size
-      const tier = ('' + this.size).toUpperCase()
-      var height = 1024
-      if (tier.indexOf('4K') >= 0) height = 4096
-      else if (tier.indexOf('2K') >= 0) height = 2048
-      else if (tier.indexOf('1K') >= 0) height = 1024
-      else {
-        const dims = ('' + this.size).toLowerCase().split('x')
-        if (dims.length == 2) {
-          const h = parseInt(dims[1])
-          if (!isNaN(h) && h > 0) height = h
-        }
-      }
-      const parts = this.ratio.split(':')
-      if (parts.length != 2) return this.size
-      const w = Number(parts[0])
-      const h = Number(parts[1])
-      if (isNaN(w) || isNaN(h) || w <= 0 || h <= 0) return this.size
-      return Math.round((height * w) / h / 2) * 2 + 'x' + height
-    },
-    taskShortId(): string {
-      if (this.task == null || this.task.id == null) return ''
-      const id = '' + this.task.id
-      return id.length > 6 ? id.substring(id.length - 6) : id
-    },
-    barStyle(): any {
-      var progress = 0
-      if (this.task != null && this.task.progress != null) progress = this.task.progress
-      if (progress < 0) progress = 0
-      if (progress > 100) progress = 100
-      return { width: progress + '%' }
-    },
-    // 「更多」跳转我的资产页，用 reLaunch 避免页面栈叠加。
-    openAssets() {
-      uni.reLaunch({ url: '/pages/assets/index' })
-    },
-    async loadWorks() {
-      this.worksLoading = true
-      try {
-        const res = await fetchAssets(1, this.worksLimit > 0 ? this.worksLimit : 24, 'image')
-        const list: any[] = res != null && res.list != null ? res.list : []
-        const mapped: any[] = []
-        for (var i = 0; i < list.length; i++) {
-          const item = list[i]
-          mapped.push({
-            id: '' + item.id,
-            url: fileUrl(item.url),
-            thumb: fileUrl(item.thumbUrl != null && '' + item.thumbUrl != '' ? item.thumbUrl : item.url),
-          })
-        }
-        this.works = mapped
-      } catch (e) {
-        this.works = []
-      } finally {
-        this.worksLoading = false
-      }
-    },
-    async submit() {
-      if (this.creating) return
-      const prompt = this.prompt.trim()
-      if (prompt == '') {
-        toast(translate('请描述想生成的画面'))
-        return
-      }
-      if (!requireLogin('/pages/apps/detail?code=ai-drawing')) return
-      this.creating = true
-      this.task = null
-      this.result = []
-      try {
-        const payload: any = {
-          prompt: prompt,
-          size: this.imageSizeFor(),
-          n: this.count,
-          scene: 'site.image',
-          requestId: 'site-' + Date.now() + '-' + Math.floor(Math.random() * 1000000),
-        }
-        // 模型选择值 providerKey::model 拆成后端入参。
-        const parts = this.model.split('::')
-        if (parts.length > 1) {
-          payload.providerKey = parts[0]
-          payload.model = parts[1]
-        }
-        // 参考图：有素材时按顺序提交 data URL 列表。
-        if (this.refs.length > 0) {
-          payload.refImages = this.refs
-        }
-        const created = await generateImage(payload)
-        this.task = created
-        await this.poll(created.id)
-      } catch (err) {
-        toast((err as Error).message)
-      } finally {
-        this.creating = false
-      }
-    },
-    async poll(id: string) {
-      for (var i = 0; i < 60; i++) {
-        const current = await taskDetail(id)
-        this.task = current
-        if (current.status === 'succeeded' || current.status === 'failed' || current.status === 'canceled') {
-          if (current.status === 'succeeded') {
-            this.collectResult(current)
-            toast(translate('图片已生成'))
-          } else if (current.status === 'failed') {
-            toast(current.errorMsg != null ? '' + current.errorMsg : translate('生成失败'))
-          }
-          await this.loadWorks()
-          return
-        }
-        await new Promise<any>((resolve) => setTimeout(resolve, 1500))
-      }
-    },
-    collectResult(task: any) {
-      const list: any[] = task.assets != null ? task.assets : []
-      const mapped: any[] = []
-      for (var i = 0; i < list.length; i++) {
-        const item = list[i]
-        mapped.push({
-          url: fileUrl(item.url),
-          thumb: fileUrl(item.thumbUrl != null && '' + item.thumbUrl != '' ? item.thumbUrl : item.url),
-        })
-      }
-      this.result = mapped
-    },
-    async cancel() {
-      if (this.task == null) return
-      try {
-        this.task = await cancelTask(this.task.id)
-        toast(translate('任务已取消'))
-      } catch (err) {
-        toast((err as Error).message)
-      }
-    },
-    previewAt(index: number) {
-      const urls: string[] = []
-      for (var i = 0; i < this.result.length; i++) urls.push(this.result[i].url)
-      uni.previewImage({ urls: urls, current: urls[index] })
-    },
-    // 举报本次生成的图片结果。
-    reportResults() {
-      const urls: string[] = []
-      for (var i = 0; i < this.result.length; i++) urls.push('' + this.result[i].url)
-      reportContent('AI图片', reportDetail(this.prompt, urls))
-    },
-    // 作品点击统一进入作品详情页。
-    openWork(item: any) {
-      if (item == null) return
-      setDetailItem({
-        id: item.id,
-        kind: 'image',
-        kindName: translate('图片'),
-        title: translate('图片作品'),
-        url: item.url,
-        cover: item.thumb,
-        mine: true,
-      }, true)
-      uni.navigateTo({ url: '/pages/asset-detail/index' })
-    },
-  },
+const prompt = ref('')
+const model = ref('')
+const size = ref('1024x1024')
+// 比例仅当模型声明 ratio 参数时展示。
+const ratio = ref('')
+const ratios = ref([] as any[])
+const count = ref(1)
+const creating = ref(false)
+const task = ref(null as any)
+const result = ref([] as any[])
+const works = ref([] as any[])
+const worksLoading = ref(false)
+// 当前模型的参数定义，用于让尺寸选项跟随模型变化。
+const paramDefs = ref([] as any[])
+// 当前选中的模型声明：提供价目、输入类型与限制。
+const modelItem = ref(null as any)
+// 当前模型的输入限制（text=字数上限，image=参考图数量上限）。
+const inputLimits = ref({} as any)
+// 已选参考图，按顺序以 data URL 提交。
+const refs = ref([] as string[])
+const sizes = ref([
+  { label: '方图 1024×1024', value: '1024x1024' },
+  { label: '竖图 768×1024', value: '768x1024' },
+  { label: '横图 1024×768', value: '1024x768' },
+])
+const counts = ref([
+  { label: '1 张', value: 1 },
+  { label: '2 张', value: 2 },
+  { label: '3 张', value: 3 },
+  { label: '4 张', value: 4 },
+])
+
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
 }
+function statusText(value: string): string {
+  return translate(statusText(value))
+}
+// 读取当前模型声明中的参数选项。
+function paramOptions(key: string): string[] {
+  const out: string[] = []
+  for (var i = 0; i < paramDefs.value.length; i++) {
+    const def = paramDefs.value[i]
+    if (def.key != key || def.options == null) continue
+    for (var j = 0; j < def.options.length; j++) {
+      if (def.options[j] != null && '' + def.options[j] != '') out.push('' + def.options[j])
+    }
+    break
+  }
+  return out
+}
+function sizeDefaults(): any[] {
+  return [
+    { label: '方图 1024×1024', value: '1024x1024' },
+    { label: '竖图 768×1024', value: '768x1024' },
+    { label: '横图 1024×768', value: '1024x768' },
+  ]
+}
+// 清晰度 + 比例合成后台需要的 WxH；无比例参数时直接使用清晰度值。
+function imageSizeFor(): string {
+  if (ratios.value.length == 0 || ratio.value == '') return size.value
+  const tier = ('' + size.value).toUpperCase()
+  var height = 1024
+  if (tier.indexOf('4K') >= 0) height = 4096
+  else if (tier.indexOf('2K') >= 0) height = 2048
+  else if (tier.indexOf('1K') >= 0) height = 1024
+  else {
+    const dims = ('' + size.value).toLowerCase().split('x')
+    if (dims.length == 2) {
+      const h = parseInt(dims[1])
+      if (!isNaN(h) && h > 0) height = h
+    }
+  }
+  const parts = ratio.value.split(':')
+  if (parts.length != 2) return size.value
+  const w = Number(parts[0])
+  const h = Number(parts[1])
+  if (isNaN(w) || isNaN(h) || w <= 0 || h <= 0) return size.value
+  return Math.round((height * w) / h / 2) * 2 + 'x' + height
+}
+// 模型未声明输入类型时按支持图片处理，避免加载完成前按钮闪没。
+function refAllowed(): boolean {
+  if (modelItem.value == null) return true
+  const kinds = modelInputKinds(modelItem.value)
+  return kinds.length == 0 || kinds.indexOf('image') >= 0
+}
+// 参考图数量上限：取模型 inputLimits.image，未配置时默认 3 张，后端单任务最多 4 张。
+function refLimit(): number {
+  var value = inputCountLimit(modelItem.value, 'image', 3)
+  if (value > 4) value = 4
+  return value
+}
+// 画面描述字数上限：取模型 inputLimits.text，未配置时默认 500 字。
+function promptLimit(): number {
+  return inputCharLimit(modelItem.value, 500)
+}
+function canAddRef(): boolean {
+  return refAllowed() && refs.value.length < refLimit()
+}
+function applySizeOptions() {
+  const base = paramOptions('size')
+  const next: any[] = []
+  if (base.length > 0) {
+    for (var i = 0; i < base.length; i++) next.push({ label: base[i], value: base[i] })
+  } else {
+    const defaults = sizeDefaults()
+    for (var k = 0; k < defaults.length; k++) next.push(defaults[k])
+  }
+  sizes.value = next
+  var valid = false
+  for (var m = 0; m < next.length; m++) {
+    if (next[m].value == size.value) valid = true
+  }
+  if (!valid && next.length > 0) size.value = next[0].value
+
+  // 比例：仅模型声明了 ratio 参数时展示，默认取第一项。
+  const ratioOptions = paramOptions('ratio')
+  const rnext: any[] = []
+  for (var n = 0; n < ratioOptions.length; n++) rnext.push({ label: ratioOptions[n], value: ratioOptions[n] })
+  ratios.value = rnext
+  var ratioOk = false
+  for (var q = 0; q < rnext.length; q++) {
+    if (rnext[q].value == ratio.value) ratioOk = true
+  }
+  if (!ratioOk) ratio.value = rnext.length > 0 ? rnext[0].value : ''
+}
+// 模型切换后重建尺寸选项，并纠正失效的当前值。
+function onModelSelect(item: any) {
+  modelItem.value = item
+  paramDefs.value = item != null && item.paramDefs != null ? item.paramDefs : []
+  inputLimits.value = item != null && item.inputLimits != null ? item.inputLimits : {}
+  applySizeOptions()
+  const limit = promptLimit()
+  if (prompt.value.length > limit) prompt.value = prompt.value.substring(0, limit)
+  // 不支持图片输入的模型清空参考图；数量上限变小时移除超出的素材。
+  if (!refAllowed()) refs.value = []
+  while (refs.value.length > refLimit()) refs.value.splice(refs.value.length - 1, 1)
+}
+// 当前尺寸档位对应的价格参数，与后台组合价配置保持一致。
+function priceParams(): any {
+  return { size: imageSizeVariant(imageSizeFor()) }
+}
+function selectedPrice(): any {
+  return matchModelPrice(modelItem.value, priceParams())
+}
+function priceLabel(): string {
+  return priceText(selectedPrice(), modelItem.value)
+}
+function inputPriceLabel(): string {
+  return inputPriceText(selectedPrice())
+}
+// 参考图按顺序命名：图片1、图片2…
+function refLabel(index: number): string {
+  return translate('图片') + (index + 1)
+}
+function removeRef(index: number) {
+  refs.value.splice(index, 1)
+}
+function addLocalRef(file: any) {
+  if (refs.value.length >= refLimit()) return
+  toDataUrl('' + file.path, '' + file.name, 'image').then(function (url: string) {
+    if (refs.value.length >= refLimit()) return
+    refs.value.push(url)
+  }).catch(function () {
+    toast(translate('图片读取失败'))
+  })
+}
+function pickRefImage() {
+  if (!canAddRef()) {
+    toast(translate('参考图数量已达上限'))
+    return
+  }
+  // #ifdef H5
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = 'image/*'
+  input.onchange = function (e: any) {
+    const target: any = e.target
+    const file = target.files != null && target.files.length > 0 ? target.files[0] : null
+    if (file == null) return
+    if (file.type.split('/')[0] != 'image') {
+      toast(translate('请选择图片文件'))
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = function () {
+      refs.value.push('' + (reader.result != null ? reader.result : ''))
+    }
+    reader.onerror = function () {
+      toast(translate('图片读取失败'))
+    }
+    reader.readAsDataURL(file)
+  }
+  input.click()
+  // #endif
+  // #ifndef H5
+  // 小程序 / App：从相册选图，按剩余数量多选。
+  const remain = refLimit() - refs.value.length
+  chooseLocalMedia('image', remain, function (files: any[]) {
+    for (var i = 0; i < files.length; i++) addLocalRef(files[i])
+  })
+  // #endif
+}
+function taskShortId(): string {
+  if (task.value == null || task.value.id == null) return ''
+  const id = '' + task.value.id
+  return id.length > 6 ? id.substring(id.length - 6) : id
+}
+function barStyle(): any {
+  var progress = 0
+  if (task.value != null && task.value.progress != null) progress = task.value.progress
+  if (progress < 0) progress = 0
+  if (progress > 100) progress = 100
+  return { width: progress + '%' }
+}
+// 「更多」跳转我的资产页，用 reLaunch 避免页面栈叠加。
+function openAssets() {
+  uni.reLaunch({ url: '/pages/assets/index' })
+}
+async function loadWorks() {
+  worksLoading.value = true
+  try {
+    const res = await fetchAssets(1, props.worksLimit > 0 ? props.worksLimit : 24, 'image')
+    const list: any[] = res != null && res.list != null ? res.list : []
+    const mapped: any[] = []
+    for (var i = 0; i < list.length; i++) {
+      const item = list[i]
+      mapped.push({
+        id: '' + item.id,
+        url: fileUrl(item.url),
+        thumb: fileUrl(item.thumbUrl != null && '' + item.thumbUrl != '' ? item.thumbUrl : item.url),
+      })
+    }
+    works.value = mapped
+  } catch (e) {
+    works.value = []
+  } finally {
+    worksLoading.value = false
+  }
+}
+function collectResult(task: any) {
+  const list: any[] = task.assets != null ? task.assets : []
+  const mapped: any[] = []
+  for (var i = 0; i < list.length; i++) {
+    const item = list[i]
+    mapped.push({
+      url: fileUrl(item.url),
+      thumb: fileUrl(item.thumbUrl != null && '' + item.thumbUrl != '' ? item.thumbUrl : item.url),
+    })
+  }
+  result.value = mapped
+}
+async function poll(id: string) {
+  for (var i = 0; i < 60; i++) {
+    const current = await taskDetail(id)
+    task.value = current
+    if (current.status === 'succeeded' || current.status === 'failed' || current.status === 'canceled') {
+      if (current.status === 'succeeded') {
+        collectResult(current)
+        toast(translate('图片已生成'))
+      } else if (current.status === 'failed') {
+        toast(current.errorMsg != null ? '' + current.errorMsg : translate('生成失败'))
+      }
+      await loadWorks()
+      return
+    }
+    await new Promise<any>((resolve) => setTimeout(resolve, 1500))
+  }
+}
+async function submit() {
+  if (creating.value) return
+  const promptText = prompt.value.trim()
+  if (promptText == '') {
+    toast(translate('请描述想生成的画面'))
+    return
+  }
+  if (!requireLogin('/pages/apps/detail?code=ai-drawing')) return
+  creating.value = true
+  task.value = null
+  result.value = []
+  try {
+    const payload: any = {
+      prompt: promptText,
+      size: imageSizeFor(),
+      n: count.value,
+      scene: 'site.image',
+      requestId: 'site-' + Date.now() + '-' + Math.floor(Math.random() * 1000000),
+    }
+    // 模型选择值 providerKey::model 拆成后端入参。
+    const parts = model.value.split('::')
+    if (parts.length > 1) {
+      payload.providerKey = parts[0]
+      payload.model = parts[1]
+    }
+    // 参考图：有素材时按顺序提交 data URL 列表。
+    if (refs.value.length > 0) {
+      payload.refImages = refs.value
+    }
+    const created = await generateImage(payload)
+    task.value = created
+    await poll(created.id)
+  } catch (err) {
+    toast((err as Error).message)
+  } finally {
+    creating.value = false
+  }
+}
+async function cancel() {
+  if (task.value == null) return
+  try {
+    task.value = await cancelTask(task.value.id)
+    toast(translate('任务已取消'))
+  } catch (err) {
+    toast((err as Error).message)
+  }
+}
+function previewAt(index: number) {
+  const urls: string[] = []
+  for (var i = 0; i < result.value.length; i++) urls.push(result.value[i].url)
+  uni.previewImage({ urls: urls, current: urls[index] })
+}
+// 举报本次生成的图片结果。
+function reportResults() {
+  const urls: string[] = []
+  for (var i = 0; i < result.value.length; i++) urls.push('' + result.value[i].url)
+  reportContent('AI图片', reportDetail(prompt.value, urls))
+}
+// 作品点击统一进入作品详情页。
+function openWork(item: any) {
+  if (item == null) return
+  setDetailItem({
+    id: item.id,
+    kind: 'image',
+    kindName: translate('图片'),
+    title: translate('图片作品'),
+    url: item.url,
+    cover: item.thumb,
+    mine: true,
+  }, true)
+  uni.navigateTo({ url: '/pages/asset-detail/index' })
+}
+
+// 详情页点击推荐文案后把新文案回填到输入框，无需重新挂载组件。
+watch(() => props.initialPrompt, (value: any) => {
+  if (value == null || value == '') return
+  try {
+    prompt.value = decodeURIComponent('' + value).trim()
+  } catch (e) {
+    prompt.value = ('' + value).trim()
+  }
+})
+
+onMounted(() => {
+  if (props.initialPrompt != '') {
+    prompt.value = decodeURIComponent(props.initialPrompt).trim()
+  }
+  // 作品区被隐藏时不再请求作品接口，避免无意义的加载。
+  if (!props.hideWorks) loadWorks()
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   /* 页面留白由应用容器统一绘制，避免与外层容器叠加。 */
   background-color: var(--cs-bg, #f6f8fc);
 }

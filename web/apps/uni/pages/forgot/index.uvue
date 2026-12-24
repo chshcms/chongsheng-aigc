@@ -39,102 +39,94 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { sendResetCode, resetPassword } from '../../utils/api.uts'
 import { toast } from '../../utils/util.uts'
 import { withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 
-export default {
-  data() {
-    return {
-      account: '',
-      code: '',
-      password: '',
-      confirm: '',
-      loading: false,
-      countdown: 0,
-      timer: 0 as any,
-    }
-  },
-  onUnload() {
-    if (this.timer != 0) clearInterval(this.timer)
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    async sendCode() {
-      if (this.countdown > 0) return
-      const account = this.account.trim()
-      if (account == '') {
-        toast(translate('请输入账号'))
-        return
-      }
-      try {
-        await sendResetCode(account)
-        toast(translate('验证码已发送'))
-        this.countdown = 60
-        this.timer = setInterval(() => {
-          this.countdown = this.countdown - 1
-          if (this.countdown <= 0) {
-            clearInterval(this.timer)
-            this.timer = 0
-          }
-        }, 1000)
-      } catch (err) {
-        toast((err as Error).message)
-      }
-    },
-    async submit() {
-      if (this.loading) return
-      const account = this.account.trim()
-      if (account == '') {
-        toast(translate('请输入账号'))
-        return
-      }
-      if (this.code.trim() == '') {
-        toast(translate('请输入验证码'))
-        return
-      }
-      if (this.password.length < 6) {
-        toast(translate('密码至少 6 位'))
-        return
-      }
-      if (this.password != this.confirm) {
-        toast(translate('两次输入的密码不一致'))
-        return
-      }
-      this.loading = true
-      try {
-        await resetPassword(account, this.code.trim(), this.password)
-        toast(translate('密码已重置，请重新登录'))
-        setTimeout(() => {
-          uni.redirectTo({ url: '/pages/login/index' })
-        }, 600)
-      } catch (err) {
-        toast((err as Error).message)
-      } finally {
-        this.loading = false
-      }
-    },
-    goLogin() {
-      const pages = getCurrentPages()
-      if (pages.length > 1) uni.navigateBack()
-      else uni.redirectTo({ url: '/pages/login/index' })
-    },
-  },
+const account = ref('')
+const code = ref('')
+const password = ref('')
+const confirm = ref('')
+const loading = ref(false)
+const countdown = ref(0)
+const timer = ref<any>(0)
+
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+async function sendCode() {
+  if (countdown.value > 0) return
+  const accountValue = account.value.trim()
+  if (accountValue == '') {
+    toast(translate('请输入账号'))
+    return
+  }
+  try {
+    await sendResetCode(accountValue)
+    toast(translate('验证码已发送'))
+    countdown.value = 60
+    timer.value = setInterval(() => {
+      countdown.value = countdown.value - 1
+      if (countdown.value <= 0) {
+        clearInterval(timer.value)
+        timer.value = 0
+      }
+    }, 1000)
+  } catch (err) {
+    toast((err as Error).message)
+  }
+}
+async function submit() {
+  if (loading.value) return
+  const accountValue = account.value.trim()
+  if (accountValue == '') {
+    toast(translate('请输入账号'))
+    return
+  }
+  if (code.value.trim() == '') {
+    toast(translate('请输入验证码'))
+    return
+  }
+  if (password.value.length < 6) {
+    toast(translate('密码至少 6 位'))
+    return
+  }
+  if (password.value != confirm.value) {
+    toast(translate('两次输入的密码不一致'))
+    return
+  }
+  loading.value = true
+  try {
+    await resetPassword(accountValue, code.value.trim(), password.value)
+    toast(translate('密码已重置，请重新登录'))
+    setTimeout(() => {
+      uni.redirectTo({ url: '/pages/login/index' })
+    }, 600)
+  } catch (err) {
+    toast((err as Error).message)
+  } finally {
+    loading.value = false
+  }
+}
+function goLogin() {
+  const pages = getCurrentPages()
+  if (pages.length > 1) uni.navigateBack()
+  else uni.redirectTo({ url: '/pages/login/index' })
+}
+onUnload(() => {
+  if (timer.value != 0) clearInterval(timer.value)
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   padding: 44rpx 36rpx 80rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }

@@ -67,7 +67,7 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { orders as fetchOrders, payIntent } from '../../utils/api.uts'
 import { withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
@@ -75,191 +75,185 @@ import { getToken } from '../../utils/storage.uts'
 import { fmtTime, money, toast, fileUrl } from '../../utils/util.uts'
 import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
 
-export default {
-  data() {
-    return {
-      logged: false,
-      loading: false,
-      status: '',
-      page: 1,
-      pageSize: 20,
-      total: 0,
-      hasMore: false,
-      orders: [] as any[],
-      intent: null as any,
-      statuses: [
-        { value: '', label: translate('全部') },
-        { value: 'pending', label: translate('待支付') },
-        { value: 'paid', label: translate('已完成') },
-        { value: 'canceled', label: translate('已取消') },
-      ],
-    }
-  },
-  onLoad() {
-    this.logged = getToken() != ''
-    if (!this.logged) {
-      toast(translate('请先登录'))
-      uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/orders/index') })
-      return
-    }
-    this.load(true)
-  },
-  async onPullDownRefresh() {
-    try {
-      if (this.logged) await this.load(true)
-    } finally {
-      uni.stopPullDownRefresh()
-    }
-  },
-  onReachBottom() {
-    if (!this.logged || !this.hasMore || this.loading) return
-    this.load(false)
-  },
-  watch: {
-    // 支付弹窗打开时锁住页面滚动，关闭后恢复。
-    intent: function (value: any) {
-      if (value != null) lockPageScroll()
-      else unlockPageScroll()
-    },
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    async load(reset: boolean) {
-      if (reset) {
-        this.page = 1
-        this.orders = []
-      }
-      this.loading = true
-      try {
-        const res = await fetchOrders(this.page, this.pageSize, this.status)
-        const list: any[] = res != null && res.list != null ? res.list : []
-        const mapped: any[] = []
-        for (var i = 0; i < list.length; i++) {
-          const item = list[i]
-          const kind = item.kind != null ? '' + item.kind : ''
-          const orderStatus = item.status != null ? '' + item.status : ''
-          const channel = item.channel != null ? '' + item.channel : ''
-          const remark = item.remark != null ? '' + item.remark : ''
-          const planName = item.planName != null ? '' + item.planName : ''
-          mapped.push({
-            id: '' + item.id,
-            orderNo: item.orderNo != null ? '' + item.orderNo : '',
-            kindLabel: this.kindLabel(kind),
-            planName: planName,
-            metaText: this.metaText(channel, remark, planName),
-            amountText: money(item.amount),
-            status: orderStatus,
-            statusLabel: this.statusLabel(orderStatus),
-            payable: orderStatus == 'pending' && (channel == 'wechat' || channel == 'alipay'),
-            time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
-          })
-        }
-        this.orders = reset ? mapped : this.orders.concat(mapped)
-        this.total = res != null && res.total != null ? res.total : this.orders.length
-        this.hasMore = this.orders.length < this.total
-        if (this.hasMore) this.page = this.page + 1
-      } catch (e) {
-        if (reset) this.orders = []
-        this.hasMore = false
-        toast((e as Error).message)
-      } finally {
-        this.loading = false
-      }
-    },
-    statusLabel(status: string): string {
-      if (status == 'pending') return translate('待支付')
-      if (status == 'paid') return translate('已完成')
-      if (status == 'canceled' || status == 'cancelled') return translate('已取消')
-      if (status == 'closed') return translate('已关闭')
-      if (status == 'refunded') return translate('已退款')
-      return status == '' ? translate('未知') : status
-    },
-    kindLabel(kind: string): string {
-      if (kind == 'subscription' || kind == 'plan') return translate('会员开通')
-      if (kind == 'recharge') return translate('积分充值')
-      return translate('订单')
-    },
-    channelLabel(channel: string): string {
-      if (channel == 'wechat') return translate('微信支付')
-      if (channel == 'alipay') return translate('支付宝')
-      if (channel == 'wallet') return translate('余额支付')
-      if (channel == 'manual') return translate('线下支付')
-      if (channel == 'free') return translate('免费')
-      if (channel == 'miniapp') return translate('小程序支付')
-      return channel
-    },
-    metaText(channel: string, remark: string, planName: string): string {
-      const parts: string[] = []
-      const channelText = this.channelLabel(channel)
-      if (channelText != '') parts.push(channelText)
-      const note = remark != '' ? remark : planName
-      if (note != '') parts.push(note)
-      return parts.join(' · ')
-    },
-    changeStatus(value: string) {
-      if (this.status == value) return
-      this.status = value
-      this.load(true)
-    },
-    loadMore() {
-      this.load(false)
-    },
-    async pay(item: any) {
-      try {
-        const data = await payIntent(item.id)
-        this.intent = data == null ? { enabled: false } : data
-      } catch (err) {
-        toast((err as Error).message)
-      }
-    },
-    intentAmountText(): string {
-      if (this.intent == null) return '0.00'
-      return money(this.intent.amount)
-    },
-    intentOrderNo(): string {
-      if (this.intent == null || this.intent.orderNo == null) return ''
-      return '' + this.intent.orderNo
-    },
-    intentTip(): string {
-      if (this.intent == null) return ''
-      if (this.intent.enabled === false) {
-        return this.intent.remark != null && '' + this.intent.remark != '' ? '' + this.intent.remark : translate('支付通道未开通，请联系管理员')
-      }
-      if (this.intent.channel == 'alipay') return translate('请使用支付宝扫码支付')
-      return translate('请使用微信扫码支付')
-    },
-    qrSrc(): string {
-      if (this.intent == null || this.intent.qrCode == null) return ''
-      return fileUrl(this.intent.qrCode)
-    },
-    payUrl(): string {
-      if (this.intent == null || this.intent.payUrl == null) return ''
-      return '' + this.intent.payUrl
-    },
-    closeIntent() {
-      this.intent = null
-    },
-    copyPay() {
-      const url = this.payUrl()
-      if (url == '') return
-      uni.setClipboardData({ data: url })
-      toast(translate('支付链接已复制'))
-    },
-    noop() {},
-  },
+const logged = ref(false)
+const loading = ref(false)
+const status = ref('')
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+const hasMore = ref(false)
+const orders = ref<any[]>([])
+const intent = ref<any>(null)
+const statuses = ref<any[]>([
+  { value: '', label: translate('全部') },
+  { value: 'pending', label: translate('待支付') },
+  { value: 'paid', label: translate('已完成') },
+  { value: 'canceled', label: translate('已取消') },
+])
+
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+function statusLabel(status: string): string {
+  if (status == 'pending') return translate('待支付')
+  if (status == 'paid') return translate('已完成')
+  if (status == 'canceled' || status == 'cancelled') return translate('已取消')
+  if (status == 'closed') return translate('已关闭')
+  if (status == 'refunded') return translate('已退款')
+  return status == '' ? translate('未知') : status
+}
+function kindLabel(kind: string): string {
+  if (kind == 'subscription' || kind == 'plan') return translate('会员开通')
+  if (kind == 'recharge') return translate('积分充值')
+  return translate('订单')
+}
+function channelLabel(channel: string): string {
+  if (channel == 'wechat') return translate('微信支付')
+  if (channel == 'alipay') return translate('支付宝')
+  if (channel == 'wallet') return translate('余额支付')
+  if (channel == 'manual') return translate('线下支付')
+  if (channel == 'free') return translate('免费')
+  if (channel == 'miniapp') return translate('小程序支付')
+  return channel
+}
+function metaText(channel: string, remark: string, planName: string): string {
+  const parts: string[] = []
+  const channelText = channelLabel(channel)
+  if (channelText != '') parts.push(channelText)
+  const note = remark != '' ? remark : planName
+  if (note != '') parts.push(note)
+  return parts.join(' · ')
+}
+async function load(reset: boolean) {
+  if (reset) {
+    page.value = 1
+    orders.value = []
+  }
+  loading.value = true
+  try {
+    const res = await fetchOrders(page.value, pageSize.value, status.value)
+    const list: any[] = res != null && res.list != null ? res.list : []
+    const mapped: any[] = []
+    for (var i = 0; i < list.length; i++) {
+      const item = list[i]
+      const kind = item.kind != null ? '' + item.kind : ''
+      const orderStatus = item.status != null ? '' + item.status : ''
+      const channel = item.channel != null ? '' + item.channel : ''
+      const remark = item.remark != null ? '' + item.remark : ''
+      const planName = item.planName != null ? '' + item.planName : ''
+      mapped.push({
+        id: '' + item.id,
+        orderNo: item.orderNo != null ? '' + item.orderNo : '',
+        kindLabel: kindLabel(kind),
+        planName: planName,
+        metaText: metaText(channel, remark, planName),
+        amountText: money(item.amount),
+        status: orderStatus,
+        statusLabel: statusLabel(orderStatus),
+        payable: orderStatus == 'pending' && (channel == 'wechat' || channel == 'alipay'),
+        time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
+      })
+    }
+    orders.value = reset ? mapped : orders.value.concat(mapped)
+    total.value = res != null && res.total != null ? res.total : orders.value.length
+    hasMore.value = orders.value.length < total.value
+    if (hasMore.value) page.value = page.value + 1
+  } catch (e) {
+    if (reset) orders.value = []
+    hasMore.value = false
+    toast((e as Error).message)
+  } finally {
+    loading.value = false
+  }
+}
+function intentOrderNo(): string {
+  if (intent.value == null || intent.value.orderNo == null) return ''
+  return '' + intent.value.orderNo
+}
+function intentAmountText(): string {
+  if (intent.value == null) return '0.00'
+  return money(intent.value.amount)
+}
+function intentTip(): string {
+  if (intent.value == null) return ''
+  if (intent.value.enabled === false) {
+    return intent.value.remark != null && '' + intent.value.remark != '' ? '' + intent.value.remark : translate('支付通道未开通，请联系管理员')
+  }
+  if (intent.value.channel == 'alipay') return translate('请使用支付宝扫码支付')
+  return translate('请使用微信扫码支付')
+}
+function qrSrc(): string {
+  if (intent.value == null || intent.value.qrCode == null) return ''
+  return fileUrl(intent.value.qrCode)
+}
+function payUrl(): string {
+  if (intent.value == null || intent.value.payUrl == null) return ''
+  return '' + intent.value.payUrl
+}
+function copyPay() {
+  const url = payUrl()
+  if (url == '') return
+  uni.setClipboardData({ data: url })
+  toast(translate('支付链接已复制'))
+}
+async function pay(item: any) {
+  try {
+    const data = await payIntent(item.id)
+    intent.value = data == null ? { enabled: false } : data
+  } catch (err) {
+    toast((err as Error).message)
+  }
+}
+function changeStatus(value: string) {
+  if (status.value == value) return
+  status.value = value
+  load(true)
+}
+function loadMore() {
+  load(false)
+}
+function closeIntent() {
+  intent.value = null
+}
+function noop() {}
+
+// 支付弹窗打开时锁住页面滚动，关闭后恢复。
+watch(intent, (value: any) => {
+  if (value != null) lockPageScroll()
+  else unlockPageScroll()
+})
+
+onLoad(() => {
+  logged.value = getToken() != ''
+  if (!logged.value) {
+    toast(translate('请先登录'))
+    uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/orders/index') })
+    return
+  }
+  load(true)
+})
+
+onPullDownRefresh(async () => {
+  try {
+    if (logged.value) await load(true)
+  } finally {
+    uni.stopPullDownRefresh()
+  }
+})
+
+onReachBottom(() => {
+  if (!logged.value || !hasMore.value || loading.value) return
+  load(false)
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   padding: 28rpx 32rpx 64rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }

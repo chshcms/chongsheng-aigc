@@ -26,7 +26,7 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { fetchPage } from '../../utils/api.uts'
 import { getSchemeKey, schemeOf } from '../../utils/site-theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
@@ -35,153 +35,146 @@ import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
 import { applyNavigationBarColor, withThemeVars } from '../../utils/theme.uts'
 import { emitReachBottom } from '../../utils/app-events.uts'
 
-export default {
-  data() {
-    return {
-      // 装修页
-      decoLoaded: false,
-      blocks: [] as any[],
-      pageStyle: {} as any,
-      // 当前配色方案：装修渲染器内切换后同步，驱动页面根容器背景更新。
-      pageScheme: schemeOf(getSchemeKey()) as any,
-      narrow: false,
-      safeBottom: 0,
-      // 顶部状态栏高度：个人中心没有 cs-navbar，需要页面自行让出状态栏。
-      safeTop: 0,
-      // 从登录/登出等页面返回时递增，通知渲染器重新拉取用户与资产数据。
-      sessionTick: 0,
-      sessionShown: false,
-    }
-  },
-  onLoad() {
-    this.safeTop = getStatusBarHeight()
-    // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
-    applyNavigationBarColor()
-    this.detectWidth()
-    // 底部导航切换会重建页面：先用缓存立即渲染上次内容，再后台刷新。
-    const cached: any = readPageCache('me')
-    if (cached != null) {
-      this.blocks = this.withoutAssetsBlocks(cached.blocks)
-      if (cached.style != null) this.pageStyle = cached.style
-      this.decoLoaded = true
-    }
-    this.loadDeco()
-  },
-  onShow() {
-    // 首次显示由组件挂载时加载，返回本页时只需刷新登录态相关的数据。
-    if (this.sessionShown) this.sessionTick = this.sessionTick + 1
-    else this.sessionShown = true
-  },
-  async onPullDownRefresh() {
-    try {
-      await this.loadDeco()
-    } finally {
-      uni.stopPullDownRefresh()
-    }
-  },
-  // 小程序 / App 页面触底：转给装修渲染器自动加载列表下一页。
-  onReachBottom() {
-    emitReachBottom()
-  },
-  methods: {
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    // 装修渲染器内切换配色风格后，同步方案并刷新页面根容器底色。
-    onSchemeChange() {
-      this.pageScheme = schemeOf(getSchemeKey())
-      applyNavigationBarColor()
-    },
-    // 桌面浏览器预览时按 480px 手机画布居中，与装修预览保持一致。
-    detectWidth() {
-      var width = 0
-      this.safeBottom = 0
-      try {
-        const info = uni.getWindowInfo()
-        width = info.windowWidth
-        if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
-          this.safeBottom = info.safeAreaInsets.bottom
-        }
-      } catch (e) {
-        try {
-          const info = uni.getSystemInfoSync()
-          width = info.windowWidth
-          if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
-            this.safeBottom = info.safeAreaInsets.bottom
-          }
-        } catch (e2) {
-          width = 0
-        }
-      }
-      // #ifdef H5
-      this.narrow = width > 480
-      // #endif
-    },
-    // 装修页页面级背景色 + 窄屏居中。
-    pageStyleObj(): any {
-      const out: any = {}
-      // 选择配色风格后，页面底色跟随风格，未选择时用装修配置。
-      const sc: any = this.pageScheme
-      if (sc != null && sc.background != null && '' + sc.background != '') {
-        out['backgroundColor'] = '' + sc.background
-      } else if (this.pageStyle != null) {
-        const bg = this.pageStyle['background']
-        if (bg != null && '' + bg != '') out['backgroundColor'] = '' + bg
-      }
-      if (this.narrow) {
-        out['maxWidth'] = '480px'
-        out['marginLeft'] = 'auto'
-        out['marginRight'] = 'auto'
-      }
-      // 装修页自带 tabbar 时由渲染器内的 .tabbar-space 占位；仅有本地 tabbar 时预留 92px + 安全区。
-      out['paddingBottom'] = this.hasTabbar() ? '0px' : (92 + this.safeBottom) + 'px'
-      // 个人中心没有 cs-navbar，页面级让出状态栏；吸顶导航自带背景时不再重复让位。
-      if (this.safeTop > 0 && !hasStickyNavbar(this.blocks) && !hasStickyTitleAtTop(this.blocks)) out['paddingTop'] = this.safeTop + 'px'
-      return withThemeVars(out)
-    },
-    // 装修数据里是否包含底部导航物料（与首页一致）。
-    hasTabbar(): boolean {      for (var i = 0; i < this.blocks.length; i++) {
-        const b = this.blocks[i]
-        if (b != null && b.type == 'tabbar') return true
-      }
-      return false
-    },
-    // 「我的资产」已拆为独立页面：过滤掉历史装修里放在「我的」页内的资产物料。
-    withoutAssetsBlocks(list: any[]): any[] {
-      const out: any[] = []
-      for (var i = 0; i < list.length; i++) {
-        const b: any = list[i]
-        if (b != null && b.type == 'assets') continue
-        out.push(b)
-      }
-      return out
-    },
-    async loadDeco() {
-      try {
-        const page = await fetchPage('me')
-        if (page != null) {
-          const blocks = page.blocks
-          this.blocks = this.withoutAssetsBlocks(blocks == null ? [] : blocks)
-          if (page.style != null) this.pageStyle = page.style
-          writePageCache('me', this.blocks, this.pageStyle)
-        } else if (this.blocks.length == 0) {
-          this.blocks = [] as any[]
-        }
-      } catch (e) {
-        // 刷新失败时保留缓存内容，避免已展示的页面突然变成错误页。
-        if (this.blocks.length == 0) this.blocks = [] as any[]
-      }
-      this.decoLoaded = true
-    },
-  },
+// 装修页
+const decoLoaded = ref(false)
+const blocks = ref<any[]>([])
+const pageStyle = ref<any>({})
+// 当前配色方案：装修渲染器内切换后同步，驱动页面根容器背景更新。
+const pageScheme = ref<any>(schemeOf(getSchemeKey()))
+const narrow = ref(false)
+const safeBottom = ref(0)
+// 顶部状态栏高度：个人中心没有 cs-navbar，需要页面自行让出状态栏。
+const safeTop = ref(0)
+// 从登录/登出等页面返回时递增，通知渲染器重新拉取用户与资产数据。
+const sessionTick = ref(0)
+const sessionShown = ref(false)
+
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
 }
+// 装修渲染器内切换配色风格后，同步方案并刷新页面根容器底色。
+function onSchemeChange() {
+  pageScheme.value = schemeOf(getSchemeKey())
+  applyNavigationBarColor()
+}
+// 装修数据里是否包含底部导航物料（与首页一致）。
+function hasTabbar(): boolean {
+  for (var i = 0; i < blocks.value.length; i++) {
+    const b = blocks.value[i]
+    if (b != null && b.type == 'tabbar') return true
+  }
+  return false
+}
+// 「我的资产」已拆为独立页面：过滤掉历史装修里放在「我的」页内的资产物料。
+function withoutAssetsBlocks(list: any[]): any[] {
+  const out: any[] = []
+  for (var i = 0; i < list.length; i++) {
+    const b: any = list[i]
+    if (b != null && b.type == 'assets') continue
+    out.push(b)
+  }
+  return out
+}
+// 桌面浏览器预览时按 480px 手机画布居中，与装修预览保持一致。
+function detectWidth() {
+  var width = 0
+  safeBottom.value = 0
+  try {
+    const info = uni.getWindowInfo()
+    width = info.windowWidth
+    if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
+      safeBottom.value = info.safeAreaInsets.bottom
+    }
+  } catch (e) {
+    try {
+      const info = uni.getSystemInfoSync()
+      width = info.windowWidth
+      if (info.safeAreaInsets != null && info.safeAreaInsets.bottom != null) {
+        safeBottom.value = info.safeAreaInsets.bottom
+      }
+    } catch (e2) {
+      width = 0
+    }
+  }
+  // #ifdef H5
+  narrow.value = width > 480
+  // #endif
+}
+// 装修页页面级背景色 + 窄屏居中。
+function pageStyleObj(): any {
+  const out: any = {}
+  // 选择配色风格后，页面底色跟随风格，未选择时用装修配置。
+  const sc: any = pageScheme.value
+  if (sc != null && sc.background != null && '' + sc.background != '') {
+    out['backgroundColor'] = '' + sc.background
+  } else if (pageStyle.value != null) {
+    const bg = pageStyle.value['background']
+    if (bg != null && '' + bg != '') out['backgroundColor'] = '' + bg
+  }
+  if (narrow.value) {
+    out['maxWidth'] = '480px'
+    out['marginLeft'] = 'auto'
+    out['marginRight'] = 'auto'
+  }
+  // 装修页自带 tabbar 时由渲染器内的 .tabbar-space 占位；仅有本地 tabbar 时预留 92px + 安全区。
+  out['paddingBottom'] = hasTabbar() ? '0px' : (92 + safeBottom.value) + 'px'
+  // 个人中心没有 cs-navbar，页面级让出状态栏；吸顶导航自带背景时不再重复让位。
+  if (safeTop.value > 0 && !hasStickyNavbar(blocks.value) && !hasStickyTitleAtTop(blocks.value)) out['paddingTop'] = safeTop.value + 'px'
+  return withThemeVars(out)
+}
+async function loadDeco() {
+  try {
+    const page = await fetchPage('me')
+    if (page != null) {
+      const list = page.blocks
+      blocks.value = withoutAssetsBlocks(list == null ? [] : list)
+      if (page.style != null) pageStyle.value = page.style
+      writePageCache('me', blocks.value, pageStyle.value)
+    } else if (blocks.value.length == 0) {
+      blocks.value = [] as any[]
+    }
+  } catch (e) {
+    // 刷新失败时保留缓存内容，避免已展示的页面突然变成错误页。
+    if (blocks.value.length == 0) blocks.value = [] as any[]
+  }
+  decoLoaded.value = true
+}
+onLoad(() => {
+  safeTop.value = getStatusBarHeight()
+  // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
+  applyNavigationBarColor()
+  detectWidth()
+  // 底部导航切换会重建页面：先用缓存立即渲染上次内容，再后台刷新。
+  const cached: any = readPageCache('me')
+  if (cached != null) {
+    blocks.value = withoutAssetsBlocks(cached.blocks)
+    if (cached.style != null) pageStyle.value = cached.style
+    decoLoaded.value = true
+  }
+  loadDeco()
+})
+onPageShow(() => {
+  // 首次显示由组件挂载时加载，返回本页时只需刷新登录态相关的数据。
+  if (sessionShown.value) sessionTick.value = sessionTick.value + 1
+  else sessionShown.value = true
+})
+onPullDownRefresh(async () => {
+  try {
+    await loadDeco()
+  } finally {
+    uni.stopPullDownRefresh()
+  }
+})
+// 小程序 / App 页面触底：转给装修渲染器自动加载列表下一页。
+onReachBottom(() => {
+  emitReachBottom()
+})
 </script>
 
 <style>
 .page {
   width: 100%;
-  min-height: 100vh;
   padding: 0 0 184rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }

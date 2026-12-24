@@ -3,4 +3,4 @@
 package version
 
 // Version 当前框架版本号。
-var Version = "1.0.14"
+var Version = "1.0.15"

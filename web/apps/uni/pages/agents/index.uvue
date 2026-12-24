@@ -43,84 +43,76 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { listAgents } from '../../utils/api.uts'
 import { requireLogin } from '../../utils/util.uts'
 import { iconGlyph } from '../../utils/icon-font.uts'
 import { getAccent, withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 
-export default {
-  data() {
-    return {
-      agents: [] as any[],
-      loading: false,
-      error: '',
-      arrowGlyph: iconGlyph('ArrowRight'),
-    }
-  },
-  onLoad() {
-    this.load()
-  },
-  async onPullDownRefresh() {
-    try {
-      await this.load()
-    } finally {
-      uni.stopPullDownRefresh()
-    }
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    // 箭头图标颜色跟随主题强调色。
-    arrowStyle(): any {
-      return { color: getAccent() }
-    },
-    async load() {
-      this.loading = true
-      this.error = ''
-      try {
-        const data = await listAgents()
-        const list: any[] = Array.isArray(data) ? data : []
-        const mapped: any[] = []
-        for (var i = 0; i < list.length; i++) {
-          const item = list[i]
-          const name = item.name != null ? '' + item.name : translate('智能体')
-          mapped.push({
-            id: '' + item.id,
-            name: name,
-            glyph: name.length > 0 ? name.substring(0, 1) : '智',
-            description: item.description != null && '' + item.description != '' ? '' + item.description : translate('暂无介绍'),
-            kind: item.kind != null ? '' + item.kind : 'chat',
-          })
-        }
-        this.agents = mapped
-      } catch (e) {
-        this.agents = []
-        this.error = translate('智能体加载失败，请稍后重试')
-      } finally {
-        this.loading = false
-      }
-    },
-    openAgent(item: any) {
-      if (!requireLogin('/pages/agents/index')) return
-      uni.navigateTo({
-        url: '/pages/agents/detail?id=' + encodeURIComponent(item.id) + '&name=' + encodeURIComponent(item.name),
-      })
-    },
-  },
+const agents = ref<any[]>([])
+const loading = ref(false)
+const error = ref('')
+const arrowGlyph = ref(iconGlyph('ArrowRight'))
+
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+// 箭头图标颜色跟随主题强调色。
+function arrowStyle(): any {
+  return { color: getAccent() }
+}
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    const data = await listAgents()
+    const list: any[] = Array.isArray(data) ? data : []
+    const mapped: any[] = []
+    for (var i = 0; i < list.length; i++) {
+      const item = list[i]
+      const name = item.name != null ? '' + item.name : translate('智能体')
+      mapped.push({
+        id: '' + item.id,
+        name: name,
+        glyph: name.length > 0 ? name.substring(0, 1) : '智',
+        description: item.description != null && '' + item.description != '' ? '' + item.description : translate('暂无介绍'),
+        kind: item.kind != null ? '' + item.kind : 'chat',
+      })
+    }
+    agents.value = mapped
+  } catch (e) {
+    agents.value = []
+    error.value = translate('智能体加载失败，请稍后重试')
+  } finally {
+    loading.value = false
+  }
+}
+function openAgent(item: any) {
+  if (!requireLogin('/pages/agents/index')) return
+  uni.navigateTo({
+    url: '/pages/agents/detail?id=' + encodeURIComponent(item.id) + '&name=' + encodeURIComponent(item.name),
+  })
+}
+onLoad(() => {
+  load()
+})
+onPullDownRefresh(async () => {
+  try {
+    await load()
+  } finally {
+    uni.stopPullDownRefresh()
+  }
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   padding: 32rpx 32rpx 64rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }
@@ -283,5 +275,10 @@ export default {
   color: var(--cs-muted, #7a8796);
   font-size: 22rpx;
   line-height: 36rpx;
+}
+
+.cs-icon {
+  font-family: 'cs-icons';
+  font-weight: normal;
 }
 </style>

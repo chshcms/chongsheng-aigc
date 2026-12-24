@@ -88,6 +88,31 @@ define: { 'process.env.NODE_ENV': JSON.stringify('production') },
 - CSS 产物固定为 `module.css`，入口运行时按同名 fetch 注入
 - 产物只有 `module.mjs` + `module.css`，由构建脚本拷贝到部署目录
 
+## 宿主布局与宽度适配（必须）
+
+插件挂载在宿主页面内部，必须与宿主容器严丝合缝，不能额外制造左右留白、重复页头或横向滚动。
+
+### 站点前台（`/app/<code>`）
+
+- 宿主对应用页已取消版心与内边距：`.main` 是宽度 100%、无 `max-width`、无 `padding` 的弹性容器，插件的挂载节点也是 100% 宽。
+- 插件根容器、页头内层、主内容区一律 `width: 100%; max-width: none; margin: 0`，**禁止**给它们设置 `max-width: 1180px / 1440px` 等固定版心并 `margin: 0 auto` 居中——宽屏下会出现左右大片空白，表现为「页面宽度不是 100%」。
+- 只在主内容区与页头内层加左右内边距：PC 24px，窄屏（≤760px）12px；根容器加 `overflow-x: clip`，宽表格用 `overflow-x: auto` 容器包裹，保证 375px 下不横向滚动。
+- 站点原生顶栏高 64px 且为 `sticky`，插件内页头不要再用 `position: sticky; top: 0`（会叠压站点顶栏），使用普通文档流；页头保持单行紧凑（品牌 + 页内 Tabs 左右排布，窄屏自动换行）。
+- 应用页根容器可用 `min-height: calc(100vh - 64px)` 填满首屏，避免 `min-height: 100vh` 额外顶出滚动条。
+
+### 租户后台管理页
+
+- 宿主已有「返回应用列表」、多菜单时的顶部 `el-tabs`，后台 Layout 也已有背景与容器内边距；插件根容器必须 `padding: 0; min-height: 0; background: transparent;`，**不要**自建大标题 / 说明头 / 独立背景或 `min-height: 100vh`，否则出现双重留白、重复标题与额外滚动条。
+- 管理页内容卡片宽度撑满宿主容器（`width: 100%`），不要固定 `max-width` 居中；多列表格外包 `overflow-x: auto`。
+- 两栏编辑区（如配置表单 + 预览）在窄容器下用 `@media (max-width: 960px)` 折叠为单列。
+- 后台未注入 `--site-*` 变量，变量必须带兜底（如 `var(--site-brand, var(--cs-brand, #2f6bff))`），且不应写死背景色。
+
+### Teleport 到 body 的浮层（弹窗 / 自定义下拉）
+
+- CSS 变量通常定义在插件根容器上，Teleport 到 `body` 的浮层不再是根容器后代，拿不到这些变量，会导致弹窗内的按钮、输入框、边框全部失样式。
+- 给浮层根节点加独立 class（例如根容器 `xxx-root`、浮层 `xxx-layer`），全局样式用 `body :is(.xxx-root, .xxx-layer)` 同时下发变量与公共类样式；弹窗 / 下拉与根容器保持同一套主题。
+- 弹窗 `max-width: 100%; max-height: 86vh`，底部按钮 `flex-wrap: wrap`，≤640px 收紧内边距；弹窗正文不要用 `white-space: pre-line`（模板里的换行会被渲染成多余空行）。
+
 ## 主题适配（必须）
 
 站点会把当前装修配色下发为根节点 CSS 变量，插件不得写死颜色，也不得假设页面是浅色背景：

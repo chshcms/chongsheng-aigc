@@ -56,175 +56,167 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { notices as fetchNotices, readNotice, readAllNotices } from '../../utils/api.uts'
 import { getToken } from '../../utils/storage.uts'
 import { fmtTime, toast } from '../../utils/util.uts'
 import { withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 
-export default {
-  data() {
-    return {
-      loading: false,
-      page: 1,
-      pageSize: 20,
-      total: 0,
-      hasMore: false,
-      unread: 0,
-      list: [] as any[],
-      visible: [] as any[],
-      kind: '',
-      kinds: [
-        { value: '', label: translate('全部') },
-        { value: 'notice', label: translate('公告') },
-        { value: 'activity', label: translate('活动') },
-        { value: 'system', label: translate('系统') },
-      ],
-    }
-  },
-  onLoad() {
-    if (getToken() == '') {
-      toast(translate('请先登录'))
-      uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/notices/index') })
-      return
-    }
-    this.load(true)
-  },
-  async onPullDownRefresh() {
-    try {
-      await this.load(true)
-    } finally {
-      uni.stopPullDownRefresh()
-    }
-  },
-  onReachBottom() {
-    if (!this.hasMore || this.loading) return
-    this.load(false)
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    async load(reset: boolean) {
-      if (reset) {
-        this.page = 1
-        this.list = []
-        this.visible = []
-      }
-      this.loading = true
-      try {
-        const res = await fetchNotices(this.page, this.pageSize)
-        const source: any[] = res != null && res.list != null ? res.list : []
-        const mapped: any[] = []
-        for (var i = 0; i < source.length; i++) {
-          const item = source[i]
-          const content = item.content != null ? '' + item.content : ''
-          const rawKind = item.kind != null ? '' + item.kind : ''
-          mapped.push({
-            id: '' + item.id,
-            title: item.title != null ? '' + item.title : translate('通知'),
-            content: content,
-            lines: this.splitLines(content),
-            long: content.length > 60,
-            kind: rawKind,
-            kindLabel: this.kindLabel(rawKind),
-            important: item.level != null && '' + item.level == 'warning',
-            pinned: item.pinned === true,
-            read: item.read === true,
-            time: fmtTime(item.publishedAt != null ? '' + item.publishedAt : (item.createdAt != null ? '' + item.createdAt : '')),
-            expanded: false,
-          })
-        }
-        this.list = reset ? mapped : this.list.concat(mapped)
-        this.total = res != null && res.total != null ? res.total : this.list.length
-        this.unread = res != null && res.unreadCount != null ? res.unreadCount : 0
-        this.hasMore = this.list.length < this.total
-        if (this.hasMore) this.page = this.page + 1
-      } catch (e) {
-        if (reset) this.list = []
-        this.hasMore = false
-      } finally {
-        this.loading = false
-        this.applyFilter()
-      }
-    },
-    // 正文按换行拆行渲染（uvue 不支持 v-html / 多行文本）。
-    splitLines(text: string): string[] {
-      if (text == '') return [''] as string[]
-      const parts = text.split('\n')
-      const result: string[] = []
-      for (var i = 0; i < parts.length; i++) {
-        if (parts[i].trim() != '') result.push(parts[i])
-      }
-      if (result.length == 0) result.push('')
-      return result
-    },
-    kindLabel(kind: string): string {
-      if (kind == 'activity') return translate('活动')
-      if (kind == 'system') return translate('系统')
-      return translate('公告')
-    },
-    applyFilter() {
-      if (this.kind == '') {
-        this.visible = this.list
-        return
-      }
-      const result: any[] = []
-      for (var i = 0; i < this.list.length; i++) {
-        if (this.list[i].kind == this.kind) result.push(this.list[i])
-      }
-      this.visible = result
-    },
-    changeKind(value: string) {
-      if (this.kind == value) return
-      this.kind = value
-      this.applyFilter()
-    },
-    loadMore() {
-      if (this.loading) return
-      this.load(false)
-    },
-    toggle(item: any) {
-      item.expanded = !item.expanded
-      if (!item.read) this.markRead(item)
-    },
-    async markRead(item: any) {
-      try {
-        const res = await readNotice(item.id)
-        item.read = true
-        if (res != null && res.unreadCount != null) {
-          this.unread = res.unreadCount
-        } else if (this.unread > 0) {
-          this.unread = this.unread - 1
-        }
-      } catch (e) {
-        // 已读回执失败不阻断阅读
-      }
-    },
-    async readAll() {
-      if (this.unread == 0) return
-      try {
-        await readAllNotices()
-        for (var i = 0; i < this.list.length; i++) this.list[i].read = true
-        this.unread = 0
-        toast(translate('已全部标记为已读'))
-      } catch (err) {
-        toast((err as Error).message)
-      }
-    },
-  },
+const loading = ref(false)
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+const hasMore = ref(false)
+const unread = ref(0)
+const list = ref<any[]>([])
+const visible = ref<any[]>([])
+const kind = ref('')
+const kinds = ref([
+  { value: '', label: translate('全部') },
+  { value: 'notice', label: translate('公告') },
+  { value: 'activity', label: translate('活动') },
+  { value: 'system', label: translate('系统') },
+])
+
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+// 正文按换行拆行渲染（uvue 不支持 v-html / 多行文本）。
+function splitLines(text: string): string[] {
+  if (text == '') return [''] as string[]
+  const parts = text.split('\n')
+  const result: string[] = []
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i].trim() != '') result.push(parts[i])
+  }
+  if (result.length == 0) result.push('')
+  return result
+}
+function kindLabel(kind: string): string {
+  if (kind == 'activity') return translate('活动')
+  if (kind == 'system') return translate('系统')
+  return translate('公告')
+}
+function applyFilter() {
+  if (kind.value == '') {
+    visible.value = list.value
+    return
+  }
+  const result: any[] = []
+  for (var i = 0; i < list.value.length; i++) {
+    if (list.value[i].kind == kind.value) result.push(list.value[i])
+  }
+  visible.value = result
+}
+async function markRead(item: any) {
+  try {
+    const res = await readNotice(item.id)
+    item.read = true
+    if (res != null && res.unreadCount != null) {
+      unread.value = res.unreadCount
+    } else if (unread.value > 0) {
+      unread.value = unread.value - 1
+    }
+  } catch (e) {
+    // 已读回执失败不阻断阅读
+  }
+}
+async function load(reset: boolean) {
+  if (reset) {
+    page.value = 1
+    list.value = []
+    visible.value = []
+  }
+  loading.value = true
+  try {
+    const res = await fetchNotices(page.value, pageSize.value)
+    const source: any[] = res != null && res.list != null ? res.list : []
+    const mapped: any[] = []
+    for (var i = 0; i < source.length; i++) {
+      const item = source[i]
+      const content = item.content != null ? '' + item.content : ''
+      const rawKind = item.kind != null ? '' + item.kind : ''
+      mapped.push({
+        id: '' + item.id,
+        title: item.title != null ? '' + item.title : translate('通知'),
+        content: content,
+        lines: splitLines(content),
+        long: content.length > 60,
+        kind: rawKind,
+        kindLabel: kindLabel(rawKind),
+        important: item.level != null && '' + item.level == 'warning',
+        pinned: item.pinned === true,
+        read: item.read === true,
+        time: fmtTime(item.publishedAt != null ? '' + item.publishedAt : (item.createdAt != null ? '' + item.createdAt : '')),
+        expanded: false,
+      })
+    }
+    list.value = reset ? mapped : list.value.concat(mapped)
+    total.value = res != null && res.total != null ? res.total : list.value.length
+    unread.value = res != null && res.unreadCount != null ? res.unreadCount : 0
+    hasMore.value = list.value.length < total.value
+    if (hasMore.value) page.value = page.value + 1
+  } catch (e) {
+    if (reset) list.value = []
+    hasMore.value = false
+  } finally {
+    loading.value = false
+    applyFilter()
+  }
+}
+function changeKind(value: string) {
+  if (kind.value == value) return
+  kind.value = value
+  applyFilter()
+}
+function loadMore() {
+  if (loading.value) return
+  load(false)
+}
+function toggle(item: any) {
+  item.expanded = !item.expanded
+  if (!item.read) markRead(item)
+}
+async function readAll() {
+  if (unread.value == 0) return
+  try {
+    await readAllNotices()
+    for (var i = 0; i < list.value.length; i++) list.value[i].read = true
+    unread.value = 0
+    toast(translate('已全部标记为已读'))
+  } catch (err) {
+    toast((err as Error).message)
+  }
+}
+onLoad(() => {
+  if (getToken() == '') {
+    toast(translate('请先登录'))
+    uni.redirectTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/notices/index') })
+    return
+  }
+  load(true)
+})
+onPullDownRefresh(async () => {
+  try {
+    await load(true)
+  } finally {
+    uni.stopPullDownRefresh()
+  }
+})
+onReachBottom(() => {
+  if (!hasMore.value || loading.value) return
+  load(false)
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   padding: 32rpx 32rpx 64rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }

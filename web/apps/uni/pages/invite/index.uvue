@@ -89,7 +89,7 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { inviteSummary } from '../../utils/api.uts'
 import { getToken } from '../../utils/storage.uts'
 import { WEB_BASE } from '../../utils/config.uts'
@@ -97,116 +97,109 @@ import { go, money, toast } from '../../utils/util.uts'
 import { withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 
-export default {
-  data() {
-    return {
-      logged: false,
-      disabled: false,
-      summary: null as any,
-      ruleLines: [] as string[],
-    }
-  },
-  onShow() {
-    this.logged = getToken() != ''
-    if (!this.logged) {
-      this.summary = null
-      this.ruleLines = []
-      return
-    }
-    this.load()
-  },
-  methods: {
-    // 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
-    themeVarsStyle(): any {
-      return withThemeVars({})
-    },
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    async load() {
-      try {
-        this.summary = await inviteSummary()
-      } catch (e) {
-        this.summary = null
-      }
-      this.disabled = this.summary != null && this.summary.enabled === false
-      this.syncRuleLines()
-    },
-    syncRuleLines() {
-      const rule = this.ruleText()
-      if (rule == '') {
-        this.ruleLines = []
-        return
-      }
-      const parts = rule.split('\n')
-      const result: string[] = []
-      for (var i = 0; i < parts.length; i++) {
-        if (parts[i].trim() != '') result.push(parts[i])
-      }
-      this.ruleLines = result
-    },
-    codeText(): string {
-      if (this.summary == null || this.summary.code == null) return '------'
-      return '' + this.summary.code
-    },
-    codeOk(): boolean {
-      return this.codeText() != '------' && this.codeText() != ''
-    },
-    invitedCount(): string {
-      if (this.summary == null || this.summary.invitedCount == null) return '0'
-      return '' + this.summary.invitedCount
-    },
-    rewardText(): string {
-      if (this.summary == null) return '¥0.00'
-      if (this.summary.totalReward != null) return '¥' + money(this.summary.totalReward)
-      return '¥0.00'
-    },
-    inviterRewardText(): string {
-      if (this.summary == null || this.summary.inviterReward == null) return translate('以活动规则为准')
-      return '¥' + money(this.summary.inviterReward) + ' / ' + translate('每人')
-    },
-    inviteeRewardText(): string {
-      if (this.summary == null || this.summary.inviteeReward == null) return translate('以活动规则为准')
-      return '¥' + money(this.summary.inviteeReward) + ' / ' + translate('每人')
-    },
-    ruleText(): string {
-      if (this.summary == null || this.summary.rule == null) return ''
-      return '' + this.summary.rule
-    },
-    linkText(): string {
-      if (!this.codeOk()) return translate('暂无邀请码，请稍后刷新')
-      return WEB_BASE + '/?invite=' + this.codeText()
-    },
-    copyCode() {
-      if (!this.codeOk()) {
-        toast(translate('暂无邀请码'))
-        return
-      }
-      uni.setClipboardData({ data: this.codeText() })
-      toast(translate('邀请码已复制'))
-    },
-    copyLink() {
-      if (!this.codeOk()) {
-        toast(translate('暂无邀请码'))
-        return
-      }
-      uni.setClipboardData({ data: this.linkText() })
-      toast(translate('邀请链接已复制'))
-    },
-    goLogin() {
-      uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/invite/index') })
-    },
-    goPath(path: string) {
-      go(path)
-    },
-  },
+const logged = ref(false)
+const disabled = ref(false)
+const summary = ref<any>(null)
+const ruleLines = ref<string[]>([])
+
+// 小程序 / App 没有 :root：把当前配色写入根节点 CSS 变量，页面样式与子组件统一跟随配色。
+function themeVarsStyle(): any {
+  return withThemeVars({})
 }
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
+}
+function codeText(): string {
+  if (summary.value == null || summary.value.code == null) return '------'
+  return '' + summary.value.code
+}
+function ruleText(): string {
+  if (summary.value == null || summary.value.rule == null) return ''
+  return '' + summary.value.rule
+}
+function codeOk(): boolean {
+  return codeText() != '------' && codeText() != ''
+}
+function syncRuleLines() {
+  const rule = ruleText()
+  if (rule == '') {
+    ruleLines.value = []
+    return
+  }
+  const parts = rule.split('\n')
+  const result: string[] = []
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i].trim() != '') result.push(parts[i])
+  }
+  ruleLines.value = result
+}
+function invitedCount(): string {
+  if (summary.value == null || summary.value.invitedCount == null) return '0'
+  return '' + summary.value.invitedCount
+}
+function rewardText(): string {
+  if (summary.value == null) return '¥0.00'
+  if (summary.value.totalReward != null) return '¥' + money(summary.value.totalReward)
+  return '¥0.00'
+}
+function inviterRewardText(): string {
+  if (summary.value == null || summary.value.inviterReward == null) return translate('以活动规则为准')
+  return '¥' + money(summary.value.inviterReward) + ' / ' + translate('每人')
+}
+function inviteeRewardText(): string {
+  if (summary.value == null || summary.value.inviteeReward == null) return translate('以活动规则为准')
+  return '¥' + money(summary.value.inviteeReward) + ' / ' + translate('每人')
+}
+function linkText(): string {
+  if (!codeOk()) return translate('暂无邀请码，请稍后刷新')
+  return WEB_BASE + '/?invite=' + codeText()
+}
+async function load() {
+  try {
+    summary.value = await inviteSummary()
+  } catch (e) {
+    summary.value = null
+  }
+  disabled.value = summary.value != null && summary.value.enabled === false
+  syncRuleLines()
+}
+function copyCode() {
+  if (!codeOk()) {
+    toast(translate('暂无邀请码'))
+    return
+  }
+  uni.setClipboardData({ data: codeText() })
+  toast(translate('邀请码已复制'))
+}
+function copyLink() {
+  if (!codeOk()) {
+    toast(translate('暂无邀请码'))
+    return
+  }
+  uni.setClipboardData({ data: linkText() })
+  toast(translate('邀请链接已复制'))
+}
+function goLogin() {
+  uni.navigateTo({ url: '/pages/login/index?redirect=' + encodeURIComponent('/pages/invite/index') })
+}
+function goPath(path: string) {
+  go(path)
+}
+
+onPageShow(() => {
+  logged.value = getToken() != ''
+  if (!logged.value) {
+    summary.value = null
+    ruleLines.value = []
+    return
+  }
+  load()
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   padding: 32rpx 32rpx 64rpx;
   background-color: var(--cs-bg, #f6f8fc);
 }

@@ -101,7 +101,7 @@
   </view>
 </template>
 
-<script>
+<script setup>
 import { generateMusic, assets as fetchAssets } from '../../utils/api.uts'
 import { requireLogin, fmtTime, toast, fileUrl } from '../../utils/util.uts'
 import { tr as translate } from '../../utils/i18n.uts'
@@ -109,308 +109,302 @@ import { matchModelPrice, priceText, inputPriceText } from '../../utils/ai-price
 import { reportContent, reportDetail } from '../../utils/report.uts'
 import { setDetailItem } from '../../utils/detail.uts'
 
-export default {
-  data() {
-    return {
-      prompt: '',
-      model: '',
-      style: '流行',
-      type: 'song',
-      duration: 0,
-      loading: false,
-      asset: null as any,
-      works: [] as any[],
-      worksLoading: false,
-      // 当前模型的参数定义，用于让风格/时长选项跟随模型变化。
-      paramDefs: [] as any[],
-      // 当前选中的模型声明：提供价目。
-      modelItem: null as any,
-      playing: false,
-      audio: null as any,
-      styles: [
-        { label: '流行歌曲', value: '流行' },
-        { label: '轻音乐', value: '轻音乐' },
-        { label: '钢琴独奏', value: '钢琴' },
-        { label: '电子舞曲', value: '电子' },
-        { label: '国风民乐', value: '国风' },
-        { label: '氛围配乐', value: '氛围' },
-        { label: '摇滚', value: '摇滚' },
-      ],
-      durations: [
-        { label: '自动', value: 0 },
-        { label: '10 秒', value: 10 },
-        { label: '20 秒', value: 20 },
-        { label: '30 秒', value: 30 },
-      ],
-    }
-  },
-  props: {
-    // 统一应用详情页内嵌时传入的初始提示词。
-    initialPrompt: { type: String, default: '' },
-    // 装修应用容器可覆盖的标题与副标题。
-    title: { type: String, default: '' },
-    subtitle: { type: String, default: '' },
-    // 容器已含「我的作品」时隐藏组件自带的「我的音乐」，避免重复。
-    hideWorks: { type: Boolean, default: false },
-    // 装修里配置的作品区标题与展示数量（0 表示使用默认值）。
-    worksTitle: { type: String, default: '' },
-    worksLimit: { type: Number, default: 0 },
-  },
-  mounted() {
-    if (this.initialPrompt != '') {
-      this.prompt = decodeURIComponent(this.initialPrompt).trim()
-    }
-    // 作品区被隐藏时不再请求作品接口，避免无意义的加载。
-    if (!this.hideWorks) this.loadWorks()
-  },
-  watch: {
-    // 详情页点击推荐文案后把新文案回填到输入框，无需重新挂载组件。
-    initialPrompt: function (value: any) {
-      if (value == null || value == '') return
-      try {
-        this.prompt = decodeURIComponent('' + value).trim()
-      } catch (e) {
-        this.prompt = ('' + value).trim()
-      }
-    },
-  },
-  unmounted() {
-    this.destroyAudio()
-  },
-  methods: {
-    // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
-    tr(text: string): string {
-      return translate(text)
-    },
-    // 读取当前模型声明中的参数选项。
-    paramOptions(key: string): string[] {
-      const out: string[] = []
-      for (var i = 0; i < this.paramDefs.length; i++) {
-        const def = this.paramDefs[i]
-        if (def.key != key || def.options == null) continue
-        for (var j = 0; j < def.options.length; j++) {
-          if (def.options[j] != null && '' + def.options[j] != '') out.push('' + def.options[j])
-        }
-        break
-      }
-      return out
-    },
-    styleDefaults(): any[] {
-      return [
-        { label: '流行歌曲', value: '流行' },
-        { label: '轻音乐', value: '轻音乐' },
-        { label: '钢琴独奏', value: '钢琴' },
-        { label: '电子舞曲', value: '电子' },
-        { label: '国风民乐', value: '国风' },
-        { label: '氛围配乐', value: '氛围' },
-        { label: '摇滚', value: '摇滚' },
-      ]
-    },
-    // 模型切换后重建风格/时长选项，并纠正失效的当前值。
-    onModelSelect(item: any) {
-      this.modelItem = item
-      this.paramDefs = item != null && item.paramDefs != null ? item.paramDefs : []
-      this.applyMusicOptions()
-    },
-    // 当前风格/时长对应的价格参数，与后台组合价配置保持一致。
-    priceParams(): any {
-      return {
-        style: this.style,
-        duration: this.duration > 0 ? '' + this.duration : '',
-      }
-    },
-    selectedPrice(): any {
-      return matchModelPrice(this.modelItem, this.priceParams())
-    },
-    priceLabel(): string {
-      return priceText(this.selectedPrice(), this.modelItem)
-    },
-    inputPriceLabel(): string {
-      return inputPriceText(this.selectedPrice())
-    },
-    applyMusicOptions() {
-      const styleOptions = this.paramOptions('style')
-      const next: any[] = []
-      if (styleOptions.length > 0) {
-        for (var i = 0; i < styleOptions.length; i++) next.push({ label: styleOptions[i], value: styleOptions[i] })
-      } else {
-        const defaults = this.styleDefaults()
-        for (var k = 0; k < defaults.length; k++) next.push(defaults[k])
-      }
-      this.styles = next
-      var styleOk = false
-      for (var m = 0; m < next.length; m++) {
-        if (next[m].value == this.style) styleOk = true
-      }
-      if (!styleOk && next.length > 0) this.style = next[0].value
+const props = defineProps({
+  // 统一应用详情页内嵌时传入的初始提示词。
+  initialPrompt: { type: String, default: '' },
+  // 装修应用容器可覆盖的标题与副标题。
+  title: { type: String, default: '' },
+  subtitle: { type: String, default: '' },
+  // 容器已含「我的作品」时隐藏组件自带的「我的音乐」，避免重复。
+  hideWorks: { type: Boolean, default: false },
+  // 装修里配置的作品区标题与展示数量（0 表示使用默认值）。
+  worksTitle: { type: String, default: '' },
+  worksLimit: { type: Number, default: 0 },
+})
 
-      const durOptions = this.paramOptions('duration')
-      const durs: any[] = [{ label: translate('自动'), value: 0 }]
-      for (var n = 0; n < durOptions.length; n++) {
-        const value = parseInt(durOptions[n])
-        if (!isNaN(value) && value > 0) durs.push({ label: value + ' 秒', value: value })
-      }
-      if (durs.length == 1) {
-        durs.push({ label: '10 秒', value: 10 })
-        durs.push({ label: '20 秒', value: 20 })
-        durs.push({ label: '30 秒', value: 30 })
-      }
-      this.durations = durs
-      var durOk = false
-      for (var p = 0; p < durs.length; p++) {
-        if (durs[p].value == this.duration) durOk = true
-      }
-      if (!durOk && durs.length > 0) this.duration = durs[0].value
-    },
-    useSample() {
-      this.prompt = translate('写一首关于夏日海边的流行歌曲，轻快女声，副歌朗朗上口')
-      this.style = '流行'
-      this.type = 'song'
-    },
-    canSubmit(): boolean {
-      return this.prompt.trim() != '' && !this.loading
-    },
-    currentTitle(): string {
-      if (this.asset == null) return ''
-      if (this.asset.meta != null && this.asset.meta.title != null) return '' + this.asset.meta.title
-      return translate('AI 音乐作品')
-    },
-    resultMeta(): string {
-      var seconds = 0
-      if (this.asset != null && this.asset.durationMs != null) seconds = Math.round(this.asset.durationMs / 1000)
-      if (seconds > 0) return translate(this.style) + ' · ' + seconds + ' ' + translate('秒')
-      return translate(this.style) + ' · ' + translate(this.type === 'instrumental' ? '纯音乐' : '歌曲')
-    },
-    copyUrl() {
-      if (this.asset == null || this.asset.url == null) return
-      uni.setClipboardData({ data: fileUrl(this.asset.url) })
-      toast(translate('链接已复制'))
-    },
-    // 举报本次生成的音乐结果。
-    reportMusic() {
-      const urls: string[] = []
-      if (this.asset != null && this.asset.url != null) urls.push('' + this.asset.url)
-      reportContent('AI音乐', reportDetail(this.prompt, urls))
-    },
-    // 「更多」跳转我的资产页，用 reLaunch 避免页面栈叠加。
-    openAssets() {
-      uni.reLaunch({ url: '/pages/assets/index' })
-    },
-    // 作品点击统一进入作品详情页。
-    openWork(item: any) {
-      if (item == null) return
-      setDetailItem({
-        id: item.id,
-        kind: 'music',
-        kindName: translate('音乐'),
-        title: item.title,
-        url: item.url,
-        mine: true,
-      }, true)
-      uni.navigateTo({ url: '/pages/asset-detail/index' })
-    },
-    async loadWorks() {
-      this.worksLoading = true
-      try {
-        const res = await fetchAssets(1, this.worksLimit > 0 ? this.worksLimit : 12, 'music')
-        const list: any[] = res != null && res.list != null ? res.list : []
-        const mapped: any[] = []
-        for (var i = 0; i < list.length; i++) {
-          const item = list[i]
-          var styleName = translate('音乐')
-          if (item.meta != null && item.meta.style != null && '' + item.meta.style != '') styleName = '' + item.meta.style
-          mapped.push({
-            id: '' + item.id,
-            url: fileUrl(item.url),
-            title: item.meta != null && item.meta.title != null && '' + item.meta.title != '' ? '' + item.meta.title : translate('AI 音乐作品'),
-            meta: styleName,
-            time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
-          })
-        }
-        this.works = mapped
-      } catch (e) {
-        this.works = []
-      } finally {
-        this.worksLoading = false
-      }
-    },
-    async generate() {
-      if (this.loading) return
-      const prompt = this.prompt.trim()
-      if (prompt == '') {
-        toast(translate('请描述想要的音乐'))
-        return
-      }
-      if (!requireLogin('/pages/apps/detail?code=music-studio')) return
-      this.loading = true
-      try {
-        const payload: any = {
-          prompt: prompt,
-          style: this.style,
-          instrumental: this.type === 'instrumental',
-          scene: 'site.music',
-          requestId: 'site-music-' + Date.now() + '-' + Math.floor(Math.random() * 1000000),
-        }
-        if (this.duration > 0) payload.duration = this.duration
-        // 模型选择值 providerKey::model 拆成后端入参。
-        const parts = this.model.split('::')
-        if (parts.length > 1) {
-          payload.providerKey = parts[0]
-          payload.model = parts[1]
-        }
-        const data = await generateMusic(payload)
-        this.asset = data
-        toast(translate('音乐已生成'))
-        this.playUrl(data.url)
-        await this.loadWorks()
-      } catch (err) {
-        toast((err as Error).message)
-      } finally {
-        this.loading = false
-      }
-    },
-    ensureAudio() {
-      if (this.audio != null) return
-      this.audio = uni.createInnerAudioContext()
-      this.audio.onEnded(() => {
-        this.playing = false
-      })
-      this.audio.onError(() => {
-        this.playing = false
-        toast(translate('音频播放失败'))
-      })
-    },
-    playUrl(url: string) {
-      const src = fileUrl(url)
-      if (src == '') return
-      this.ensureAudio()
-      this.audio.stop()
-      this.audio.src = src
-      this.audio.play()
-      this.playing = true
-    },
-    toggleCurrent() {
-      if (this.asset == null) return
-      if (this.playing) {
-        this.audio.pause()
-        this.playing = false
-        return
-      }
-      this.playUrl(this.asset.url)
-    },
-    destroyAudio() {
-      if (this.audio != null) {
-        this.audio.destroy()
-        this.audio = null
-      }
-    },
-  },
+const prompt = ref('')
+const model = ref('')
+const style = ref('流行')
+const type = ref('song')
+const duration = ref(0)
+const loading = ref(false)
+const asset = ref(null as any)
+const works = ref([] as any[])
+const worksLoading = ref(false)
+// 当前模型的参数定义，用于让风格/时长选项跟随模型变化。
+const paramDefs = ref([] as any[])
+// 当前选中的模型声明：提供价目。
+const modelItem = ref(null as any)
+const playing = ref(false)
+const audio = ref(null as any)
+const styles = ref([
+  { label: '流行歌曲', value: '流行' },
+  { label: '轻音乐', value: '轻音乐' },
+  { label: '钢琴独奏', value: '钢琴' },
+  { label: '电子舞曲', value: '电子' },
+  { label: '国风民乐', value: '国风' },
+  { label: '氛围配乐', value: '氛围' },
+  { label: '摇滚', value: '摇滚' },
+])
+const durations = ref([
+  { label: '自动', value: 0 },
+  { label: '10 秒', value: 10 },
+  { label: '20 秒', value: 20 },
+  { label: '30 秒', value: 30 },
+])
+
+// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
+function tr(text: string): string {
+  return translate(text)
 }
+// 读取当前模型声明中的参数选项。
+function paramOptions(key: string): string[] {
+  const out: string[] = []
+  for (var i = 0; i < paramDefs.value.length; i++) {
+    const def = paramDefs.value[i]
+    if (def.key != key || def.options == null) continue
+    for (var j = 0; j < def.options.length; j++) {
+      if (def.options[j] != null && '' + def.options[j] != '') out.push('' + def.options[j])
+    }
+    break
+  }
+  return out
+}
+function styleDefaults(): any[] {
+  return [
+    { label: '流行歌曲', value: '流行' },
+    { label: '轻音乐', value: '轻音乐' },
+    { label: '钢琴独奏', value: '钢琴' },
+    { label: '电子舞曲', value: '电子' },
+    { label: '国风民乐', value: '国风' },
+    { label: '氛围配乐', value: '氛围' },
+    { label: '摇滚', value: '摇滚' },
+  ]
+}
+function applyMusicOptions() {
+  const styleOptions = paramOptions('style')
+  const next: any[] = []
+  if (styleOptions.length > 0) {
+    for (var i = 0; i < styleOptions.length; i++) next.push({ label: styleOptions[i], value: styleOptions[i] })
+  } else {
+    const defaults = styleDefaults()
+    for (var k = 0; k < defaults.length; k++) next.push(defaults[k])
+  }
+  styles.value = next
+  var styleOk = false
+  for (var m = 0; m < next.length; m++) {
+    if (next[m].value == style.value) styleOk = true
+  }
+  if (!styleOk && next.length > 0) style.value = next[0].value
+
+  const durOptions = paramOptions('duration')
+  const durs: any[] = [{ label: translate('自动'), value: 0 }]
+  for (var n = 0; n < durOptions.length; n++) {
+    const value = parseInt(durOptions[n])
+    if (!isNaN(value) && value > 0) durs.push({ label: value + ' 秒', value: value })
+  }
+  if (durs.length == 1) {
+    durs.push({ label: '10 秒', value: 10 })
+    durs.push({ label: '20 秒', value: 20 })
+    durs.push({ label: '30 秒', value: 30 })
+  }
+  durations.value = durs
+  var durOk = false
+  for (var p = 0; p < durs.length; p++) {
+    if (durs[p].value == duration.value) durOk = true
+  }
+  if (!durOk && durs.length > 0) duration.value = durs[0].value
+}
+// 模型切换后重建风格/时长选项，并纠正失效的当前值。
+function onModelSelect(item: any) {
+  modelItem.value = item
+  paramDefs.value = item != null && item.paramDefs != null ? item.paramDefs : []
+  applyMusicOptions()
+}
+// 当前风格/时长对应的价格参数，与后台组合价配置保持一致。
+function priceParams(): any {
+  return {
+    style: style.value,
+    duration: duration.value > 0 ? '' + duration.value : '',
+  }
+}
+function selectedPrice(): any {
+  return matchModelPrice(modelItem.value, priceParams())
+}
+function priceLabel(): string {
+  return priceText(selectedPrice(), modelItem.value)
+}
+function inputPriceLabel(): string {
+  return inputPriceText(selectedPrice())
+}
+function useSample() {
+  prompt.value = translate('写一首关于夏日海边的流行歌曲，轻快女声，副歌朗朗上口')
+  style.value = '流行'
+  type.value = 'song'
+}
+function canSubmit(): boolean {
+  return prompt.value.trim() != '' && !loading.value
+}
+function currentTitle(): string {
+  if (asset.value == null) return ''
+  if (asset.value.meta != null && asset.value.meta.title != null) return '' + asset.value.meta.title
+  return translate('AI 音乐作品')
+}
+function resultMeta(): string {
+  var seconds = 0
+  if (asset.value != null && asset.value.durationMs != null) seconds = Math.round(asset.value.durationMs / 1000)
+  if (seconds > 0) return translate(style.value) + ' · ' + seconds + ' ' + translate('秒')
+  return translate(style.value) + ' · ' + translate(type.value === 'instrumental' ? '纯音乐' : '歌曲')
+}
+function copyUrl() {
+  if (asset.value == null || asset.value.url == null) return
+  uni.setClipboardData({ data: fileUrl(asset.value.url) })
+  toast(translate('链接已复制'))
+}
+// 举报本次生成的音乐结果。
+function reportMusic() {
+  const urls: string[] = []
+  if (asset.value != null && asset.value.url != null) urls.push('' + asset.value.url)
+  reportContent('AI音乐', reportDetail(prompt.value, urls))
+}
+// 「更多」跳转我的资产页，用 reLaunch 避免页面栈叠加。
+function openAssets() {
+  uni.reLaunch({ url: '/pages/assets/index' })
+}
+// 作品点击统一进入作品详情页。
+function openWork(item: any) {
+  if (item == null) return
+  setDetailItem({
+    id: item.id,
+    kind: 'music',
+    kindName: translate('音乐'),
+    title: item.title,
+    url: item.url,
+    mine: true,
+  }, true)
+  uni.navigateTo({ url: '/pages/asset-detail/index' })
+}
+async function loadWorks() {
+  worksLoading.value = true
+  try {
+    const res = await fetchAssets(1, props.worksLimit > 0 ? props.worksLimit : 12, 'music')
+    const list: any[] = res != null && res.list != null ? res.list : []
+    const mapped: any[] = []
+    for (var i = 0; i < list.length; i++) {
+      const item = list[i]
+      var styleName = translate('音乐')
+      if (item.meta != null && item.meta.style != null && '' + item.meta.style != '') styleName = '' + item.meta.style
+      mapped.push({
+        id: '' + item.id,
+        url: fileUrl(item.url),
+        title: item.meta != null && item.meta.title != null && '' + item.meta.title != '' ? '' + item.meta.title : translate('AI 音乐作品'),
+        meta: styleName,
+        time: fmtTime(item.createdAt != null ? '' + item.createdAt : ''),
+      })
+    }
+    works.value = mapped
+  } catch (e) {
+    works.value = []
+  } finally {
+    worksLoading.value = false
+  }
+}
+function ensureAudio() {
+  if (audio.value != null) return
+  audio.value = uni.createInnerAudioContext()
+  audio.value.onEnded(() => {
+    playing.value = false
+  })
+  audio.value.onError(() => {
+    playing.value = false
+    toast(translate('音频播放失败'))
+  })
+}
+function playUrl(url: string) {
+  const src = fileUrl(url)
+  if (src == '') return
+  ensureAudio()
+  audio.value.stop()
+  audio.value.src = src
+  audio.value.play()
+  playing.value = true
+}
+function toggleCurrent() {
+  if (asset.value == null) return
+  if (playing.value) {
+    audio.value.pause()
+    playing.value = false
+    return
+  }
+  playUrl(asset.value.url)
+}
+function destroyAudio() {
+  if (audio.value != null) {
+    audio.value.destroy()
+    audio.value = null
+  }
+}
+async function generate() {
+  if (loading.value) return
+  const promptText = prompt.value.trim()
+  if (promptText == '') {
+    toast(translate('请描述想要的音乐'))
+    return
+  }
+  if (!requireLogin('/pages/apps/detail?code=music-studio')) return
+  loading.value = true
+  try {
+    const payload: any = {
+      prompt: promptText,
+      style: style.value,
+      instrumental: type.value === 'instrumental',
+      scene: 'site.music',
+      requestId: 'site-music-' + Date.now() + '-' + Math.floor(Math.random() * 1000000),
+    }
+    if (duration.value > 0) payload.duration = duration.value
+    // 模型选择值 providerKey::model 拆成后端入参。
+    const parts = model.value.split('::')
+    if (parts.length > 1) {
+      payload.providerKey = parts[0]
+      payload.model = parts[1]
+    }
+    const data = await generateMusic(payload)
+    asset.value = data
+    toast(translate('音乐已生成'))
+    playUrl(data.url)
+    await loadWorks()
+  } catch (err) {
+    toast((err as Error).message)
+  } finally {
+    loading.value = false
+  }
+}
+
+// 详情页点击推荐文案后把新文案回填到输入框，无需重新挂载组件。
+watch(() => props.initialPrompt, (value: any) => {
+  if (value == null || value == '') return
+  try {
+    prompt.value = decodeURIComponent('' + value).trim()
+  } catch (e) {
+    prompt.value = ('' + value).trim()
+  }
+})
+
+onMounted(() => {
+  if (props.initialPrompt != '') {
+    prompt.value = decodeURIComponent(props.initialPrompt).trim()
+  }
+  // 作品区被隐藏时不再请求作品接口，避免无意义的加载。
+  if (!props.hideWorks) loadWorks()
+})
+
+onUnmounted(() => {
+  destroyAudio()
+})
 </script>
 
 <style>
 .page {
-  min-height: 100vh;
   /* 页面留白由应用容器统一绘制，避免与外层容器叠加。 */
   background-color: var(--cs-bg, #f6f8fc);
 }
@@ -701,9 +695,6 @@ export default {
   font-size: 24rpx;
   overflow: hidden;
   text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 
 .work-meta {
