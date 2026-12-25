@@ -23,12 +23,12 @@
         >
           <view class="vp-item-body">
             <view class="vp-name-row">
-              <text class="vp-item-name">{{ tr('' + item.label) }}</text>
+              <text class="vp-item-name">{{ localized('' + item.label) }}</text>
               <text v-if="itemMeta(item) != ''" class="vp-item-meta">{{ itemMeta(item) }}</text>
             </view>
             <text v-if="itemDesc(item) != ''" class="vp-item-desc">{{ itemDesc(item) }}</text>
             <view v-if="item.tags != null && item.tags.length > 0" class="vp-tags">
-              <text v-for="(tag, ti) in item.tags" :key="ti" class="vp-tag">{{ tr('' + tag) }}</text>
+              <text v-for="(tag, ti) in item.tags" :key="ti" class="vp-tag">{{ localized('' + tag) }}</text>
             </view>
           </view>
           <view class="vp-side">
@@ -48,6 +48,7 @@
 <script setup>
 import { previewSpeech } from '../../utils/api.uts'
 import { tr as translate } from '../../utils/i18n.uts'
+import { localizedText, onContentTranslated, offContentTranslated } from '../../utils/content-i18n.uts'
 import { fileUrl, toast } from '../../utils/util.uts'
 import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
 
@@ -69,9 +70,17 @@ const playing = ref('')
 const audio = ref(null as any)
 // 试听音频按音色缓存，避免重复合成产生费用。
 const sampleCache = ref({} as any)
+// 音色名称 / 备注翻译版本号：服务端译文返回后自增，触发面板重新渲染。
+const contentI18nVersion = ref(0)
+const contentI18nListener = ref(null as any)
 
 function tr(text: string): string {
   return translate(text)
+}
+// 内置词典优先，后台配置的音色名称与备注走服务端翻译缓存。
+function localized(value: string): string {
+  if (contentI18nVersion.value < 0) return ''
+  return localizedText(value)
 }
 function noop() {}
 function findSelected(): any {
@@ -82,15 +91,15 @@ function findSelected(): any {
 }
 function selectedLabel(): string {
   const item = findSelected()
-  if (item != null) return translate('' + item.label)
+  if (item != null) return localized('' + item.label)
   return translate('选择音色')
 }
 // 性别 / 年龄 / 语言合并展示。
 function itemMeta(item: any): string {
   if (item == null) return ''
   const parts: string[] = []
-  if (item.age != null && '' + item.age != '') parts.push(translate('' + item.age))
-  if (item.gender != null && '' + item.gender != '') parts.push(translate('' + item.gender))
+  if (item.age != null && '' + item.age != '') parts.push(localized('' + item.age))
+  if (item.gender != null && '' + item.gender != '') parts.push(localized('' + item.gender))
   if (item.language != null && '' + item.language != '') parts.push('' + item.language)
   var out = ''
   for (var i = 0; i < parts.length; i++) {
@@ -106,8 +115,8 @@ function selectedMeta(): string {
 // 备注：兼容后端 description 与历史 desc 字段。
 function itemDesc(item: any): string {
   if (item == null) return ''
-  if (item.description != null && '' + item.description != '') return translate('' + item.description)
-  if (item.desc != null && '' + item.desc != '') return translate('' + item.desc)
+  if (item.description != null && '' + item.description != '') return localized('' + item.description)
+  if (item.desc != null && '' + item.desc != '') return localized('' + item.desc)
   return ''
 }
 function previewGlyph(item: any): string {
@@ -197,7 +206,19 @@ watch(panel, (value: any) => {
   else unlockPageScroll()
 })
 
+onMounted(() => {
+  const listener = () => {
+    contentI18nVersion.value = contentI18nVersion.value + 1
+  }
+  contentI18nListener.value = listener
+  onContentTranslated(listener)
+})
+
 onUnmounted(() => {
+  if (contentI18nListener.value != null) {
+    offContentTranslated(contentI18nListener.value)
+    contentI18nListener.value = null
+  }
   if (panel.value) unlockPageScroll()
   stopPlay()
   if (audio.value != null) {

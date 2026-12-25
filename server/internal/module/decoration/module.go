@@ -311,4 +311,5 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	// C 端用户头像上传，复用站点图片存储。
 	r.Add(core.AudienceClient, http.MethodPost, "/site/avatar", h.UploadSiteImage)
 	r.Add(core.AudienceClient, http.MethodGet, "/site/pages/:key", h.PublicPage, core.Public())
+	r.Add(core.AudienceClient, http.MethodGet, "/site/tabbar", h.PublicTabbar, core.Public())
 }

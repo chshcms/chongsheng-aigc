@@ -4,7 +4,7 @@
 
     <view class="tabs">
       <view v-for="tab in tabs" :key="tab.value" :class="['tab', status === tab.value ? 'tab-active' : '']" @click="switchStatus(tab.value)">
-        <text :class="['tab-text', status === tab.value ? 'tab-text-active' : '']">{{ tab.label }}</text>
+        <text :class="['tab-text', status === tab.value ? 'tab-text-active' : '']">{{ tr(tab.label) }}</text>
       </view>
     </view>
 
@@ -20,8 +20,8 @@
     <view v-else>
       <view v-for="item in list" :key="item.id" class="row">
         <view class="row-head">
-          <text class="title">{{ item.capabilityLabel }}</text>
-          <text :class="['status', item.statusClass]">{{ item.statusLabel }}</text>
+          <text class="title">{{ tr(item.capabilityLabel) }}</text>
+          <text :class="['status', item.statusClass]">{{ tr(item.statusLabel) }}</text>
         </view>
         <text v-if="item.promptText != ''" class="prompt">{{ item.promptText }}</text>
         <text v-if="item.errorMsg != ''" class="error">{{ item.errorMsg }}</text>
@@ -75,6 +75,7 @@ function capabilityLabel(capability: string): string {
     tts: '语音合成',
     asr: '语音识别',
     digital_human: '数字人视频',
+    realtime_digital_human: '实时数字人',
   }
   var label = map[capability]
   return label == null ? 'AI 任务' : label

@@ -118,7 +118,7 @@
           </view>
         </view>
       </view>
-      <text class="tips">以上内容由AI生成</text>
+      <text class="tips">{{ tr('以上内容由AI生成') }}</text>
     </view>
   </view>
 </template>

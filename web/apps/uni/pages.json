@@ -158,14 +158,21 @@
       "style": {
         "navigationBarTitleText": "详情"
       }
+    },
+    {
+      "path": "pages/live/studio",
+      "style": {
+        "navigationBarTitleText": "AI直推开播"
+      }
     }
   ],
   "globalStyle": {
-    "backgroundColor": "#f6f8fc",
+    "backgroundColor": "@backgroundColor",
     "backgroundColorTop": "#ffffff",
-    "navigationBarBackgroundColor": "#ffffff",
+    "backgroundTextStyle": "@backgroundTextStyle",
+    "navigationBarBackgroundColor": "@navigationBarBackgroundColor",
     "navigationBarTitleText": "崇胜AIGC",
-    "navigationBarTextStyle": "black",
+    "navigationBarTextStyle": "@navigationBarTextStyle",
     "navigationStyle": "custom"
   }
 }

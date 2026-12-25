@@ -1,5 +1,5 @@
 <script setup>
-import { applyAccentCss, applyNavigationBarColor } from './utils/theme.uts'
+import { applyAccentCss, applyNavigationBarColor, applyPageThemeStyle } from './utils/theme.uts'
 import { ICON_FONT_BASE64 } from './utils/icon-font-data.uts'
 import { installHostRouterBridge } from './utils/host.uts'
 import { resetPageScrollLock } from './utils/scroll-lock.uts'
@@ -29,11 +29,41 @@ function loadIconFont() {
   // #endif
 }
 
+// App 原生页面切换后同步窗口背景 / 下拉区域底色：页面无通用 onShow 钩子，统一用路由拦截器兜底。
+function installPageThemeSync() {
+  // #ifdef APP
+  const afterNav = () => {
+    // 等页面入栈后再设置当前页，避免拿到上一页。
+    setTimeout(() => {
+      applyPageThemeStyle()
+    }, 32)
+  }
+  const names = ['navigateTo', 'redirectTo', 'reLaunch', 'switchTab', 'navigateBack']
+  for (let i = 0; i < names.length; i++) {
+    try {
+      uni.addInterceptor(names[i] as any, {
+        invoke: function (options: any): any {
+          return options
+        },
+        success: function (_res: any) {
+          afterNav()
+        },
+      } as any)
+    } catch (e) {}
+  }
+  // 冷启动首页不经过路由拦截器，延迟到页面就绪后补一次。
+  setTimeout(() => {
+    applyPageThemeStyle()
+  }, 80)
+  // #endif
+}
+
 onLaunch(() => {
   console.log('chongsheng-aigc uni-app x launched')
   applyAccentCss()
   // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
   applyNavigationBarColor()
+  installPageThemeSync()
   loadIconFont()
   // #ifdef H5
   // 微信小程序 web-view 内：页面跳转统一走小程序原生页面，不在 web-view 里跳 H5 页面。
@@ -48,14 +78,27 @@ onLaunch(() => {
   } catch (e) {}
   // #endif
 })
-onAppShow(() => {})
+onAppShow(() => {
+  applyPageThemeStyle()
+})
 onAppHide(() => {})
 </script>
 
 <style>
 /* 小程序页面元素保持透明，窗口底色由 applyNavigationBarColor 里的
  * uni.setBackgroundColor 按当前配色动态设置；否则暗夜模式下切换页面会先露出浅色底闪白。 */
-/* #ifndef MP */
+/* #ifdef APP */
+page {
+  background-color: var(--cs-bg, transparent);
+}
+/* 暗色主题下新页面创建首帧 page 节点尚无 --cs-bg，先用暗色兜底，避免切换底部导航时闪白。 */
+@media (prefers-color-scheme: dark) {
+  page {
+    background-color: var(--cs-bg, #0f172a);
+  }
+}
+/* #endif */
+/* #ifdef H5 */
 page {
   background-color: var(--cs-bg, #f6f8fc);
 }

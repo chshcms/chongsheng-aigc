@@ -46,6 +46,7 @@ const CAPABILITY_ITEMS = [
   { key: 'audio', label: '音频生成', unit: '秒' },
   { key: 'music', label: '音乐', unit: '首' },
   { key: 'digital_human', label: '数字人', unit: '秒' },
+  { key: 'realtime_digital_human', label: '实时数字人', unit: '秒' },
   { key: 'embedding', label: '向量', unit: '千 tokens' },
   { key: 'rerank', label: '重排', unit: '千 tokens' },
   { key: 'moderation', label: '内容审核', unit: '次' },

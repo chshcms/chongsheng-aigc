@@ -20,9 +20,6 @@
         <text class="deco-retry-text">{{ tr('重新加载') }}</text>
       </view>
     </view>
-
-    <!-- 装修页自带 tabbar 物料时不再叠加本地底部导航，避免两条导航重叠。 -->
-    <cs-tabbar v-if="decoLoaded && !hasTabbar()" active="mine" :page-style="pageStyle" />
   </view>
 </template>
 
@@ -57,14 +54,6 @@ function tr(text: string): string {
 function onSchemeChange() {
   pageScheme.value = schemeOf(getSchemeKey())
   applyNavigationBarColor()
-}
-// 装修数据里是否包含底部导航物料（与首页一致）。
-function hasTabbar(): boolean {
-  for (var i = 0; i < blocks.value.length; i++) {
-    const b = blocks.value[i]
-    if (b != null && b.type == 'tabbar') return true
-  }
-  return false
 }
 // 「我的资产」已拆为独立页面：过滤掉历史装修里放在「我的」页内的资产物料。
 function withoutAssetsBlocks(list: any[]): any[] {
@@ -117,8 +106,8 @@ function pageStyleObj(): any {
     out['marginLeft'] = 'auto'
     out['marginRight'] = 'auto'
   }
-  // 装修页自带 tabbar 时由渲染器内的 .tabbar-space 占位；仅有本地 tabbar 时预留 92px + 安全区。
-  out['paddingBottom'] = hasTabbar() ? '0px' : (92 + safeBottom.value) + 'px'
+  // 底部导航统一由单页容器托管，独立页不再预留本地 tabbar 占位。
+  out['paddingBottom'] = safeBottom.value + 'px'
   // 个人中心没有 cs-navbar，页面级让出状态栏；吸顶导航自带背景时不再重复让位。
   if (safeTop.value > 0 && !hasStickyNavbar(blocks.value) && !hasStickyTitleAtTop(blocks.value)) out['paddingTop'] = safeTop.value + 'px'
   return withThemeVars(out)

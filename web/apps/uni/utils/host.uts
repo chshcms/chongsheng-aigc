@@ -1,12 +1,15 @@
 // 小程序 / APP 的 web-view 与内嵌 H5 之间的通信桥。
 // 宿主打开 web-view 时在 URL 上带 from=webview 声明来源；H5 侧通过 uni.webView.postMessage 回报事件，
 // 宿主在 <web-view @message> 中接收（如 401 需要登录时跳回宿主自己的登录页）。
+import { liveStudioUrl } from './util.uts'
 
 let inHostWebview = false
 let bridgeLoading = false
 // SDK 尚未就绪时缓存待发送的登录事件，就绪后补发，避免 web-view 内误跳 H5 登录页。
 let pendingLogin = false
 let pendingLoginCode = ''
+// SDK 尚未就绪时缓存的 AI直推开播页地址，就绪后补发给宿主打开。
+let pendingLiveStudioUrl = ''
 // 最近一次事件是否真正发给了宿主：用于通信桥不可用时的兜底判断。
 let lastSendOk = false
 // 微信 JSSDK 是否正在加载 / H5 内导航是否已接管为原生跳转。
@@ -114,10 +117,16 @@ function sendMessage(data: any): boolean {
 }
 
 function flushPending() {
-  if (!pendingLogin) return
-  if (sendMessage({ type: 'login-required', code: pendingLoginCode })) {
-    pendingLogin = false
-    pendingLoginCode = ''
+  if (pendingLogin) {
+    if (sendMessage({ type: 'login-required', code: pendingLoginCode })) {
+      pendingLogin = false
+      pendingLoginCode = ''
+    }
+  }
+  if (pendingLiveStudioUrl != '') {
+    if (sendMessage({ type: 'open-live-studio', url: pendingLiveStudioUrl })) {
+      pendingLiveStudioUrl = ''
+    }
   }
 }
 
@@ -198,6 +207,41 @@ export function notifyHostLoginRequired(code: string): boolean {
   // SDK 未就绪：缓存事件并加载 SDK，就绪后补发；仍返回 true，避免在 web-view 内跳 H5 登录页。
   pendingLogin = true
   pendingLoginCode = code
+  ensureHostBridge()
+  return true
+  // #endif
+  return false
+}
+
+// 通用能力：在 web-view 应用内打开宿主原生「AI直推开播」页，params 作为默认数据覆盖目标页默认值。
+// 返回 true 表示已交给宿主处理；false 表示不在 web-view 内，由调用方自行跳 H5 页面。
+export function notifyHostOpenLiveStudio(params: any): boolean {
+  if (!inHostWebview) return false
+  // #ifdef H5
+  const url: string = liveStudioUrl(params)
+  // 微信小程序：postMessage 要等 web-view 后退才回传，直接用 JSSDK 打开小程序原生页面。
+  if (isWechatWebview()) {
+    let tries = 0
+    const run = (): void => {
+      const mp: any = wxMiniProgram()
+      if (mp != null && mp.navigateTo != null) {
+        try {
+          mp.navigateTo({ url: url })
+          lastSendOk = true
+          return
+        } catch (e) {
+          // JSSDK 跳转失败时保持重试，最后不阻断插件流程。
+        }
+      }
+      tries = tries + 1
+      if (tries < 15) setTimeout(run, 200)
+    }
+    run()
+    return true
+  }
+  if (sendMessage({ type: 'open-live-studio', url: url })) return true
+  // SDK 未就绪：缓存目标地址并加载 SDK，就绪后补发给宿主打开。
+  pendingLiveStudioUrl = url
   ensureHostBridge()
   return true
   // #endif

@@ -85,6 +85,28 @@ export interface PluginAssetDetail {
   mine?: boolean
 }
 
+/** AI直推开播页默认数据：任意应用跳转宿主通用直推开播页时覆盖页面默认值。 */
+export interface PluginLiveStudioOptions {
+  /** RTMP / RTMPS 推流地址 */
+  rtmp?: string
+  /** 推流清晰度：SD / HD / FHD */
+  mode?: string
+  /** 语音合成与数字人音色 ID */
+  voice?: string
+  /** 口播文案：同时作为实时语音与实时数字人的默认文本 */
+  text?: string
+  /** 仅覆盖实时语音默认文本 */
+  speechText?: string
+  /** 仅覆盖实时数字人默认播报文本 */
+  humanText?: string
+  /** 数字人形象图片地址或 data URL */
+  avatarImage?: string
+  /** 数字人清晰度：fast / standard / 2k */
+  avatarMode?: string
+  /** 页面标题 */
+  title?: string
+}
+
 /** 插件挂载上下文：宿主注入的租户与应用信息。 */
 export interface PluginContext {
   app: {
@@ -102,12 +124,16 @@ export interface PluginContext {
   token?: string
   /** 当前挂载终端：站点前台 / 租户后台 / 平台后台，插件据此选择令牌与接口通道，不要靠 localStorage 猜测。 */
   portal?: 'site' | 'tenant' | 'platform'
+  /** 宿主当前语言：手机端 web-view 与浏览器语言可能不同步，插件优先用该值初始化 i18n。 */
+  locale?: 'zh' | 'en'
   /** 租户后台挂载时传入当前管理菜单 key，插件据此渲染对应的管理页面。 */
   view?: string
   /** 接口鉴权失败（401）时回调宿主：web-view 内由小程序 / APP 跳自己的登录页。 */
   onAuthRequired?: () => void
   /** 打开宿主资产详情页：查看大图、任务详情必须走该入口，不要直接打开原文件。 */
   openAssetDetail?: (asset: PluginAssetDetail) => void
+  /** 通用能力：打开宿主 AI直推开播页，可传默认数据覆盖目标页默认值。 */
+  openLiveStudio?: (options?: PluginLiveStudioOptions) => void
 }
 
 /** 插件前端模块：由 entry 脚本导出。 */

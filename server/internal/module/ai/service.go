@@ -54,13 +54,15 @@ type Service struct {
 	tenants   TenantLoader
 	// imageSlots 限制同一厂商模型的并发生图请求，避免批量任务瞬间打满上游触发 429。
 	imageSlots *imageSlots
+	// avatarSessions 实时数字人会话（内存态，SSE 分段推送生成结果）。
+	avatarSessions *avatarSessionManager
 }
 
 // SetTenantLoader 注入平台侧站点上下文加载器。
 func (s *Service) SetTenantLoader(l TenantLoader) { s.tenants = l }
 
 func NewService(db *gorm.DB, cipher *core.Cipher, q *queue.Manager, st storage.Storage, c cache.Cache) *Service {
-	return &Service{db: db, cipher: cipher, q: q, st: st, cache: c, imageSlots: newImageSlots()}
+	return &Service{db: db, cipher: cipher, q: q, st: st, cache: c, imageSlots: newImageSlots(), avatarSessions: newAvatarSessionManager()}
 }
 
 func (s *Service) conn(ctx context.Context) *gorm.DB {
@@ -571,7 +573,7 @@ func normalizeModels(in []ModelSpec) []ModelSpec {
 
 func isKnownCapability(capability string) bool {
 	switch capability {
-	case CapChat, CapImage, CapVideo, CapDigitalHuman, CapVoiceClone, CapTTS, CapASR, CapMusic, CapAudio, CapEmbedding, CapRerank, CapModerate:
+	case CapChat, CapImage, CapVideo, CapDigitalHuman, CapRealtimeDigitalHuman, CapVoiceClone, CapTTS, CapASR, CapMusic, CapAudio, CapEmbedding, CapRerank, CapModerate:
 		return true
 	}
 	return false
@@ -1136,7 +1138,10 @@ func (s *Service) resolveAPIKey(row ProviderInstance, capability string) (string
 			continue
 		}
 		if len(entry.Capabilities) > 0 && !contains(entry.Capabilities, capability) {
-			continue
+			// 实时数字人复用同一厂商密钥：仅授权普通数字人的密钥条目也允许用于实时数字人。
+			if !(capability == CapRealtimeDigitalHuman && contains(entry.Capabilities, CapDigitalHuman)) {
+				continue
+			}
 		}
 		if entry.Weight > bestWeight {
 			bestEnc, bestWeight = entry.KeyEnc, entry.Weight
@@ -1175,6 +1180,13 @@ func (s *Service) toResolved(ctx context.Context, row ProviderInstance, capabili
 		}
 	}
 	modelKey := defaultModelOf(models, capability, model)
+	// 实时数字人使用独立模型标识：兼容旧调用传入的普通数字人模型名，自动改用实时默认模型。
+	if capability == CapRealtimeDigitalHuman {
+		spec, ok := findModelSpec(models, modelKey)
+		if !ok || (spec.Capability != "" && spec.Capability != capability) {
+			modelKey = defaultModelOf(models, capability, "")
+		}
+	}
 	// 请求地址与参数跟随模型：实例模型 > 厂商目录 > 内置目录默认。
 	spec, _ := findModelSpec(models, modelKey)
 	if spec.Endpoint == "" && len(spec.Params) == 0 {
@@ -1264,6 +1276,9 @@ func defaultModelOf(models []ModelSpec, capability, requested string) string {
 	}
 	if capability == CapMusic {
 		return "mock-music"
+	}
+	if capability == CapRealtimeDigitalHuman {
+		return "mock-digital-human"
 	}
 	return "mock-chat"
 }
@@ -2344,6 +2359,15 @@ type CreateDigitalHumanInput struct {
 
 // CreateDigitalHumanTask 创建数字人异步任务：上传形象图片，文本或音频驱动，价格按秒。
 func (s *Service) CreateDigitalHumanTask(ctx context.Context, in CreateDigitalHumanInput) (*TaskView, bool, error) {
+	return s.createDigitalHumanTask(ctx, in, CapDigitalHuman)
+}
+
+// createDigitalHumanTask 按指定数字人能力创建任务：普通数字人与实时数字人共用任务链路，
+// 但能力、模型目录与价目相互独立。
+func (s *Service) createDigitalHumanTask(ctx context.Context, in CreateDigitalHumanInput, capability string) (*TaskView, bool, error) {
+	if capability != CapRealtimeDigitalHuman {
+		capability = CapDigitalHuman
+	}
 	prompt := strings.TrimSpace(in.Prompt)
 	image := strings.TrimSpace(in.Image)
 	audio := strings.TrimSpace(in.Audio)
@@ -2375,7 +2399,7 @@ func (s *Service) CreateDigitalHumanTask(ctx context.Context, in CreateDigitalHu
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, false, core.Internal(err)
 	}
-	rp, err := s.resolve(ctx, CapDigitalHuman, in.ProviderKey, in.Model)
+	rp, err := s.resolve(ctx, capability, in.ProviderKey, in.Model)
 	if err != nil {
 		return nil, false, err
 	}
@@ -2411,7 +2435,7 @@ func (s *Service) CreateDigitalHumanTask(ctx context.Context, in CreateDigitalHu
 	}
 	if s.meter != nil {
 		if err := s.meter.Authorize(ctx, MeterInput{
-			RequestID: requestID, Capability: CapDigitalHuman, Scene: scene,
+			RequestID: requestID, Capability: capability, Scene: scene,
 			Provider: rp.ProviderKey, Model: rp.Model, Variant: DigitalHumanVariant(mode),
 			Params:   map[string]string{"mode": DigitalHumanVariant(mode)},
 			UserType: userType, UserID: in.UserID,
@@ -2422,7 +2446,7 @@ func (s *Service) CreateDigitalHumanTask(ctx context.Context, in CreateDigitalHu
 	}
 	task := GenerationTask{
 		ID:          taskID,
-		Capability:  CapDigitalHuman,
+		Capability:  capability,
 		Scene:       scene,
 		Provider:    rp.ProviderKey,
 		Model:       rp.Model,
@@ -2543,7 +2567,11 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 	}
 
 	started := time.Now()
-	rp, err := s.resolve(ctx, CapDigitalHuman, task.Provider, task.Model)
+	capability := task.Capability
+	if capability != CapRealtimeDigitalHuman {
+		capability = CapDigitalHuman
+	}
+	rp, err := s.resolve(ctx, capability, task.Provider, task.Model)
 	if err != nil {
 		s.failTask(ctx, taskID, appCode(err), err.Error())
 		return
@@ -2677,7 +2705,7 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 	s.sendWebhook(ctx, &task, TaskSucceeded, "")
 
 	row := UsageLog{
-		Capability:    CapDigitalHuman,
+		Capability:    capability,
 		Scene:         task.Scene,
 		Provider:      rp.ProviderKey,
 		Model:         rp.Model,
@@ -2695,7 +2723,7 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 	}
 	if s.meter != nil {
 		if res, err := s.meter.Settle(ctx, MeterInput{
-			RequestID: task.RequestID, Capability: CapDigitalHuman, Scene: task.Scene,
+			RequestID: task.RequestID, Capability: capability, Scene: task.Scene,
 			Provider: rp.ProviderKey, Model: rp.Model, Variant: DigitalHumanVariant(params.Mode),
 			Params:   map[string]string{"mode": DigitalHumanVariant(params.Mode)},
 			UserType: task.UserType, UserID: task.UserID,
@@ -4014,7 +4042,7 @@ func (s *Service) failTask(ctx context.Context, taskID string, code int, message
 			switch task.Capability {
 			case CapVideo:
 				queueName, taskType = queue.QueueVideo, TaskTypeVideo
-			case CapDigitalHuman:
+			case CapDigitalHuman, CapRealtimeDigitalHuman:
 				queueName, taskType = queue.QueueVideo, TaskTypeDigitalHuman
 			}
 			delay := time.Duration(attempts*attempts) * 5 * time.Second

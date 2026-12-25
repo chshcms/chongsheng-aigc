@@ -164,7 +164,7 @@ type catalogSeed struct {
 	Models       []ModelSpec
 }
 
-const catalogVersion = "2026-11"
+const catalogVersion = "2026-12"
 
 // builtinModelSpec 按厂商与模型标识查内置目录中的模型规格，用于补齐请求地址等默认配置。
 func builtinModelSpec(providerKey, modelKey string) (ModelSpec, bool) {
@@ -392,13 +392,21 @@ func builtinCatalog() []catalogSeed {
 		},
 		{
 			Key: "jimeng", Name: "字节火山即梦", Adapter: "volc-visual", BaseURL: volcVisualHost,
-			Capabilities: []string{CapDigitalHuman, CapVideo},
+			Capabilities: []string{CapDigitalHuman, CapRealtimeDigitalHuman, CapVideo},
 			BYOK:         true,
 			Notes:        "即梦视觉：OmniHuman 2.0 数字人与动作模仿 2.0，使用即梦 API 访问密钥（Authorization: Bearer），与方舟密钥相互独立。",
 			Models: []ModelSpec{
 				{
 					Key: volcOmniHumanReqKey, Name: "OmniHuman 2.0", Capability: CapDigitalHuman, Unit: "秒", Spec: "音频驱动数字人，720P，单次最长 300 秒", Default: true, Badge: "即梦",
 					Endpoint: volcVisualHost, Weight: 100, InputTypes: []string{"image", "audio", "text"}, OutputTypes: []string{"video"},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "秒", CostPrice: 0.06, InboundPrice: 0.08, SuggestPrice: 0.15},
+					},
+				},
+				{
+					Key: "omnihuman-2.0-realtime", Name: "OmniHuman 2.0 实时", Capability: CapRealtimeDigitalHuman, Unit: "秒", Spec: "实时数字人分段口播，复用 OmniHuman 2.0，音频驱动，720P", Default: true, Badge: "实时",
+					Endpoint: volcVisualHost, Weight: 100, InputTypes: []string{"image", "audio", "text"}, OutputTypes: []string{"video"},
+					Params: map[string]any{"req_key": volcOmniHumanReqKey},
 					Prices: []ModelPrice{
 						ModelPrice{Unit: "秒", CostPrice: 0.06, InboundPrice: 0.08, SuggestPrice: 0.15},
 					},
@@ -963,12 +971,24 @@ func builtinCatalog() []catalogSeed {
 		},
 		{
 			Key: "likeadmin", Name: "算力超市 / likeadmin", Adapter: "image-human", BaseURL: "https://api.likeadmin.cn",
-			Capabilities: []string{CapDigitalHuman},
+			Capabilities: []string{CapDigitalHuman, CapRealtimeDigitalHuman},
 			BYOK:         true,
 			Notes:        "数字人：上传一张形象图片，文本或音频驱动口型，按音频/视频时长（秒）计费。",
 			Models: []ModelSpec{
 				{
 					Key: "image_human", Name: "数字人", Capability: CapDigitalHuman, Unit: "秒", Spec: "文本/音频驱动，输出 fast/standard/2K/4K", Default: true, Endpoint: "/api/v1/apps/image_human/submit", Weight: 100, InputTypes: []string{"text", "audio", "image"}, OutputTypes: []string{"video"},
+					ParamDefs: []ModelParam{
+						{Key: "mode", Name: "清晰度", Type: "select", Options: []string{"fast", "standard", "2k", "4k"}, Default: "standard", AutoSupported: false},
+					},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "秒", CostPrice: 0.02, InboundPrice: 0.03, SuggestPrice: 0.04},
+						ModelPrice{Match: map[string]string{"mode": "standard"}, Unit: "秒", CostPrice: 0.03, InboundPrice: 0.04, SuggestPrice: 0.05},
+						ModelPrice{Match: map[string]string{"mode": "2k"}, Unit: "秒", CostPrice: 0.06, InboundPrice: 0.07, SuggestPrice: 0.08},
+						ModelPrice{Match: map[string]string{"mode": "4k"}, Unit: "秒", CostPrice: 0.12, InboundPrice: 0.2, SuggestPrice: 0.3},
+					},
+				},
+				{
+					Key: "image_human_realtime", Name: "数字人（实时）", Capability: CapRealtimeDigitalHuman, Unit: "秒", Spec: "实时数字人分段口播，复用数字人模型，文本/音频驱动，输出 fast/standard/2K/4K", Default: true, Badge: "实时", Endpoint: "/api/v1/apps/image_human/submit", Weight: 100, InputTypes: []string{"text", "audio", "image"}, OutputTypes: []string{"video"},
 					ParamDefs: []ModelParam{
 						{Key: "mode", Name: "清晰度", Type: "select", Options: []string{"fast", "standard", "2k", "4k"}, Default: "standard", AutoSupported: false},
 					},

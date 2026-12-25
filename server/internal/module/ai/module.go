@@ -491,6 +491,15 @@ func (m *Module) Migrations() []core.Migration {
 				return forceSeedCatalog(ctx, db)
 			},
 		},
+		{
+			Module:  "ai",
+			Version: 38,
+			Name:    "realtime_digital_human_capability",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 实时数字人拆为独立能力：补充厂商能力与实时模型（复用既有厂商模型，价目单独维护）。
+				return forceSeedCatalog(ctx, db)
+			},
+		},
 	}
 }
 
@@ -744,10 +753,12 @@ func forceSeedCatalog(ctx context.Context, db *gorm.DB) error {
 				return err
 			}
 		}
-		// 已保存的厂商实例是能力/模型的副本，仅补充缺失部分。
-		var inst ProviderInstance
-		ierr := pdb.Where("provider_key = ?", seed.Key).First(&inst).Error
-		if ierr == nil {
+		// 已保存的厂商实例是能力/模型的副本（平台与租户实例都可能存在），仅补充缺失部分。
+		var insts []ProviderInstance
+		if ierr := pdb.Where("provider_key = ?", seed.Key).Find(&insts).Error; ierr != nil {
+			return ierr
+		}
+		for _, inst := range insts {
 			if err := pdb.Model(&ProviderInstance{}).Where("id = ?", inst.ID).Updates(map[string]any{
 				"capabilities_json": mergeCapsJSON(inst.CapabilitiesJSON, seed.Capabilities),
 				"models_json":       mergeModelsJSON(inst.ModelsJSON, seedModels),
@@ -755,8 +766,6 @@ func forceSeedCatalog(ctx context.Context, db *gorm.DB) error {
 			}).Error; err != nil {
 				return err
 			}
-		} else if ierr != gorm.ErrRecordNotFound {
-			return ierr
 		}
 	}
 	return nil
@@ -1002,6 +1011,11 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudienceAny, http.MethodPost, "/ai/chat/completions", h.ChatCompletions)
 	r.Add(core.AudienceAny, http.MethodPost, "/ai/images/generations", h.GenerateImage)
 	r.Add(core.AudienceAny, http.MethodPost, "/ai/audio/generations", h.GenerateAudio)
+	r.Add(core.AudienceAny, http.MethodPost, "/ai/audio/speech/stream", h.StreamSpeech)
+	r.Add(core.AudienceAny, http.MethodPost, "/ai/digital-human/realtime/sessions", h.CreateRealtimeAvatarSession)
+	r.Add(core.AudienceAny, http.MethodGet, "/ai/digital-human/realtime/sessions/:id/events", h.StreamRealtimeAvatarEvents)
+	r.Add(core.AudienceAny, http.MethodPost, "/ai/digital-human/realtime/sessions/:id/utterances", h.SubmitRealtimeAvatarUtterance)
+	r.Add(core.AudienceAny, http.MethodDelete, "/ai/digital-human/realtime/sessions/:id", h.CloseRealtimeAvatarSession)
 	r.Add(core.AudienceAny, http.MethodGet, "/ai/tasks/:id", h.GetTask)
 	r.Add(core.AudienceAny, http.MethodPost, "/ai/tasks/:id/cancel", h.CancelTask)
 
@@ -1011,6 +1025,11 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/images/generations", h.GenerateImage)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/videos/generations", h.CreateVideoTask)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/digital-human/generations", h.CreateDigitalHumanTask)
+	r.Add(core.AudienceClient, http.MethodPost, "/ai/audio/speech/stream", h.StreamSpeech)
+	r.Add(core.AudienceClient, http.MethodPost, "/ai/digital-human/realtime/sessions", h.CreateRealtimeAvatarSession)
+	r.Add(core.AudienceClient, http.MethodGet, "/ai/digital-human/realtime/sessions/:id/events", h.StreamRealtimeAvatarEvents)
+	r.Add(core.AudienceClient, http.MethodPost, "/ai/digital-human/realtime/sessions/:id/utterances", h.SubmitRealtimeAvatarUtterance)
+	r.Add(core.AudienceClient, http.MethodDelete, "/ai/digital-human/realtime/sessions/:id", h.CloseRealtimeAvatarSession)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/audio/speech", h.GenerateSpeech)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/audio/speech/preview", h.PreviewSpeech)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/audio/transcriptions", h.Transcribe)

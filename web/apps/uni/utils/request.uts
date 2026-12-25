@@ -743,3 +743,275 @@ export function streamSse(path: string, data: any, timeout: number, onFrame: any
   holder.promise = promise
   return { promise: promise, stop: stop }
 }
+
+/** 通用 SSE 事件流句柄：promise 在流结束/停止时 resolve，stop 主动断开。 */
+export interface SseRawStream {
+  promise: Promise<any>
+  stop: () => void
+}
+
+// 解析单个 SSE 帧并原样回调事件名与数据（JSON 优先，否则透传字符串）。
+function applyRawSseFrame(frame: string, onEvent: any): void {
+  if (frame == null || frame.trim() == '') return
+  const lines = frame.split('\n')
+  var event = 'message'
+  var data = ''
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]
+    const line = raw.startsWith('\r') ? raw.substring(1) : raw
+    if (line.startsWith(':')) continue
+    if (line.startsWith('event:')) {
+      event = line.substring(6).trim()
+    } else if (line.startsWith('data:')) {
+      const part = line.substring(5).trim()
+      if (data == '') data = part
+      else data = data + '\n' + part
+    }
+  }
+  if (data == '') return
+  var payload: any = data
+  try {
+    payload = JSON.parse(data)
+  } catch (e) {
+    payload = data
+  }
+  if (onEvent != null) onEvent(event, payload)
+}
+
+// 通用 SSE 事件流（支持 GET / POST）：用于流式语音与实时数字人会话事件。
+// 与 streamSse 不同：不做对话结果聚合，只按服务端事件名原样回调 onEvent(event, payload)。
+export function streamSseRaw(method: string, path: string, data: any, timeout: number, onEvent: any): SseRawStream {
+  const holder: any = { stopped: false, task: null, controller: null, timer: null }
+  const finish = function (): void {
+    if (holder.timer != null) {
+      clearTimeout(holder.timer)
+      holder.timer = null
+    }
+  }
+  const stop = function (): void {
+    holder.stopped = true
+    finish()
+    // #ifdef H5
+    if (holder.controller != null) holder.controller.abort()
+    // #endif
+    // #ifndef H5
+    if (holder.task != null) holder.task.abort()
+    // #endif
+  }
+  const promise = ensureFreshToken().then((_ready: boolean) => {
+    if (holder.stopped) return null
+    return new Promise<any>((resolve, reject) => {
+    // #ifdef H5
+    const controller: any = new AbortController()
+    holder.controller = controller
+    holder.timer = setTimeout(() => {
+      holder.timer = null
+      controller.abort()
+      reject(new Error('请求超时，请稍后重试'))
+    }, timeout)
+    const init: any = {
+      method: method,
+      headers: baseHeader(),
+      signal: controller.signal,
+    }
+    if (method != 'GET' && data != null) init.body = JSON.stringify(data)
+    fetch(API_BASE + path, init)
+      .then((res: any) => {
+        if (res.status == 401) {
+          handleUnauthorized()
+          finish()
+          reject(new Error('登录状态已失效，请重新登录'))
+          return
+        }
+        if (!res.ok || res.body == null) {
+          res
+            .text()
+            .then((txt: string) => {
+              finish()
+              reject(new Error(errorMessageOf(txt, res.status)))
+            })
+            .catch(() => {
+              finish()
+              reject(new Error('请求失败（' + res.status + '）'))
+            })
+          return
+        }
+        const reader: any = res.body.getReader()
+        const decoder: any = new TextDecoder('utf-8')
+        var buffer = ''
+        const pump = function (): void {
+          reader
+            .read()
+            .then((r: any) => {
+              if (r.done) {
+                if (buffer.trim() != '') applyRawSseFrame(buffer, onEvent)
+                finish()
+                resolve(null)
+                return
+              }
+              buffer += decoder.decode(r.value, { stream: true })
+              buffer = buffer.split('\r').join('')
+              var idx = buffer.indexOf('\n\n')
+              while (idx >= 0) {
+                applyRawSseFrame(buffer.substring(0, idx), onEvent)
+                buffer = buffer.substring(idx + 2)
+                idx = buffer.indexOf('\n\n')
+              }
+              pump()
+            })
+            .catch((e: any) => {
+              finish()
+              if (holder.stopped) {
+                resolve(null)
+                return
+              }
+              const msg = e != null && e.message != null ? '' + e.message : '网络异常，请稍后重试'
+              reject(new Error(msg))
+            })
+        }
+        pump()
+      })
+      .catch((e: any) => {
+        finish()
+        if (holder.stopped) {
+          resolve(null)
+          return
+        }
+        const msg = e != null && e.message != null ? '' + e.message : '网络异常，请稍后重试'
+        reject(new Error(msg))
+      })
+    // #endif
+
+    // #ifndef H5
+    let chunked = false
+    let bufferText = ''
+    let rawText = ''
+    let pending: number[] = []
+
+    // 增量 UTF-8 解码：chunk 可能把中文拆开，先缓存不完整字节，避免乱码。
+    const decodeChunk = (buffer: ArrayBuffer): string => {
+      const bytes = new Uint8Array(buffer)
+      const all: number[] = pending
+      for (let i = 0; i < bytes.length; i++) all.push(bytes[i])
+      let cut = all.length
+      while (cut > 0 && (all[cut - 1] & 0xC0) == 0x80) cut--
+      if (cut > 0) {
+        const lead = all[cut - 1]
+        const need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : (lead >= 0xC0 ? 2 : 1)
+        const start = cut - 1
+        cut = all.length - start >= need ? all.length : start
+      }
+      let text = ''
+      let i = 0
+      while (i < cut) {
+        const b = all[i]
+        if (b < 0x80) {
+          text += String.fromCharCode(b)
+          i += 1
+        } else if (b < 0xE0 && i + 1 < cut) {
+          text += String.fromCharCode(((b & 0x1F) << 6) | (all[i + 1] & 0x3F))
+          i += 2
+        } else if (b < 0xF0 && i + 2 < cut) {
+          text += String.fromCharCode(((b & 0x0F) << 12) | ((all[i + 1] & 0x3F) << 6) | (all[i + 2] & 0x3F))
+          i += 3
+        } else if (i + 3 < cut) {
+          const cp = ((b & 0x07) << 18) | ((all[i + 1] & 0x3F) << 12) | ((all[i + 2] & 0x3F) << 6) | (all[i + 3] & 0x3F)
+          if (cp > 0xFFFF) {
+            const v = cp - 0x10000
+            text += String.fromCharCode(0xD800 + (v >> 10))
+            text += String.fromCharCode(0xDC00 + (v & 0x3FF))
+          } else {
+            text += String.fromCharCode(cp)
+          }
+          i += 4
+        } else {
+          break
+        }
+      }
+      pending = all.slice(i)
+      return text
+    }
+
+    // 按空行切分 SSE 帧，不完整的尾部留到下一个 chunk。
+    const feed = (text: string) => {
+      bufferText += text
+      const frames = bufferText.split('\n\n')
+      const rest = frames.pop()
+      bufferText = rest != null ? '' + rest : ''
+      for (let i = 0; i < frames.length; i++) applyRawSseFrame(frames[i], onEvent)
+    }
+
+    const options: any = {
+      url: API_BASE + path,
+      method: method,
+      timeout: timeout,
+      responseType: 'text',
+      dataType: 'text',
+      enableChunked: true,
+      header: baseHeader(),
+      success: (res: any) => {
+        finish()
+        const status: number = res.statusCode
+        if (status == 401) {
+          handleUnauthorized()
+          reject(new Error('登录状态已失效，请重新登录'))
+          return
+        }
+        // 已通过分块实时消费：处理残留帧即可，避免事件重复回放。
+        if (chunked) {
+          if (bufferText.trim() != '') {
+            applyRawSseFrame(bufferText, onEvent)
+            bufferText = ''
+          }
+          if (status != 200) {
+            reject(new Error(errorMessageOf(rawText, status)))
+            return
+          }
+          resolve(null)
+          return
+        }
+        const body: any = res.data
+        if (status != 200) {
+          const txt = typeof body == 'string' ? '' + body : rawText
+          reject(new Error(errorMessageOf(txt, status)))
+          return
+        }
+        // 未触发分块回调时（如小响应整包返回）：按帧回放一次。
+        if (typeof body == 'string' && ('' + body).trim() != '') {
+          const frames = ('' + body).replace(/\r/g, '').split('\n\n')
+          for (let i = 0; i < frames.length; i++) applyRawSseFrame(frames[i], onEvent)
+        } else if (rawText.trim() != '') {
+          const frames = rawText.replace(/\r/g, '').split('\n\n')
+          for (let i = 0; i < frames.length; i++) applyRawSseFrame(frames[i], onEvent)
+        }
+        resolve(null)
+      },
+      fail: (err: any) => {
+        finish()
+        if (holder.stopped) {
+          resolve(null)
+          return
+        }
+        const msg = err != null && err.errMsg != null ? '' + err.errMsg : '网络异常，请稍后重试'
+        reject(new Error(msg))
+      },
+    }
+    if (method != 'GET' && data != null) options.data = data
+    const task: any = uni.request(options)
+    holder.task = task
+    // App / 小程序：监听分块数据，实现真正的流式事件推送。
+    task.onChunkReceived((res: any) => {
+      if (holder.stopped) return
+      chunked = true
+      const text = decodeChunk(res.data)
+      if (text != '') {
+        if (rawText.length < 32768) rawText += text
+        feed(text)
+      }
+    })
+    // #endif
+    })
+  })
+  holder.promise = promise
+  return { promise: promise, stop: stop }
+}

@@ -1,0 +1,1304 @@
+<template>
+  <view :class="['page', narrow ? 'page-narrow' : '']" :style="themeVarsStyle()">
+    <cs-navbar :title="pageTitle != '' ? pageTitle : tr('AI直推开播')" />
+
+    <view class="body">
+      <!-- 直播画面与直推控制 -->
+      <view class="card">
+        <view class="row-between">
+          <text class="section-title">{{ tr('直播画面') }}</text>
+          <text :class="['badge', pushState == 'live' ? 'badge-live' : (pushState == 'error' ? 'badge-error' : '')]">{{ pushStatusText() }}</text>
+        </view>
+
+        <!-- #ifdef APP -->
+        <view class="pusher-wrap">
+          <live-pusher
+            v-if="pusherMounted"
+            id="live-pusher"
+            class="pusher"
+            :url="pushUrl"
+            :mode="pushMode"
+            :autopush="false"
+            orientation="vertical"
+            :muted="muted"
+            :enable-camera="true"
+            :enable-mic="true"
+            :auto-focus="true"
+            :background-mute="false"
+            @statechange="onPushStateChange"
+            @netstatus="onPushNetStatus"
+            @error="onPushError"
+          />
+          <view v-else class="pusher pusher-idle">
+            <text class="idle-title">{{ pushError != '' ? tr('推流未就绪') : tr('摄像头预览') }}</text>
+            <text class="idle-sub">{{ pushError != '' ? pushError : tr('填写 RTMP 地址并点击「开始直推」，授权相机与麦克风后开播') }}</text>
+          </view>
+        </view>
+        <!-- #endif -->
+        <!-- #ifndef APP -->
+        <view class="pusher-wrap">
+          <view class="pusher pusher-idle">
+            <text class="idle-title">{{ tr('直推开播需在 App 内使用') }}</text>
+            <text class="idle-sub">{{ tr('H5 / 小程序仅支持预览下方实时语音与数字人能力') }}</text>
+          </view>
+        </view>
+        <!-- #endif -->
+
+        <view v-if="pushing" class="push-meta">
+          <text class="meta-text">{{ tr('时长') }} {{ durationText() }}</text>
+          <text class="meta-text">{{ tr('网速') }} {{ netSpeed }} KB/s</text>
+          <text class="meta-text">{{ videoFps }} FPS · {{ videoBitrate }} kbps</text>
+        </view>
+
+        <view class="label-row">
+          <text class="label">{{ tr('RTMP 推流地址') }}</text>
+        </view>
+        <input class="input" v-model="rtmpUrl" placeholder="rtmp://..." confirm-type="done" />
+
+        <view class="label-row">
+          <text class="label">{{ tr('推流清晰度') }}</text>
+        </view>
+        <view class="chips">
+          <view
+            v-for="item in pushModes"
+            :key="item.value"
+            :class="['chip', pushMode == item.value ? 'chip-on' : '']"
+            @click="pushMode = item.value"
+          >
+            <text :class="['chip-text', pushMode == item.value ? 'chip-text-on' : '']">{{ tr(item.label) }}</text>
+          </view>
+        </view>
+
+        <view class="btn-row">
+          <view :class="['btn', pushing ? 'btn-danger' : 'btn-primary']" @click="togglePush">
+            <text class="btn-text btn-text-primary">{{ pushing ? tr('停止推流') : tr('开始直推') }}</text>
+          </view>
+          <!-- #ifdef APP -->
+          <view class="btn btn-ghost btn-gap" @click="onSwitchCamera">
+            <text class="btn-text btn-text-ghost">{{ tr('切换镜头') }}</text>
+          </view>
+          <view class="btn btn-ghost btn-gap" @click="toggleMuted">
+            <text class="btn-text btn-text-ghost">{{ muted ? tr('打开麦克风') : tr('静音') }}</text>
+          </view>
+          <!-- #endif -->
+        </view>
+        <text class="hint">{{ tr('App 内使用系统相机与麦克风直接 RTMP 推流；AI 语音用于口播提词与试听，数字人分段在下方预览，需要数字人画面入流请使用云端开播。') }}</text>
+      </view>
+
+      <!-- AI 实时语音（流式 TTS） -->
+      <view class="card">
+        <view class="row-between">
+          <text class="section-title">{{ tr('AI 实时语音') }}</text>
+          <text :class="['badge', speechBusy ? 'badge-live' : '']">{{ speechBusy ? tr('合成中') : (audioPlaying ? tr('播放中') : tr('就绪')) }}</text>
+        </view>
+        <textarea
+          class="textarea"
+          v-model="speechText"
+          :maxlength="2000"
+          :placeholder="tr('输入口播文案，边合成边下发音频分片（最多 2000 字）')"
+          auto-height
+        />
+        <view class="label-row">
+          <text class="label">{{ tr('音色 ID（选填）') }}</text>
+        </view>
+        <input class="input" v-model="voice" :placeholder="tr('如 longanyang（留空使用网关默认音色）')" confirm-type="done" />
+        <view class="btn-row">
+          <view :class="['btn', speechBusy ? 'btn-danger' : 'btn-primary']" @click="toggleSpeech">
+            <text class="btn-text btn-text-primary">{{ speechBusy ? tr('停止合成') : tr('合成并播放') }}</text>
+          </view>
+          <view v-if="audioPlaying" class="btn btn-ghost btn-gap" @click="stopAudio">
+            <text class="btn-text btn-text-ghost">{{ tr('停止播放') }}</text>
+          </view>
+        </view>
+        <text v-if="speechStatus != ''" class="status-text">{{ speechStatus }}</text>
+        <text class="hint">{{ tr('流式语音按千字符计费，不生成资产文件；音频分片接收完成后在本地临时文件播放，仅用于口播提词与试听。') }}</text>
+      </view>
+
+      <!-- AI 实时数字人（分段流式会话） -->
+      <view class="card">
+        <view class="row-between">
+          <text class="section-title">{{ tr('AI 实时数字人') }}</text>
+          <text :class="['badge', avatarConn == 'connected' ? 'badge-live' : '']">{{ avatarStatusText() }}</text>
+        </view>
+
+        <view class="label-row">
+          <text class="label">{{ tr('数字人形象') }}</text>
+          <text v-if="avatarImage != ''" class="link" @click="pickAvatarImage">＋ {{ tr('重新上传') }}</text>
+        </view>
+        <view v-if="avatarImage != ''" class="avatar-box">
+          <image class="avatar-preview" :src="avatarImage" mode="aspectFill" />
+          <text class="avatar-clear" @click="avatarImage = ''">×</text>
+        </view>
+        <view v-else class="upload-box" @click="pickAvatarImage">
+          <text class="upload-plus">＋</text>
+          <text class="upload-tip">{{ tr('点击上传数字人形象图片') }}</text>
+          <text class="upload-sub">{{ tr('支持 JPG / PNG，建议半身正脸') }}</text>
+        </view>
+
+        <view class="label-row">
+          <text class="label">{{ tr('清晰度档位') }}</text>
+        </view>
+        <view class="chips">
+          <view
+            v-for="item in avatarModes"
+            :key="item.value"
+            :class="['chip', avatarMode == item.value ? 'chip-on' : '']"
+            @click="avatarMode = item.value"
+          >
+            <text :class="['chip-text', avatarMode == item.value ? 'chip-text-on' : '']">{{ tr(item.label) }}</text>
+          </view>
+        </view>
+
+        <textarea
+          class="textarea"
+          v-model="humanText"
+          :maxlength="1000"
+          :placeholder="tr('输入数字人播报内容，按句提交生成分段视频')"
+          auto-height
+        />
+        <view class="btn-row">
+          <view class="btn btn-primary" @click="submitHuman">
+            <text class="btn-text btn-text-primary">{{ humanSubmitting ? tr('提交中…') : tr('提交播报') }}</text>
+          </view>
+          <view v-if="sessionId != '' && avatarConn != 'connected'" class="btn btn-ghost btn-gap" @click="reconnectAvatar">
+            <text class="btn-text btn-text-ghost">{{ tr('重连事件流') }}</text>
+          </view>
+          <view v-if="sessionId != ''" class="btn btn-ghost btn-gap" @click="closeAvatar">
+            <text class="btn-text btn-text-ghost">{{ tr('关闭会话') }}</text>
+          </view>
+        </view>
+        <text v-if="avatarStatusLine != ''" class="status-text">{{ avatarStatusLine }}</text>
+
+        <view v-if="humanVideoUrl != ''" class="human-box">
+          <text class="label">{{ tr('最新分段预览') }}</text>
+          <video class="human-video" :src="humanVideoUrl" :controls="true" object-fit="contain" />
+        </view>
+
+        <view v-if="segments.length > 0" class="seg-list">
+          <view v-for="item in segments" :key="item.segmentId" class="seg-item" @click="previewSegment(item)">
+            <view class="seg-head">
+              <text class="seg-title">{{ tr('分段') }} #{{ item.seq }} · {{ segStatusText(item.status) }}</text>
+              <text v-if="item.status == 'ready'" class="seg-play">{{ tr('预览') }} ›</text>
+            </view>
+            <text class="seg-text">{{ item.text != '' ? item.text : item.message }}</text>
+            <text v-if="item.status == 'failed' && item.message != ''" class="seg-error">{{ item.message }}</text>
+          </view>
+        </view>
+        <text class="hint">{{ tr('实时数字人为分段流式会话：每段复用数字人任务链路（内容审核、点数预授权、按秒计费、资产入库），按 seq 顺序播放衔接；离开页面会自动关闭会话。') }}</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup>
+import {
+  speechStreamLive,
+  createAvatarSession,
+  submitAvatarUtterance,
+  closeAvatarSession,
+  avatarSessionEvents,
+} from '../../utils/api.uts'
+import { requireLogin, toast, fileUrl, intOf } from '../../utils/util.uts'
+import { withThemeVars } from '../../utils/theme.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { chooseLocalMedia, toDataUrl } from '../../utils/attach-picker.uts'
+import { readString, writeString } from '../../utils/storage.uts'
+
+const inst: any = getCurrentInstance()
+const pageProxy: any = inst != null ? inst.proxy : null
+
+// 页面宽度适配：宽屏下内容居中并限制最大宽度，手机端 100% 撑满。
+const narrow = ref(false)
+// 页面标题与默认数据：均可由跳转参数覆盖，供任意应用把本页当作通用直推开播能力使用。
+const pageTitle = ref('')
+
+// 推流状态
+const rtmpUrl = ref('')
+const pushUrl = ref('')
+const pushMode = ref('HD')
+const muted = ref(false)
+const pusherMounted = ref(false)
+const pushing = ref(false)
+const pushState = ref('idle')
+const pushError = ref('')
+const elapsedSec = ref(0)
+const netSpeed = ref(0)
+const videoFps = ref(0)
+const videoBitrate = ref(0)
+const pushModes: any[] = [
+  { value: 'SD', label: '标清' },
+  { value: 'HD', label: '高清' },
+  { value: 'FHD', label: '超清' },
+]
+let pusherCtx: any = null
+let pushTimer: any = null
+let pushStartedAt: number = 0
+
+// AI 实时语音状态
+const speechText = ref('')
+const voice = ref('')
+const speechBusy = ref(false)
+const speechStatus = ref('')
+const speechChunks = ref(0)
+const speechBytes = ref(0)
+const speechFirstMs = ref(-1)
+const audioPlaying = ref(false)
+let speechHandle: any = null
+let speechParts: string[] = []
+let speechDone: boolean = false
+let speechStartAt: number = 0
+let innerAudio: any = null
+let h5Audio: any = null
+
+// AI 实时数字人状态
+const avatarImage = ref('')
+const avatarMode = ref('standard')
+const avatarConn = ref('idle')
+const sessionId = ref('')
+const avatarStatusLine = ref('')
+const humanText = ref('')
+const humanSubmitting = ref(false)
+const humanVideoUrl = ref('')
+const segments = ref<any[]>([])
+const avatarModes: any[] = [
+  { value: 'fast', label: '极速' },
+  { value: 'standard', label: '标准' },
+  { value: '2k', label: '2K' },
+]
+let avatarHandle: any = null
+let avatarCreating: boolean = false
+
+function themeVarsStyle(): any {
+  return withThemeVars({})
+}
+function tr(text: string): string {
+  return translate(text)
+}
+function decodeParam(raw: string): string {
+  if (raw == '' || raw.indexOf('%') < 0) return raw
+  try {
+    return decodeURIComponent(raw)
+  } catch (e) {
+    return raw
+  }
+}
+function onLoad(options: any) {
+  // #ifdef H5
+  try {
+    if (uni.getWindowInfo().windowWidth > 480) narrow.value = true
+  } catch (e) {
+    narrow.value = false
+  }
+  // #endif
+  rtmpUrl.value = readString('cs:uni:live:rtmp')
+  const savedVoice = readString('cs:uni:live:voice')
+  // 与 App 语音合成页保持同一默认音色，避免网关默认 alloy 在部分厂商不可用。
+  voice.value = savedVoice != '' ? savedVoice : 'longanyang'
+  // 通用能力入口：跳转参数覆盖页面默认数据（rtmp / mode / voice / text / speechText / humanText / avatarImage / avatarMode / title）。
+  if (options == null) return
+  if (options.title != null) {
+    const v = decodeParam('' + options.title).trim()
+    if (v != '') pageTitle.value = v
+  }
+  if (options.rtmp != null) {
+    const v = decodeParam('' + options.rtmp).trim()
+    if (v != '') rtmpUrl.value = v
+  }
+  if (options.mode != null) {
+    const v = decodeParam('' + options.mode).trim().toUpperCase()
+    if (v == 'SD' || v == 'HD' || v == 'FHD') pushMode.value = v
+  }
+  if (options.voice != null) {
+    const v = decodeParam('' + options.voice).trim()
+    if (v != '') voice.value = v
+  }
+  if (options.avatarMode != null) {
+    const v = decodeParam('' + options.avatarMode).trim().toLowerCase()
+    if (v == 'fast' || v == 'standard' || v == '2k') avatarMode.value = v
+  }
+  if (options.avatarImage != null) {
+    const v = decodeParam('' + options.avatarImage).trim()
+    if (v != '') avatarImage.value = v
+  }
+  const qText = options.text != null ? decodeParam('' + options.text) : ''
+  const qSpeech = options.speechText != null ? decodeParam('' + options.speechText) : ''
+  const qHuman = options.humanText != null ? decodeParam('' + options.humanText) : ''
+  if (qSpeech != '' || qText != '') speechText.value = qSpeech != '' ? qSpeech : qText
+  if (qHuman != '' || qText != '') humanText.value = qHuman != '' ? qHuman : qText
+}
+onUnload(() => {
+  releaseSpeech()
+  releaseAvatarSession()
+  stopPush(true)
+})
+
+// ------------------------------ 推流 ------------------------------
+
+function pushStatusText(): string {
+  if (pushState.value == 'live') return tr('直播中')
+  if (pushState.value == 'connecting') return tr('连接中')
+  if (pushState.value == 'error') return tr('推流异常')
+  return tr('未开播')
+}
+function durationText(): string {
+  const sec = elapsedSec.value
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  const mm = m < 10 ? '0' + m : '' + m
+  const ss = s < 10 ? '0' + s : '' + s
+  return mm + ':' + ss
+}
+function startPushTimer() {
+  stopPushTimer()
+  pushTimer = setInterval(function () {
+    if (pushStartedAt > 0) {
+      elapsedSec.value = Math.floor((Date.now() - pushStartedAt) / 1000)
+    }
+  }, 1000)
+}
+function stopPushTimer() {
+  if (pushTimer != null) {
+    clearInterval(pushTimer)
+    pushTimer = null
+  }
+}
+function createPusherContext(): any {
+  if (pusherCtx != null) return pusherCtx
+  try {
+    // #ifdef APP
+    if (pageProxy != null) pusherCtx = uni.createLivePusherContext('live-pusher', pageProxy)
+    else pusherCtx = uni.createLivePusherContext('live-pusher')
+    // #endif
+  } catch (e) {
+    pusherCtx = null
+  }
+  return pusherCtx
+}
+function releasePusher() {
+  pusherCtx = null
+  setTimeout(function () {
+    pusherMounted.value = false
+  }, 200)
+}
+function togglePush() {
+  if (pushing.value || pushState.value == 'connecting' || pushState.value == 'live') {
+    stopPush(false)
+  } else {
+    startPush()
+  }
+}
+function startPush() {
+  const url = rtmpUrl.value.trim()
+  if (url == '') {
+    toast(tr('请填写 RTMP 推流地址'))
+    return
+  }
+  if (!url.startsWith('rtmp://') && !url.startsWith('rtmps://')) {
+    toast(tr('推流地址需以 rtmp:// 或 rtmps:// 开头'))
+    return
+  }
+  // #ifndef APP
+  toast(tr('请在 App 内使用直推开播'))
+  return
+  // #endif
+  // #ifdef APP
+  if (!requireLogin('/pages/live/studio')) return
+  writeString('cs:uni:live:rtmp', url)
+  pushError.value = ''
+  pushState.value = 'connecting'
+  pushing.value = true
+  pushStartedAt = 0
+  elapsedSec.value = 0
+  netSpeed.value = 0
+  videoFps.value = 0
+  videoBitrate.value = 0
+  pushUrl.value = url
+  pusherCtx = null
+  pusherMounted.value = true
+  // 等 live-pusher 挂载并绑定推流地址后再启动推流。
+  setTimeout(function () {
+    if (!pushing.value) return
+    const ctx: any = createPusherContext()
+    if (ctx == null) {
+      handlePushFailure(tr('当前环境不支持推流组件'))
+      return
+    }
+    ctx.start({
+      success: function () {},
+      fail: function (err: any) {
+        const msg = err != null && err.errMsg != null ? '' + err.errMsg : tr('启动推流失败')
+        handlePushFailure(msg)
+      },
+    })
+  }, 400)
+  // #endif
+}
+function stopPush(silent: boolean) {
+  const wasActive = pushing.value || pushState.value == 'connecting' || pushState.value == 'live'
+  pushing.value = false
+  stopPushTimer()
+  const ctx = pusherCtx
+  pusherCtx = null
+  if (ctx != null) {
+    try {
+      ctx.stop({
+        complete: function () {
+          pusherMounted.value = false
+        },
+      })
+    } catch (e) {
+      pusherMounted.value = false
+    }
+  }
+  setTimeout(function () {
+    pusherMounted.value = false
+  }, 300)
+  pushState.value = 'idle'
+  if (!silent) {
+    pushError.value = ''
+    if (wasActive) toast(tr('已停止推流'))
+  }
+}
+function toggleMuted() {
+  muted.value = !muted.value
+}
+function onSwitchCamera() {
+  if (pusherCtx == null) {
+    toast(tr('请先开始直推'))
+    return
+  }
+  try {
+    pusherCtx.switchCamera({
+      success: function () {},
+      fail: function () {},
+    })
+  } catch (e) {
+    toast(tr('切换镜头失败'))
+  }
+}
+function handlePushFailure(msg: string) {
+  pushError.value = msg
+  pushState.value = 'error'
+  pushing.value = false
+  stopPushTimer()
+  toast(msg)
+  const ctx = pusherCtx
+  pusherCtx = null
+  if (ctx != null) {
+    try {
+      ctx.stop({
+        complete: function () {
+          pusherMounted.value = false
+        },
+      })
+    } catch (e) {}
+  }
+  setTimeout(function () {
+    pusherMounted.value = false
+  }, 200)
+}
+function describePushError(code: number, raw: string): string {
+  if (code == 3008) return tr('推流组件未授权：请在 uni直播 绑定当前应用包名 / Bundle ID')
+  if (code == 3007) return tr('推流地址未授权或格式不被支持')
+  if (code == 3006) return tr('推流地址无效，请检查 RTMP 地址')
+  if (code == 3005) return tr('推流网络异常，请更换网络后重试')
+  if (raw != '') return raw
+  return tr('推流发生错误')
+}
+function onPushStateChange(e: any) {
+  if (e == null || e.detail == null) return
+  const code = intOf(e.detail.code)
+  if (code == 1001) {
+    if (pushing.value) pushState.value = 'connecting'
+    return
+  }
+  if (code == 1002) {
+    markPushingLive()
+    return
+  }
+  if (code == 3004) {
+    if (pushing.value) {
+      pushing.value = false
+      pushState.value = 'idle'
+      stopPushTimer()
+      releasePusher()
+      toast(tr('推流连接已断开'))
+    }
+  }
+}
+function markPushingLive() {
+  pushing.value = true
+  pushState.value = 'live'
+  if (pushStartedAt <= 0) {
+    pushStartedAt = Date.now()
+    startPushTimer()
+  }
+  toast(tr('已开始直播'))
+}
+function onPushNetStatus(e: any) {
+  if (e == null || e.detail == null) return
+  if (e.detail.netSpeed != null) netSpeed.value = intOf(e.detail.netSpeed)
+  if (e.detail.videoFPS != null) videoFps.value = intOf(e.detail.videoFPS)
+  if (e.detail.videoBitrate != null) videoBitrate.value = intOf(e.detail.videoBitrate)
+}
+function onPushError(e: any) {
+  if (e == null || e.detail == null) return
+  const code = intOf(e.detail.errCode)
+  const raw = e.detail.errMsg != null ? '' + e.detail.errMsg : ''
+  handlePushFailure(describePushError(code, raw))
+}
+
+// ------------------------------ 实时语音 ------------------------------
+
+function kbText(bytes: number): string {
+  if (bytes < 1024) return bytes + ' B'
+  return Math.round(bytes / 1024) + ' KB'
+}
+function onSpeechEvent(event: string, payload: any) {
+  if (event == 'start') {
+    speechStatus.value = tr('已连接语音服务，等待音频分片…')
+    return
+  }
+  if (event == 'audio') {
+    if (payload == null) return
+    if (speechFirstMs.value < 0) speechFirstMs.value = Date.now() - speechStartAt
+    const chunk = payload.data != null ? '' + payload.data : ''
+    if (chunk != '') {
+      speechParts.push(chunk)
+      speechChunks.value += 1
+      speechBytes.value += payload.bytes != null ? intOf(payload.bytes) : 0
+      speechStatus.value = tr('流式接收中') + ' · ' + speechChunks.value + tr('段') + ' / ' + kbText(speechBytes.value)
+    }
+    return
+  }
+  if (event == 'done') {
+    speechDone = true
+    speechBusy.value = false
+    const firstText = speechFirstMs.value >= 0 ? '' + speechFirstMs.value + 'ms' : '-'
+    speechStatus.value = tr('合成完成') + ' · ' + tr('首片延迟 ') + firstText + ' · ' + speechChunks.value + tr('段')
+    playSpeech()
+    return
+  }
+  if (event == 'error') {
+    const msg = payload != null && payload.message != null ? '' + payload.message : tr('语音合成失败')
+    speechStatus.value = tr('合成失败：') + msg
+    speechBusy.value = false
+    toast(msg)
+  }
+}
+function toggleSpeech() {
+  if (speechBusy.value) {
+    releaseSpeech()
+    speechStatus.value = tr('已停止合成')
+    return
+  }
+  startSpeech()
+}
+function startSpeech() {
+  if (!requireLogin('/pages/live/studio')) return
+  const text = speechText.value.trim()
+  if (text == '') {
+    toast(tr('请输入口播文案'))
+    return
+  }
+  releaseSpeech()
+  speechParts = []
+  speechChunks.value = 0
+  speechBytes.value = 0
+  speechFirstMs.value = -1
+  speechDone = false
+  speechBusy.value = true
+  speechStartAt = Date.now()
+  speechStatus.value = tr('正在连接语音服务…')
+  const trimmedVoice = voice.value.trim()
+  if (trimmedVoice != '') writeString('cs:uni:live:voice', trimmedVoice)
+  const payload: any = { text: text, format: 'mp3', scene: 'live.commentary' }
+  if (trimmedVoice != '') payload.voice = trimmedVoice
+  const handle: any = speechStreamLive(payload, onSpeechEvent)
+  speechHandle = handle
+  handle.promise
+    .then(function () {
+      if (speechHandle == handle) speechHandle = null
+      if (speechBusy.value) {
+        speechBusy.value = false
+        if (!speechDone) speechStatus.value = tr('音频流已结束，未收到完整音频')
+      }
+    })
+    .catch(function (e: any) {
+      if (speechHandle == handle) speechHandle = null
+      if (speechBusy.value) {
+        speechBusy.value = false
+        const msg = e != null && e.message != null ? '' + e.message : tr('网络异常，请稍后重试')
+        speechStatus.value = tr('合成失败：') + msg
+        toast(msg)
+      }
+    })
+}
+// 停止接收并释放播放器：与 releaseAvatarSession 分开，避免互相影响。
+function releaseSpeech() {
+  if (speechHandle != null) {
+    try {
+      speechHandle.stop()
+    } catch (e) {}
+    speechHandle = null
+  }
+  speechBusy.value = false
+  speechParts = []
+  stopAudio()
+}
+function stopAudio() {
+  if (innerAudio != null) {
+    try {
+      innerAudio.stop()
+    } catch (e) {}
+  }
+  // #ifdef H5
+  if (h5Audio != null) {
+    try {
+      h5Audio.pause()
+    } catch (e) {}
+    h5Audio = null
+  }
+  // #endif
+  audioPlaying.value = false
+}
+function playLocalFile(filePath: string) {
+  if (innerAudio == null) {
+    innerAudio = uni.createInnerAudioContext()
+    innerAudio.onEnded(function () {
+      audioPlaying.value = false
+    })
+    innerAudio.onError(function () {
+      audioPlaying.value = false
+      toast(tr('音频播放失败'))
+    })
+  }
+  try {
+    innerAudio.stop()
+    innerAudio.src = filePath
+    innerAudio.play()
+    audioPlaying.value = true
+  } catch (e) {
+    toast(tr('音频播放失败'))
+  }
+}
+function playSpeech() {
+  if (speechParts.length == 0) {
+    speechStatus.value = tr('未收到音频数据')
+    return
+  }
+  const base64 = speechParts.join('')
+  speechParts = []
+  stopAudio()
+  // #ifdef H5
+  try {
+    const el: any = document.createElement('audio')
+    el.src = 'data:audio/mpeg;base64,' + base64
+    el.onended = function () {
+      audioPlaying.value = false
+      h5Audio = null
+    }
+    h5Audio = el
+    el.play()
+    audioPlaying.value = true
+  } catch (e) {
+    toast(tr('音频播放失败'))
+  }
+  // #endif
+  // #ifndef H5
+  try {
+    const filePath = uni.env.USER_DATA_PATH + '/live-speech-' + Date.now() + '.mp3'
+    uni.getFileSystemManager().writeFile({
+      filePath: filePath,
+      data: base64,
+      encoding: 'base64',
+      success: function () {
+        playLocalFile(filePath)
+      },
+      fail: function () {
+        toast(tr('音频写入失败'))
+      },
+    })
+  } catch (e) {
+    toast(tr('音频播放失败'))
+  }
+  // #endif
+}
+
+// ------------------------------ 实时数字人 ------------------------------
+
+function avatarStatusText(): string {
+  if (avatarConn.value == 'connected') return tr('已连接')
+  if (avatarConn.value == 'connecting') return tr('连接中')
+  if (avatarConn.value == 'disconnected') return tr('事件流已断开')
+  if (avatarConn.value == 'closed') return tr('已关闭')
+  return tr('未创建')
+}
+function segStatusText(status: string): string {
+  if (status == 'queued') return tr('排队生成中')
+  if (status == 'ready') return tr('已就绪')
+  if (status == 'failed') return tr('生成失败')
+  return status
+}
+function pickAvatarImage() {
+  // #ifdef H5
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = 'image/*'
+  input.onchange = function (e: any) {
+    const target: any = e.target
+    const file = target.files != null && target.files.length > 0 ? target.files[0] : null
+    if (file == null) return
+    const reader = new FileReader()
+    reader.onload = function () {
+      avatarImage.value = '' + (reader.result != null ? reader.result : '')
+    }
+    reader.onerror = function () {
+      toast(tr('图片读取失败'))
+    }
+    reader.readAsDataURL(file)
+  }
+  input.click()
+  // #endif
+  // #ifndef H5
+  chooseLocalMedia('image', 1, function (files: any[]) {
+    if (files.length == 0) return
+    toDataUrl(files[0].path, files[0].name, 'image')
+      .then((url: string) => {
+        avatarImage.value = url
+      })
+      .catch(function () {
+        toast(tr('图片读取失败'))
+      })
+  })
+  // #endif
+}
+function stopAvatarEvents() {
+  if (avatarHandle != null) {
+    try {
+      avatarHandle.stop()
+    } catch (e) {}
+    avatarHandle = null
+  }
+}
+function subscribeAvatarEvents(id: string) {
+  stopAvatarEvents()
+  avatarConn.value = 'connecting'
+  const handle: any = avatarSessionEvents(id, onAvatarEvent)
+  avatarHandle = handle
+  handle.promise
+    .then(function () {
+      if (avatarHandle == handle) {
+        avatarHandle = null
+        onAvatarEventsEnded()
+      }
+    })
+    .catch(function () {
+      if (avatarHandle == handle) {
+        avatarHandle = null
+        onAvatarEventsEnded()
+      }
+    })
+}
+function onAvatarEventsEnded() {
+  if (avatarConn.value == 'closed' || sessionId.value == '') return
+  avatarConn.value = 'disconnected'
+  avatarStatusLine.value = tr('事件流已断开，可点击「重连事件流」恢复')
+}
+function onAvatarEvent(event: string, payload: any) {
+  if (event == 'session.ready') {
+    avatarConn.value = 'connected'
+    avatarStatusLine.value = tr('会话已就绪，可提交播报内容')
+    return
+  }
+  if (event == 'session.closed') {
+    avatarConn.value = 'closed'
+    avatarStatusLine.value = tr('会话已关闭')
+    stopAvatarEvents()
+    return
+  }
+  if (event == 'segment.queued') {
+    upsertSegment(payload, 'queued')
+    return
+  }
+  if (event == 'segment.ready') {
+    upsertSegment(payload, 'ready')
+    if (payload != null && payload.url != null) {
+      const url = fileUrl('' + payload.url)
+      if (url != '') humanVideoUrl.value = url
+    }
+    return
+  }
+  if (event == 'segment.failed') {
+    upsertSegment(payload, 'failed')
+  }
+}
+function upsertSegment(ev: any, status: string) {
+  const sid = ev != null && ev.segmentId != null ? '' + ev.segmentId : ''
+  if (sid == '') return
+  const next: any[] = []
+  var found = false
+  for (let i = 0; i < segments.value.length; i++) {
+    const cur = segments.value[i]
+    if (cur.segmentId == sid) {
+      found = true
+      const evText = ev != null && ev.message != null ? '' + ev.message : ''
+      next.push({
+        segmentId: sid,
+        seq: ev != null && ev.seq != null ? intOf(ev.seq) : cur.seq,
+        text: cur.text != '' ? cur.text : evText,
+        status: status,
+        taskId: ev != null && ev.taskId != null ? '' + ev.taskId : cur.taskId,
+        url: ev != null && ev.url != null && '' + ev.url != '' ? fileUrl('' + ev.url) : cur.url,
+        durationMs: ev != null && ev.durationMs != null ? intOf(ev.durationMs) : cur.durationMs,
+        message: ev != null && ev.message != null ? '' + ev.message : '',
+      })
+    } else {
+      next.push(cur)
+    }
+  }
+  if (!found) {
+    next.unshift({
+      segmentId: sid,
+      seq: ev != null && ev.seq != null ? intOf(ev.seq) : 0,
+      text: ev != null && ev.message != null ? '' + ev.message : '',
+      status: status,
+      taskId: ev != null && ev.taskId != null ? '' + ev.taskId : '',
+      url: ev != null && ev.url != null && '' + ev.url != '' ? fileUrl('' + ev.url) : '',
+      durationMs: ev != null && ev.durationMs != null ? intOf(ev.durationMs) : 0,
+      message: ev != null && ev.message != null ? '' + ev.message : '',
+    })
+  }
+  segments.value = next
+}
+function resetAvatarLocal(clearSegments: boolean) {
+  stopAvatarEvents()
+  sessionId.value = ''
+  avatarConn.value = 'idle'
+  avatarStatusLine.value = ''
+  if (clearSegments) {
+    segments.value = []
+    humanVideoUrl.value = ''
+  }
+}
+async function ensureAvatarSession(): Promise<boolean> {
+  if (!requireLogin('/pages/live/studio')) return false
+  if (avatarImage.value == '') {
+    toast(tr('请先上传数字人形象图片'))
+    return false
+  }
+  if (sessionId.value != '') return true
+  if (avatarCreating) return false
+  avatarCreating = true
+  avatarStatusLine.value = tr('正在创建会话…')
+  try {
+    const payload: any = { image: avatarImage.value, mode: avatarMode.value, scene: 'live.mobile' }
+    const trimmedVoice = voice.value.trim()
+    if (trimmedVoice != '') payload.voice = trimmedVoice
+    const view: any = await createAvatarSession(payload)
+    const id = view != null && view.id != null ? '' + view.id : ''
+    if (id == '') {
+      avatarStatusLine.value = tr('创建会话失败')
+      toast(tr('创建会话失败'))
+      return false
+    }
+    sessionId.value = id
+    subscribeAvatarEvents(id)
+    return true
+  } catch (e) {
+    const err: any = e
+    const msg = err != null && err.message != null ? '' + err.message : tr('创建数字人会话失败')
+    avatarStatusLine.value = msg
+    toast(msg)
+    return false
+  } finally {
+    avatarCreating = false
+  }
+}
+async function submitHuman() {
+  if (humanSubmitting.value) return
+  const text = humanText.value.trim()
+  if (text == '') {
+    toast(tr('请输入数字人播报内容'))
+    return
+  }
+  humanSubmitting.value = true
+  try {
+    const ok = await ensureAvatarSession()
+    if (!ok) return
+    const payload: any = { text: text }
+    if (avatarMode.value != '') payload.mode = avatarMode.value
+    const trimmedVoice = voice.value.trim()
+    if (trimmedVoice != '') payload.voice = trimmedVoice
+    const res: any = await submitAvatarUtterance(sessionId.value, payload)
+    const sid = res != null && res.segmentId != null ? '' + res.segmentId : ''
+    if (sid != '') {
+      upsertLocalSegment(sid, text, res)
+    }
+    humanText.value = ''
+    avatarStatusLine.value = tr('已提交分段，生成完成后自动预览')
+    toast(tr('已提交，生成完成后自动预览'))
+  } catch (e) {
+    const err: any = e
+    const msg = err != null && err.message != null ? '' + err.message : tr('提交失败，请稍后重试')
+    avatarStatusLine.value = msg
+    toast(msg)
+    // 会话过期/不存在时重置，下次提交会自动重建会话。
+    if (msg.indexOf('会话') >= 0) resetAvatarLocal(false)
+  } finally {
+    humanSubmitting.value = false
+  }
+}
+function upsertLocalSegment(sid: string, text: string, res: any) {
+  const next: any[] = [{
+    segmentId: sid,
+    seq: segments.value.length + 1,
+    text: text,
+    status: 'queued',
+    taskId: res != null && res.taskId != null ? '' + res.taskId : '',
+    url: '',
+    durationMs: 0,
+    message: '',
+  }]
+  for (let i = 0; i < segments.value.length; i++) next.push(segments.value[i])
+  segments.value = next
+}
+function previewSegment(item: any) {
+  if (item == null) return
+  if (item.status == 'ready' && item.url != '') {
+    humanVideoUrl.value = item.url
+    return
+  }
+  if (item.status == 'failed') {
+    toast(item.message != '' ? item.message : tr('该分段生成失败'))
+  }
+}
+function reconnectAvatar() {
+  if (sessionId.value == '') return
+  subscribeAvatarEvents(sessionId.value)
+}
+function closeAvatar() {
+  const id = sessionId.value
+  stopAvatarEvents()
+  sessionId.value = ''
+  avatarConn.value = 'idle'
+  avatarStatusLine.value = ''
+  if (id != '') {
+    closeAvatarSession(id)
+      .then(function () {
+        toast(tr('会话已关闭'))
+      })
+      .catch(function () {})
+  }
+}
+function releaseAvatarSession() {
+  const id = sessionId.value
+  stopAvatarEvents()
+  sessionId.value = ''
+  avatarConn.value = 'idle'
+  if (id != '') {
+    closeAvatarSession(id).catch(function () {})
+  }
+}
+</script>
+
+<style>
+.page {
+  background-color: var(--cs-bg, #f6f8fc);
+}
+.page-narrow {
+  width: 100%;
+  max-width: 480px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.body {
+  padding: 24rpx 32rpx 64rpx;
+}
+.card {
+  margin-bottom: 24rpx;
+  padding: 28rpx;
+  border-radius: 28rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+.row-between {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20rpx;
+}
+.section-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 30rpx;
+  font-weight: bold;
+}
+.badge {
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  color: var(--cs-muted, #7a8796);
+  background-color: var(--cs-bg, #f6f8fc);
+}
+.badge-live {
+  color: #ffffff;
+  background-color: #e5484d;
+}
+.badge-error {
+  color: #ffffff;
+  background-color: #e5484d;
+}
+.pusher-wrap {
+  width: 100%;
+  height: 520rpx;
+  border-radius: 22rpx;
+  overflow: hidden;
+  background-color: #0f172a;
+  margin-bottom: 20rpx;
+}
+.pusher {
+  width: 100%;
+  height: 520rpx;
+}
+.pusher-idle {
+  align-items: center;
+  justify-content: center;
+  padding: 40rpx;
+}
+.idle-title {
+  color: #ffffff;
+  font-size: 30rpx;
+  font-weight: bold;
+}
+.idle-sub {
+  margin-top: 14rpx;
+  color: #cbd5e1;
+  font-size: 22rpx;
+  text-align: center;
+  line-height: 34rpx;
+}
+.push-meta {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-bottom: 12rpx;
+}
+.meta-text {
+  margin-right: 20rpx;
+  margin-bottom: 6rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+.label-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 18rpx;
+  margin-bottom: 10rpx;
+}
+.label {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  font-weight: bold;
+}
+.link {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+}
+.input {
+  height: 76rpx;
+  padding: 0 22rpx;
+  border-radius: 18rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-bg, #f6f8fc);
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+.textarea {
+  min-height: 150rpx;
+  margin-top: 12rpx;
+  padding: 20rpx 22rpx;
+  border-radius: 18rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-bg, #f6f8fc);
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  line-height: 40rpx;
+}
+.chips {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.chip {
+  margin-right: 16rpx;
+  margin-bottom: 10rpx;
+  padding: 12rpx 28rpx;
+  border-radius: 999rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+.chip-on {
+  border-color: var(--cs-accent, #2f6bff);
+  background-color: var(--cs-accent-soft, #eef4ff);
+}
+.chip-text {
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+}
+.chip-text-on {
+  color: var(--cs-accent, #2f6bff);
+  font-weight: bold;
+}
+.btn-row {
+  flex-direction: row;
+  align-items: center;
+  margin-top: 24rpx;
+}
+.btn {
+  flex: 1;
+  height: 84rpx;
+  border-radius: 18rpx;
+  align-items: center;
+  justify-content: center;
+}
+.btn-gap {
+  margin-left: 16rpx;
+}
+.btn-primary {
+  background-color: var(--cs-accent, #2f6bff);
+}
+.btn-danger {
+  background-color: #e5484d;
+}
+.btn-ghost {
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-surface, #ffffff);
+}
+.btn-text {
+  font-size: 26rpx;
+  font-weight: bold;
+}
+.btn-text-primary {
+  color: #ffffff;
+}
+.btn-text-ghost {
+  color: var(--cs-text, #1c2837);
+}
+.status-text {
+  margin-top: 16rpx;
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  line-height: 36rpx;
+}
+.hint {
+  margin-top: 16rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 34rpx;
+}
+.upload-box {
+  height: 200rpx;
+  border-radius: 20rpx;
+  border-width: 2rpx;
+  border-style: dashed;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-bg, #f6f8fc);
+  align-items: center;
+  justify-content: center;
+}
+.upload-plus {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 48rpx;
+  line-height: 56rpx;
+}
+.upload-tip {
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+}
+.upload-sub {
+  margin-top: 6rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+.avatar-box {
+  position: relative;
+  width: 220rpx;
+  height: 220rpx;
+  border-radius: 20rpx;
+  overflow: hidden;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+.avatar-preview {
+  width: 220rpx;
+  height: 220rpx;
+}
+.avatar-clear {
+  position: absolute;
+  top: 8rpx;
+  right: 12rpx;
+  width: 44rpx;
+  height: 44rpx;
+  line-height: 40rpx;
+  text-align: center;
+  border-radius: 22rpx;
+  color: #ffffff;
+  font-size: 34rpx;
+  background-color: rgba(15, 23, 42, 0.65);
+}
+.human-box {
+  margin-top: 20rpx;
+}
+.human-video {
+  width: 100%;
+  height: 520rpx;
+  margin-top: 10rpx;
+  border-radius: 20rpx;
+  background-color: #0f172a;
+}
+.seg-list {
+  margin-top: 20rpx;
+}
+.seg-item {
+  margin-bottom: 14rpx;
+  padding: 20rpx 22rpx;
+  border-radius: 18rpx;
+  border-width: 2rpx;
+  border-style: solid;
+  border-color: var(--cs-line, #e7ebf2);
+  background-color: var(--cs-bg, #f6f8fc);
+}
+.seg-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.seg-title {
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  font-weight: bold;
+}
+.seg-play {
+  color: var(--cs-accent, #2f6bff);
+  font-size: 24rpx;
+}
+.seg-text {
+  margin-top: 8rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 24rpx;
+  line-height: 34rpx;
+}
+.seg-error {
+  margin-top: 8rpx;
+  color: #e5484d;
+  font-size: 22rpx;
+}
+</style>

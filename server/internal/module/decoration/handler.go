@@ -212,6 +212,16 @@ func (h *Handler) PublicPage(c *gin.Context) {
 	core.OK(c, view)
 }
 
+// PublicTabbar 前台：读取已启用的全局底部标签栏配置。
+func (h *Handler) PublicTabbar(c *gin.Context) {
+	view, err := h.svc.PublicTabbar(c.Request.Context())
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
 // PublicMenu 前台：已发布页面列表（支持 terminal=pc/wap）。
 func (h *Handler) PublicMenu(c *gin.Context) {
 	list, err := h.svc.PublicMenuForTerminal(c.Request.Context(), c.Query("terminal"))

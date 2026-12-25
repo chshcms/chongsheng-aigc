@@ -5,6 +5,7 @@
 var authListeners: any[] = []
 var bottomListeners: any[] = []
 var assetListeners: any[] = []
+var localeListeners: any[] = []
 
 // 登录 / 登出后触发：清空或重新拉取用户相关资料。
 export function onAuthChanged(callback: any): void {
@@ -62,6 +63,26 @@ export function offAssetChanged(callback: any): void {
 export function emitAssetChanged(): void {
   for (var i = 0; i < assetListeners.length; i++) {
     const callback: any = assetListeners[i]
+    callback()
+  }
+}
+
+// 语言切换后触发：单页 Tab 容器与已挂载的装修页同步刷新文案。
+export function onLocaleChanged(callback: any): void {
+  localeListeners.push(callback)
+}
+
+export function offLocaleChanged(callback: any): void {
+  const rest: any[] = []
+  for (var i = 0; i < localeListeners.length; i++) {
+    if (localeListeners[i] != callback) rest.push(localeListeners[i])
+  }
+  localeListeners = rest
+}
+
+export function emitLocaleChanged(): void {
+  for (var i = 0; i < localeListeners.length; i++) {
+    const callback: any = localeListeners[i]
     callback()
   }
 }

@@ -1,237 +1,304 @@
 <template>
-  <view :class="['page', blocks.length > 0 ? 'page-deco' : '']" :style="pageStyleObj()">
-    <view v-if="!loaded" class="deco-loading">
-      <view class="deco-spinner"></view>
-      <text class="deco-loading-text">{{ tr('页面加载中…') }}</text>
+  <view class="tab-shell" :style="shellStyle()">
+    <view v-if="tabs.length > 0" class="tab-host">
+      <cs-tab :active-index="activeIndex">
+        <cs-tab-content v-for="(tab, index) in tabs" :key="tab.key">
+          <deco-tab-page
+            v-if="tab.supported"
+            :page-key="tab.pageKey"
+            :kind="tab.kind"
+            :active="activeIndex == index"
+          />
+          <view v-else class="tab-unsupported">
+            <text class="tab-unsupported-text">{{ tr('点击底部导航打开该页面') }}</text>
+          </view>
+        </cs-tab-content>
+      </cs-tab>
+    </view>
+    <view v-else class="tab-boot">
+      <view class="tab-boot-spinner"></view>
+      <text class="tab-boot-text">{{ tr('页面加载中…') }}</text>
     </view>
 
-    <view v-else-if="blocks.length > 0">
-      <!-- 底部导航页面不显示顶部标题栏，避免与底部导航重复。 -->
-      <!-- uni WAP 端不消费 PC 端的 PluginSlot 插件合约（home.top 等），此处刻意跳过 plugin slots。 -->
-      <cs-page-renderer :blocks="blocks" :page-style="pageStyle" @scheme-change="onSchemeChange" />
-    </view>
-
-    <view v-else class="deco-error">
-      <text class="deco-error-title">{{ tr('页面加载失败') }}</text>
-      <text class="deco-error-sub">{{ tr('未获取到首页装修内容，请稍后重试') }}</text>
-      <view class="deco-retry" @click="loadAll">
-        <text class="deco-retry-text">{{ tr('重新加载') }}</text>
+    <!-- 后台装修自定义底部导航：按配置动态生成，切换仅切换显隐不销毁页面。 -->
+    <view v-if="tabs.length > 0" class="tabbar" :style="barStyle()">
+      <view
+        v-for="(tab, index) in tabs"
+        :key="'bar-' + tab.key"
+        class="tabbar-item"
+        @click="onTabClick(index, tab)"
+      >
+        <image v-if="tab.image != ''" :src="tab.image" class="tabbar-image" mode="aspectFit" />
+        <text v-else class="tabbar-icon cs-icon" :style="iconStyle(index)">{{ tab.glyph }}</text>
+        <text class="tabbar-label" :style="labelStyle(index)">{{ tr(tab.label) }}</text>
       </view>
     </view>
-
-    <view v-if="loaded && popupVisible && popup != null" class="mask" @touchmove.stop="noop">
-      <view class="popup">
-        <view class="popup-head">
-          <text class="popup-title">{{ popup.title }}</text>
-          <text class="popup-kind">{{ popup.kind === 'activity' ? tr('活动') : tr('公告') }}</text>
-        </view>
-        <text class="popup-content">{{ popup.content }}</text>
-        <view class="popup-btn" @click="closePopup">
-          <text class="popup-btn-text">{{ tr('我知道了') }}</text>
-        </view>
-      </view>
-    </view>
-
-    <cs-tabbar v-if="loaded && !hasTabbar()" active="home" :page-style="pageStyle" />
   </view>
 </template>
 
 <script setup>
-import { fetchPage, noticePopup, readNotice } from '../../utils/api.uts'
-import { getToken, setInviteCode, setSiteCode, readString, writeString } from '../../utils/storage.uts'
-import { getSchemeKey, schemeOf } from '../../utils/site-theme.uts'
-import { STORAGE_NOTICE_POPUP } from '../../utils/config.uts'
+import CsTab from '../../components/cs-tab/cs-tab.uvue'
+import CsTabContent from '../../components/cs-tab-content/cs-tab-content.uvue'
+import { fetchTabbar } from '../../utils/api.uts'
+import { readString, setInviteCode, setSiteCode, writeString } from '../../utils/storage.uts'
 import { tr as translate } from '../../utils/i18n.uts'
-import { getStatusBarHeight, hasStickyNavbar, hasStickyTitleAtTop } from '../../utils/safe-area.uts'
+import { iconGlyph } from '../../utils/icon-font.uts'
+import { routeOfLink, setTabShellHandler, clearTabShellHandler } from '../../utils/bottom-nav.uts'
+import { getSafeAreaBottom } from '../../utils/safe-area.uts'
+import { applyNavigationBarColor, currentPalette, withThemeVars } from '../../utils/theme.uts'
 import { enableShareMenu } from '../../utils/share.uts'
-import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
-import { applyNavigationBarColor, withThemeVars } from '../../utils/theme.uts'
-import { emitReachBottom } from '../../utils/app-events.uts'
-import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
+import { onLocaleChanged, offLocaleChanged } from '../../utils/app-events.uts'
 
-const blocks = ref<any[]>([])
-const pageStyle = ref<any>({})
-// 当前配色方案：装修渲染器内切换后同步，驱动页面根容器背景更新。
-const pageScheme = ref<any>(schemeOf(getSchemeKey()))
-const narrow = ref(false)
-// 顶部状态栏高度：首页没有 cs-navbar，需要页面自行让出状态栏。
-const safeTop = ref(0)
-const loaded = ref(false)
-const popup = ref<any>(null)
-const popupVisible = ref(false)
+// 单页底部导航容器：后台装修配置多少个 Tab、指向哪些页面均动态读取；
+// 装修页（内置页 / 自定义 /p/<key> 页）作为子组件统一缓存，切换只切显隐，不再重新 loading 或闪白。
+const STORAGE_TAB_CONFIG = 'cs-wap-tabbar-config'
+const tabs = ref<any[]>([])
+const activeIndex = ref(0)
+const block = ref<any>(null)
+const safeBottom = ref(0)
+const pendingTab = ref('')
+const localeTick = ref(0)
+const cachedConfig = readString(STORAGE_TAB_CONFIG)
 
-// 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
 function tr(text: string): string {
+  // 读取响应式版本号：语言切换后模板中的底部导航文案会重新翻译。
+  if (localeTick.value < 0) return text
   return translate(text)
 }
 
-// 浮层上的 touchmove 占位：阻止触摸滚动页面。
-function noop() {
+function onGlobalLocaleChange() {
+  localeTick.value = localeTick.value + 1
 }
 
-// 手机宽度铺满；在桌面浏览器预览时按 480px 手机画布居中，便于与装修预览对照。
-function detectWidth() {
-  var width = 0
-  try {
-    const info = uni.getWindowInfo()
-    width = info.windowWidth
-  } catch (e) {
-    try {
-      width = uni.getSystemInfoSync().windowWidth
-    } catch (e2) {
-      width = 0
+// 从 link 解析页面类型与装修页面 key；非装修业务页返回 supported=false，点击时正常打开业务页面。
+function tabDefOf(link: string, item: any, index: number): any {
+  var pure = link == null ? '/' : '' + link
+  const q = pure.indexOf('?')
+  if (q >= 0) pure = pure.substring(0, q)
+  const out: any = {
+    key: link + '|' + index,
+    link: link,
+    label: item != null && item['label'] != null ? '' + item['label'] : '',
+    icon: item != null && item['icon'] != null ? '' + item['icon'] : '',
+    image: item != null && item['image'] != null ? '' + item['image'] : '',
+    glyph: '',
+    supported: false,
+    kind: '',
+    pageKey: '',
+    targetUrl: '',
+  }
+  if (out.icon != '') out.glyph = iconGlyph(out.icon)
+  if (pure == '/' || pure == '/pages/index/index') {
+    out.supported = true
+    out.kind = 'home'
+    out.pageKey = 'home'
+    return out
+  }
+  if (pure == '/apps' || pure == '/create' || pure == '/templates' || pure == '/pages/apps/index') {
+    out.supported = true
+    out.kind = 'apps'
+    out.pageKey = 'apps'
+    return out
+  }
+  if (pure == '/assets' || pure == '/pages/assets/index') {
+    out.supported = true
+    out.kind = 'assets'
+    out.pageKey = 'assets'
+    return out
+  }
+  if (pure == '/account' || pure == '/me' || pure == '/profile' || pure == '/pages/mine/index') {
+    out.supported = true
+    out.kind = 'me'
+    out.pageKey = 'me'
+    return out
+  }
+  if (pure == '/works' || pure == '/my/works') {
+    out.supported = true
+    out.kind = 'page'
+    out.pageKey = 'assets'
+    return out
+  }
+  if (pure.indexOf('/p/') == 0) {
+    out.supported = true
+    out.kind = 'page'
+    out.pageKey = pure.substring(3)
+    return out
+  }
+  if (pure == '/p') {
+    out.supported = true
+    out.kind = 'page'
+    out.pageKey = 'assets'
+    return out
+  }
+  if (pure == '/pages/page/index') {
+    // 自定义装修页直接路由：/pages/page/index?key=<key>
+    var key = ''
+    const raw = '' + link
+    const qi = raw.indexOf('key=')
+    if (qi >= 0) {
+      var val = raw.substring(qi + 4)
+      const amp = val.indexOf('&')
+      if (amp >= 0) val = val.substring(0, amp)
+      key = decodeURIComponent(val)
+    }
+    if (key != '') {
+      out.supported = true
+      out.kind = 'page'
+      out.pageKey = key
+      return out
     }
   }
-  // #ifdef H5
-  narrow.value = width > 480
-  // #endif
+  // 业务页面（如 AI 对话详情、智能体等）无法作为子组件托管：点击时按原路由打开。
+  if (pure == '/ai' || pure == '/chat') {
+    out.targetUrl = '/pages/apps/detail?code=' + encodeURIComponent(pure == '/ai' ? 'ai' : 'chat')
+  } else {
+    const route = routeOfLink(link)
+    out.targetUrl = route != '' ? ('/' + route) : ''
+  }
+  return out
 }
 
-// 装修页页面级样式（背景色等），未配置时不覆盖内建样式。
-function pageStyleObj(): any {
-  const out: any = {}
-  // 选择配色风格后，页面底色跟随风格，未选择时用装修配置。
-  const sc: any = pageScheme.value
-  if (sc != null && sc.background != null && '' + sc.background != '') {
-    out['backgroundColor'] = '' + sc.background
-  } else if (pageStyle.value != null) {
-    const bg = pageStyle.value['background']
-    if (bg != null && '' + bg != '') out['backgroundColor'] = '' + bg
+function buildTabsFromBlock(b: any) {
+  const out: any[] = []
+  if (b != null && b.props != null) {
+    const items: any = b.props['items']
+    if (items != null) {
+      for (var i = 0; i < items.length; i++) {
+        const item: any = items[i]
+        if (item == null) continue
+        const link = item['link'] == null || '' + item['link'] == '' ? '/' : '' + item['link']
+        out.push(tabDefOf(link, item, i))
+      }
+    }
   }
-  if (narrow.value) {
-    out['maxWidth'] = '480px'
-    out['marginLeft'] = 'auto'
-    out['marginRight'] = 'auto'
+  if (out.length == 0) return fallbackTabs()
+  return out
+}
+
+// 后台未配置或网络失败时的兜底：不写死后台配置，仅保证应用可进入基础页面。
+function fallbackTabs(): any[] {
+  return [
+    tabDefOf('/', { label: '首页', icon: 'HomeFilled' }, 0),
+    tabDefOf('/apps', { label: '应用', icon: 'MagicStick' }, 1),
+    tabDefOf('/assets', { label: '资产', icon: 'Timer' }, 2),
+    tabDefOf('/account', { label: '我的', icon: 'User' }, 3),
+  ]
+}
+
+function parseBlockFromResponse(res: any): any {
+  if (res == null) return null
+  const holder: any = res
+  const blocks: any = holder.blocks
+  if (blocks != null) {
+    for (var i = 0; i < blocks.length; i++) {
+      const b: any = blocks[i]
+      if (b != null && b.type == 'tabbar') return b
+    }
   }
-  // 吸顶导航会用自身背景填充状态栏区域，此时页面不再重复让出间距。
-  if (safeTop.value > 0 && !hasStickyNavbar(blocks.value) && !hasStickyTitleAtTop(blocks.value)) out['paddingTop'] = safeTop.value + 'px'
+  return null
+}
+
+function applyBlock(b: any) {
+  if (b == null) {
+    if (tabs.value.length == 0) tabs.value = fallbackTabs()
+    return
+  }
+  block.value = b
+  tabs.value = buildTabsFromBlock(b)
+  if (pendingTab.value != '') activeIndex.value = findInitialIndex(pendingTab.value)
+  writeString(STORAGE_TAB_CONFIG, JSON.stringify(b))
+}
+
+async function loadTabbar() {
+  try {
+    const res: any = await fetchTabbar()
+    const b = parseBlockFromResponse(res)
+    if (b != null) applyBlock(b)
+    else if (tabs.value.length == 0) tabs.value = fallbackTabs()
+  } catch (e) {
+    if (tabs.value.length == 0) tabs.value = fallbackTabs()
+  }
+}
+
+function findInitialIndex(tabParam: string): number {
+  if (tabParam == '') return 0
+  const list = tabs.value
+  // 支持 ?tab=<link>、?tab=<pageKey> 或 ?tab=<index>。
+  for (var i = 0; i < list.length; i++) {
+    const t: any = list[i]
+    if (t.link == tabParam || t.pageKey == tabParam || ('' + i) == tabParam) return i
+  }
+  return 0
+}
+
+function onTabClick(index: number, tab: any) {
+  if (tab == null) return
+  if (tab.supported) {
+    activeIndex.value = index
+    applyNavigationBarColor()
+    return
+  }
+  // 业务页面 Tab：不使用缓存容器，按配置目标页正常打开；返回后仍回到当前 Tab。
+  if (tab.targetUrl != null && '' + tab.targetUrl != '') {
+    uni.navigateTo({ url: '' + tab.targetUrl })
+  }
+}
+
+function barStyle(): any {
+  const p = currentPalette()
+  const out: any = {
+    backgroundColor: p.surface,
+    borderTopColor: p.line,
+    paddingBottom: (8 + safeBottom.value) + 'px',
+  }
   return withThemeVars(out)
 }
 
-// 装修渲染器内切换配色风格后，同步方案并刷新页面根容器底色。
-function onSchemeChange() {
-  pageScheme.value = schemeOf(getSchemeKey())
-  applyNavigationBarColor()
+function iconStyle(index: number): any {
+  const p = currentPalette()
+  return { color: activeIndex.value == index ? p.accent : p.muted }
 }
 
-// 装修页自带底部导航时，用装修的 tabbar 替换原生底部导航。
-function hasTabbar(): boolean {
-  for (var i = 0; i < blocks.value.length; i++) {
-    const item = blocks.value[i]
-    if (item != null && item.type == 'tabbar') return true
-  }
-  return false
+function labelStyle(index: number): any {
+  const p = currentPalette()
+  return { color: activeIndex.value == index ? p.accent : p.muted }
 }
 
-// 已关闭过的弹窗公告 ID 列表（与 PC 端 Home.vue 共用同一存储键 cs-notice-popup-dismissed）。
-function dismissedPopupIds(): string[] {
-  try {
-    const raw = readString(STORAGE_NOTICE_POPUP)
-    if (raw == '') return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    const out: string[] = []
-    for (var i = 0; i < parsed.length; i++) {
-      out.push('' + parsed[i])
+function shellStyle(): any {
+  const p = currentPalette()
+  return withThemeVars({ backgroundColor: p.bg })
+}
+
+function onShellTabLink(url: string): boolean {
+  if (url == null || '' + url == '') return false
+  // 统一按路由去掉查询后匹配配置中的 Tab。
+  var target = '' + url
+  const q = target.indexOf('?')
+  var pure = q >= 0 ? target.substring(0, q) : target
+  if (!pure.startsWith('/')) pure = '/' + pure
+  for (var i = 0; i < tabs.value.length; i++) {
+    const t: any = tabs.value[i]
+    if (!t.supported) continue
+    var linkPure = '' + t.link
+    const lq = linkPure.indexOf('?')
+    if (lq >= 0) linkPure = linkPure.substring(0, lq)
+    if (linkPure == pure || ('/' + routeOfLink(linkPure)) == pure) {
+      activeIndex.value = i
+      applyNavigationBarColor()
+      return true
     }
-    return out
-  } catch (e) {
-    return []
-  }
-}
-
-function isDismissed(id: string): boolean {
-  const ids = dismissedPopupIds()
-  for (var i = 0; i < ids.length; i++) {
-    if (ids[i] == id) return true
-  }
-  return false
-}
-
-async function loadPopup() {
-  if (getToken() == '') return
-  try {
-    const data = await noticePopup()
-    // 服务端已读，或该公告已被本机用户关闭过，则不再弹出。
-    if (data == null || data.read === true) return
-    const id = data.id != null ? '' + data.id : ''
-    if (id == '' || isDismissed(id)) return
-    popup.value = data
-    popupVisible.value = true
-  } catch (e) {
-    popup.value = null
-  }
-}
-
-function closePopup() {
-  popupVisible.value = false
-  const notice = popup.value
-  if (notice == null) return
-  const id = notice.id != null ? '' + notice.id : ''
-  try {
-    const ids = dismissedPopupIds()
-    var exists = false
-    for (var i = 0; i < ids.length; i++) {
-      if (ids[i] == id) {
-        exists = true
-        break
+    // /p/<key> 与 /pages/page/index?key=<key> 也视为同一装修页。
+    if (t.kind == 'page' && t.pageKey != '' && pure.indexOf('/' + t.pageKey) >= 0) {
+      const last = pure.substring(pure.lastIndexOf('/') + 1)
+      if (last == t.pageKey) {
+        activeIndex.value = i
+        applyNavigationBarColor()
+        return true
       }
     }
-    if (!exists && id != '') {
-      ids.push(id)
-      // 仅保留最近 50 条，避免存储无限增长。
-      const keep: string[] = []
-      const start = ids.length > 50 ? ids.length - 50 : 0
-      for (var j = start; j < ids.length; j++) keep.push(ids[j])
-      writeString(STORAGE_NOTICE_POPUP, JSON.stringify(keep))
-    }
-  } catch (e) {
-    // 隐私模式或存储异常时忽略，本次仍正常关闭。
   }
-  // 登录态下上报服务端已读；失败不影响关闭。
-  if (getToken() != '' && id != '') {
-    readNotice(id).catch(function () {
-      // 已读回执失败不影响关闭。
-    })
-  }
+  return false
 }
-
-async function loadPage() {
-  try {
-    const page = await fetchPage('home')
-    if (page != null) {
-      blocks.value = page.blocks == null ? [] : page.blocks
-      if (page.style != null) pageStyle.value = page.style
-      writePageCache('home', blocks.value, pageStyle.value)
-    } else if (blocks.value.length == 0) {
-      blocks.value = [] as any[]
-    }
-  } catch (e) {
-    // 刷新失败时保留缓存内容，避免已展示的页面突然变成错误页。
-    if (blocks.value.length == 0) blocks.value = [] as any[]
-  }
-}
-
-async function loadAll() {
-  await loadPage()
-  loaded.value = true
-  loadPopup()
-  uni.stopPullDownRefresh()
-}
-
-// 公告 / 活动弹窗展示时锁住页面滚动，关闭后恢复。
-watch(popupVisible, (value: any) => {
-  if (value) lockPageScroll()
-  else unlockPageScroll()
-})
-
-// 小程序转发 / 朋友圈分享
-onShareAppMessage(() => {
-  return { title: '崇胜AIGC · AI 创作平台', path: '/pages/index/index' }
-})
-onShareTimeline(() => {
-  return { title: '崇胜AIGC · AI 创作平台' }
-})
 
 onLoad((options: any) => {
   if (options != null) {
@@ -239,140 +306,125 @@ onLoad((options: any) => {
     const invite = options.invite != null ? '' + options.invite : ''
     if (invite != '') setInviteCode(invite)
   }
-  safeTop.value = getStatusBarHeight()
-  // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
-  applyNavigationBarColor()
-  enableShareMenu()
-  detectWidth()
-  // 底部导航切换会重建页面：先用缓存立即渲染上次内容，再后台刷新。
-  const cached: any = readPageCache('home')
-  if (cached != null) {
-    blocks.value = cached.blocks
-    if (cached.style != null) pageStyle.value = cached.style
-    loaded.value = true
+  safeBottom.value = getSafeAreaBottom()
+  // 先用本地缓存的装修 Tab 配置立即渲染，避免首屏空白；再后台拉取最新配置。
+  if (cachedConfig != '') {
+    try {
+      const cached: any = JSON.parse(cachedConfig)
+      applyBlock(cached)
+    } catch (e) {}
   }
-  loadAll()
+  const tabParam = options != null && options.tab != null ? '' + options.tab : ''
+  pendingTab.value = tabParam
+  const idx = findInitialIndex(tabParam)
+  activeIndex.value = idx
+  enableShareMenu()
+  applyNavigationBarColor()
+  setTabShellHandler(onShellTabLink)
+  onLocaleChanged(onGlobalLocaleChange)
+  loadTabbar()
 })
 
-onPullDownRefresh(() => {
-  loadAll()
+onUnload(() => {
+  offLocaleChanged(onGlobalLocaleChange)
+  clearTabShellHandler(onShellTabLink)
 })
 
-// 小程序 / App 页面触底：转给装修渲染器自动加载列表下一页。
-onReachBottom(() => {
-  emitReachBottom()
+onPageShow(() => {
+  applyNavigationBarColor()
+})
+
+onShareAppMessage(() => {
+  return { title: tr('崇胜AIGC · AI 创作平台'), path: '/pages/index/index' }
+})
+onShareTimeline(() => {
+  return { title: tr('崇胜AIGC · AI 创作平台') }
 })
 </script>
 
 <style>
-.page {
+.tab-shell {
   width: 100%;
-  padding: 0 32rpx 184rpx;
+  height: 100%;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
   background-color: var(--cs-bg, #f6f8fc);
 }
 
-/* 装修页由物料自身控制内边距，页面不再额外留白，保证 hero 等通铺物料满宽。 */
-.page-deco {
-  padding-left: 0;
-  padding-right: 0;
-  padding-bottom: 0;
+.tab-host {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
-.deco-loading {
-  padding: 120rpx 0;
-}
-
-.deco-error {
-  padding: 180rpx 16rpx 0;
-  align-items: center;
-}
-
-.deco-error-title {
-  color: var(--cs-text, #1c2837);
-  font-size: 32rpx;
-  font-weight: bold;
-}
-
-.deco-error-sub {
-  margin-top: 16rpx;
-  color: var(--cs-muted, #7a8796);
-  font-size: 22rpx;
-  line-height: 36rpx;
-  text-align: center;
-}
-
-.deco-retry {
-  margin-top: 28rpx;
-  padding: 18rpx 44rpx;
-  border-radius: 20rpx;
-  background-color: var(--cs-accent, #2f6bff);
-}
-
-.deco-retry-text {
-  color: #ffffff;
-  font-size: 24rpx;
-  font-weight: bold;
-}
-
-.mask {
-  position: fixed;
-  left: 0;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  background-color: rgba(15, 27, 45, 0.55);
+.tab-boot {
+  flex: 1;
   align-items: center;
   justify-content: center;
-  padding: 48rpx;
 }
 
-.popup {
+.tab-boot-spinner {
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+  border-width: 2px;
+  border-style: solid;
+  border-color: #d9deea;
+  border-top-color: #2f6bff;
+}
+
+.tab-boot-text {
+  margin-top: 12px;
+  font-size: 13px;
+  color: #8b93a7;
+}
+
+.tabbar {
   width: 100%;
-  padding: 40rpx;
-  border-radius: 36rpx;
-  background-color: var(--cs-surface, #ffffff);
-}
-
-.popup-head {
   flex-direction: row;
   align-items: center;
-  justify-content: space-between;
+  padding-top: 6px;
+  padding-bottom: 8px;
+  padding-left: 8px;
+  padding-right: 8px;
+  border-top-width: 1px;
+  border-top-style: solid;
 }
 
-.popup-title {
+.tabbar-item {
   flex: 1;
-  color: var(--cs-text, #1c2837);
-  font-size: 34rpx;
-  font-weight: bold;
+  align-items: center;
+  justify-content: center;
+  padding-top: 2px;
+  padding-bottom: 2px;
 }
 
-.popup-kind {
-  padding: 6rpx 16rpx;
-  border-radius: 12rpx;
-  background-color: var(--cs-surface-soft, #f7f9fc);
-  color: var(--cs-accent, #2f6bff);
-  font-size: 20rpx;
+.tabbar-image {
+  width: 24px;
+  height: 24px;
 }
 
-.popup-content {
-  margin-top: 24rpx;
-  color: var(--cs-muted, #7a8796);
-  font-size: 26rpx;
-  line-height: 44rpx;
+.tabbar-icon {
+  font-size: 22px;
+  height: 26px;
+  line-height: 26px;
 }
 
-.popup-btn {
-  margin-top: 36rpx;
-  height: 84rpx;
-  border-radius: 24rpx;
-  background-color: var(--cs-accent, #2f6bff);
+.tabbar-label {
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+.tab-unsupported {
+  flex: 1;
   align-items: center;
   justify-content: center;
 }
 
-.popup-btn-text {
-  color: #ffffff;
-  font-size: 28rpx;
-  font-weight: bold;
+.tab-unsupported-text {
+  font-size: 13px;
+  color: #8b93a7;
 }
 </style>

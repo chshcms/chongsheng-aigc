@@ -106,7 +106,7 @@ func (s *Service) requeueTask(ctx context.Context, task GenerationTask) {
 		queueName, taskType = queue.QueueImage, TaskTypeImage
 	case CapVideo:
 		queueName, taskType = queue.QueueVideo, TaskTypeVideo
-	case CapDigitalHuman:
+	case CapDigitalHuman, CapRealtimeDigitalHuman:
 		queueName, taskType = queue.QueueVideo, TaskTypeDigitalHuman
 	default:
 		// 已拿到上游任务 ID 的任务即使暂无对应执行器也不能按时间判失败，
@@ -128,7 +128,7 @@ func (s *Service) requeueTask(ctx context.Context, task GenerationTask) {
 			s.executeImage(jctx, task.ID)
 		case CapVideo:
 			s.executeVideo(jctx, task.ID)
-		case CapDigitalHuman:
+		case CapDigitalHuman, CapRealtimeDigitalHuman:
 			s.executeDigitalHuman(jctx, task.ID)
 		}
 	}()

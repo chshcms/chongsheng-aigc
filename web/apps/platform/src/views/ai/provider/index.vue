@@ -17,6 +17,7 @@ const CAP_OPTIONS = [
   { value: 'asr', label: '语音识别' },
   { value: 'music', label: '音乐生成' },
   { value: 'digital_human', label: '数字人' },
+  { value: 'realtime_digital_human', label: '实时数字人' },
   { value: 'voice_clone', label: '声音复刻' },
   { value: 'audio', label: '音频生成' },
   { value: 'embedding', label: '向量' },

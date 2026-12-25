@@ -567,7 +567,7 @@ func defaultUnit(capability string) string {
 		return "1K tokens"
 	case "image":
 		return "张"
-	case "video", "digital_human":
+	case "video", "digital_human", "realtime_digital_human":
 		return "秒"
 	case "audio":
 		return "秒"
@@ -608,7 +608,7 @@ func (s *Service) findModelPrice(ctx context.Context, tenantID string, in ai.Met
 		switch in.Capability {
 		case "video":
 			params["resolution"] = in.Variant
-		case "digital_human":
+		case "digital_human", "realtime_digital_human":
 			params["mode"] = in.Variant
 		case "image":
 			params["size"] = in.Variant
@@ -618,7 +618,7 @@ func (s *Service) findModelPrice(ctx context.Context, tenantID string, in ai.Met
 			params["style"] = in.Variant
 		}
 	}
-	if (in.Capability == "video" || in.Capability == "digital_human") && in.Quantity > 0 {
+	if (in.Capability == "video" || in.Capability == "digital_human" || in.Capability == "realtime_digital_human") && in.Quantity > 0 {
 		params["duration"] = strconv.FormatFloat(in.Quantity, 'f', -1, 64)
 	}
 	if in.Quantity > 0 {

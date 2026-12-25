@@ -16,11 +16,13 @@ const (
 	CapASR          = "asr"
 	CapMusic        = "music"
 	CapDigitalHuman = "digital_human"
-	CapVoiceClone   = "voice_clone"
-	CapAudio        = "audio"
-	CapEmbedding    = "embedding"
-	CapRerank       = "rerank"
-	CapModerate     = "moderation"
+	// CapRealtimeDigitalHuman 实时数字人：与普通数字人独立的能力、模型目录与价目，按分段口播按秒计费。
+	CapRealtimeDigitalHuman = "realtime_digital_human"
+	CapVoiceClone           = "voice_clone"
+	CapAudio                = "audio"
+	CapEmbedding            = "embedding"
+	CapRerank               = "rerank"
+	CapModerate             = "moderation"
 )
 
 // 任务状态。

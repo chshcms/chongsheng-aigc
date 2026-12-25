@@ -15,6 +15,7 @@ const capabilities = [
   { value: 'rerank', label: '重排 rerank' },
   { value: 'music', label: '音乐 music' },
   { value: 'digital_human', label: '数字人 digital_human' },
+  { value: 'realtime_digital_human', label: '实时数字人 realtime_digital_human' },
   { value: 'voice_clone', label: '声音复刻 voice_clone' },
 ]
 

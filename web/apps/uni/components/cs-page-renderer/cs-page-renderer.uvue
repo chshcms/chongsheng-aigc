@@ -84,7 +84,7 @@
         <!-- 按分组展示：组内沿用当前展示样式 -->
         <view v-if="appArrangeOf(n) == 'group'" class="app-groups">
           <view v-for="(g, gi) in appGroupsOf(n)" :key="gi" class="app-group">
-            <text class="app-group-title">{{ g.name }}</text>
+            <text class="app-group-title">{{ localized(g.name) }}</text>
             <view v-if="appLayoutOf(n) == 'icons'" class="tiles">
               <view v-for="(a, j) in g.items" :key="j" class="tile" @click="goPath(appLink(a))">
                 <view :class="['tile-icon', 'tile-color-' + (j % 4)]">
@@ -92,25 +92,25 @@
                   <image v-else-if="appIconUrl(a) != ''" class="tile-icon-img" :src="appIconUrl(a)" mode="aspectFit" />
                   <text v-else :class="appIconGlyph(a) != '' ? 'tile-glyph cs-icon' : 'tile-glyph'" :style="appIconTextStyle(a)">{{ appIconText(a) }}</text>
                 </view>
-                <text class="tile-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
+                <text class="tile-name" :style="esStyle(n, 'cardTitle')">{{ localized(a.name) }}</text>
               </view>
             </view>
             <view v-else-if="appLayoutOf(n) == 'text'" class="app-rows">
               <view v-for="(a, j) in g.items" :key="j" class="app-row" @click="goPath(appLink(a))">
-                <text class="app-row-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
+                <text class="app-row-name" :style="esStyle(n, 'cardTitle')">{{ localized(a.name) }}</text>
                 <text class="app-row-arrow">›</text>
               </view>
             </view>
             <view v-else class="app-cards">
               <view v-for="(a, j) in g.items" :key="j" :class="['app-cell', 'app-col-' + appColumnsOf(n)]" @click="goPath(appLink(a))">
                 <view class="app-card" :style="appCardStyle(n)">
-                  <view :class="['app-card-cover', 'tile-color-' + (j % 4)]">
+                  <view :class="['app-card-cover', 'tile-color-' + (j % 4)]" :style="appCardCoverStyle(n)">
                     <image v-if="appCoverUrl(a) != ''" class="app-card-cover-photo" :src="appCoverUrl(a)" mode="aspectFill" />
                     <image v-else-if="appIconUrl(a) != ''" class="app-card-cover-img" :src="appIconUrl(a)" mode="aspectFit" />
                     <text v-else :class="appIconGlyph(a) != '' ? 'app-card-cover-glyph cs-icon' : 'app-card-cover-glyph'" :style="appIconTextStyle(a)">{{ appIconText(a) }}</text>
                   </view>
-                  <text class="app-card-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
-                  <text v-if="a.summary != ''" class="app-card-desc" :style="esStyle(n, 'cardDesc')">{{ a.summary }}</text>
+                  <text class="app-card-name" :style="esStyle(n, 'cardTitle')">{{ localized(a.name) }}</text>
+                  <text v-if="a.summary != ''" class="app-card-desc" :style="esStyle(n, 'cardDesc')">{{ localized(a.summary) }}</text>
                 </view>
               </view>
             </view>
@@ -125,14 +125,14 @@
               <image v-else-if="appIconUrl(a) != ''" class="tile-icon-img" :src="appIconUrl(a)" mode="aspectFit" />
               <text v-else :class="appIconGlyph(a) != '' ? 'tile-glyph cs-icon' : 'tile-glyph'" :style="appIconTextStyle(a)">{{ appIconText(a) }}</text>
             </view>
-            <text class="tile-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
+            <text class="tile-name" :style="esStyle(n, 'cardTitle')">{{ localized(a.name) }}</text>
           </view>
         </view>
 
         <!-- 文字列表 -->
         <view v-else-if="appLayoutOf(n) == 'text'" class="app-rows">
           <view v-for="(a, j) in appItemsOf(n)" :key="j" class="app-row" @click="goPath(appLink(a))">
-            <text class="app-row-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
+            <text class="app-row-name" :style="esStyle(n, 'cardTitle')">{{ localized(a.name) }}</text>
             <text class="app-row-arrow">›</text>
           </view>
         </view>
@@ -141,13 +141,13 @@
         <view v-else class="app-cards">
           <view v-for="(a, j) in appItemsOf(n)" :key="j" :class="['app-cell', 'app-col-' + appColumnsOf(n)]" @click="goPath(appLink(a))">
             <view class="app-card" :style="appCardStyle(n)">
-              <view :class="['app-card-cover', 'tile-color-' + (j % 4)]">
+              <view :class="['app-card-cover', 'tile-color-' + (j % 4)]" :style="appCardCoverStyle(n)">
                 <image v-if="appCoverUrl(a) != ''" class="app-card-cover-photo" :src="appCoverUrl(a)" mode="aspectFill" />
                 <image v-else-if="appIconUrl(a) != ''" class="app-card-cover-img" :src="appIconUrl(a)" mode="aspectFit" />
                 <text v-else :class="appIconGlyph(a) != '' ? 'app-card-cover-glyph cs-icon' : 'app-card-cover-glyph'" :style="appIconTextStyle(a)">{{ appIconText(a) }}</text>
               </view>
-              <text class="app-card-name" :style="esStyle(n, 'cardTitle')">{{ a.name }}</text>
-              <text v-if="a.summary != ''" class="app-card-desc" :style="esStyle(n, 'cardDesc')">{{ a.summary }}</text>
+              <text class="app-card-name" :style="esStyle(n, 'cardTitle')">{{ localized(a.name) }}</text>
+              <text v-if="a.summary != ''" class="app-card-desc" :style="esStyle(n, 'cardDesc')">{{ localized(a.summary) }}</text>
             </view>
           </view>
         </view>
@@ -820,8 +820,8 @@ import { setDecorAccent, applyAccentCss, applyNavigationBarColor, THEME } from '
 import { tr as translate } from '../../utils/i18n.uts'
 import { localizedText, onContentTranslated, offContentTranslated } from '../../utils/content-i18n.uts'
 import { getStatusBarHeight, getCapsuleRightInset, getSafeAreaBottom, hasStickyTitleAtTop } from '../../utils/safe-area.uts'
-import { routeOfLink, isTabbarRoute } from '../../utils/bottom-nav.uts'
-import { onAuthChanged, offAuthChanged, onReachBottomEvent, offReachBottomEvent, onAssetChanged, offAssetChanged } from '../../utils/app-events.uts'
+import { routeOfLink, isTabbarRoute, openTabPage } from '../../utils/bottom-nav.uts'
+import { onAuthChanged, offAuthChanged, onReachBottomEvent, offReachBottomEvent, onAssetChanged, offAssetChanged, onLocaleChanged, offLocaleChanged } from '../../utils/app-events.uts'
 import { centerScrollItem } from '../../utils/scroll-center.uts'
 import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
 
@@ -862,6 +862,16 @@ const props = defineProps({
   },
   // 页面顶部已被 cs-navbar 占据的高度（不含状态栏）：吸顶标题据此让位。
   navOffset: {
+    type: Number,
+    default: 0,
+  },
+  // 是否处于当前可见 Tab：单页 Tab 容器内隐藏的页面不响应触底加载。
+  active: {
+    type: Boolean,
+    default: true,
+  },
+  // scroll-view 容器内的滚动距离：吸顶定位和测量依赖该偏移。
+  scrollOffset: {
     type: Number,
     default: 0,
   },
@@ -950,6 +960,8 @@ const authListener = ref(null as any)
 const bottomListener = ref(null as any)
 // 资产删除通知：详情页删除后刷新本页资产列表。
 const assetListener = ref(null as any)
+// 语言切换通知：单页 Tab 容器内其它已挂载页面同步刷新文案。
+const localeListener = ref(null as any)
 // 组件存活标记：卸载后旧实例不再响应触底 / 滚动，避免继续请求下一页。
 const alive = ref(true)
 // 已触发的区块配置签名：mounted 与 blocks 变更同时触发时同一次页面只加载一轮。
@@ -962,6 +974,8 @@ const tabbarSpaceStyle = computed((): any => {
 
 // 模板中调用的翻译方法：Options API 模板无法直接访问模块作用域函数。
 function tr(text: string): string {
+  // 读取语言偏好：切换语言后模板重新渲染。
+  if (locale.value == '') return text
   return translate(text)
 }
 
@@ -1779,6 +1793,31 @@ function appCardStyle(block: any): any {
   }
 }
 
+// 手机端不支持 aspect-ratio，按容器宽度和列数计算 1:1 封面高度。
+function appCardCoverStyle(block: any): any {
+  var winW = 375
+  try {
+    winW = Number('' + uni.getWindowInfo().windowWidth)
+  } catch (e) {
+    winW = 375
+  }
+  if (!(winW > 0)) winW = 375
+  // 桌面浏览器预览按 480px 手机画布计算。
+  if (narrow.value && winW > 480) winW = 480
+  const pl = numOf(block, 'paddingLeft', numOf(block, 'paddingX', 24))
+  const pr = numOf(block, 'paddingRight', numOf(block, 'paddingX', 24))
+  const ml = numOf(block, 'marginLeft', numOf(block, 'marginX', 0))
+  const mr = numOf(block, 'marginRight', numOf(block, 'marginX', 0))
+  var usable = winW - pl - pr - ml - mr
+  if (!(usable > 0)) usable = 327
+  const cols = appColumnsOf(block)
+  // 扣掉单元格右间距(16rpx)、卡片内边距(20rpx*2)和描边(2rpx*2)。
+  const rpx = winW / 750
+  const coverW = usable / cols - 60 * rpx
+  const h = Math.round(coverW)
+  return { height: (h > 0 ? h : 80) + 'px' }
+}
+
 function appPath(code: string): string {
   // 统一应用入口：所有应用进入应用页，按 app-<编码> 加载专属装修，未装修时回退通用创作界面。
   if (code == 'agent' || code == 'agents') return '/pages/agents/index'
@@ -2528,7 +2567,7 @@ function goPath(path: string, fromTabbar: boolean = false) {
   if (path.indexOf('/pages/') === 0) {
     // 底部导航点击：用 reLaunch 替换页面栈，避免小程序默认的右进右出转场动画。
     if (fromTabbar && isTabbarRoute(props.blocks, path)) {
-      uni.reLaunch({ url: path })
+      openTabPage(path)
       return
     }
     uni.navigateTo({ url: path })
@@ -2550,6 +2589,7 @@ function goPath(path: string, fromTabbar: boolean = false) {
   else if (pure === '/templates') target = '/pages/apps/index'
   else if (pure === '/auto') target = '/pages/apps/detail?code=auto'
   else if (pure === '/digital') target = '/pages/apps/detail?code=digital-human'
+  else if (pure === '/live' || pure === '/live-studio') target = '/pages/live/studio'
   else if (pure === '/invite') target = '/pages/invite/index'
   else if (pure === '/recharge') target = '/pages/recharge/index'
   else if (pure === '/orders') target = '/pages/orders/index'
@@ -2578,12 +2618,12 @@ function goPath(path: string, fromTabbar: boolean = false) {
   // 点击底部导航切换页面：用 reLaunch 替换页面栈，不产生右进右出的转场动画。
   // 入口来自装修配置（tabbar.items[].link），随后台任意修改，不再写死具体页面。
   if (fromTabbar && isTabbarRoute(props.blocks, url)) {
-    uni.reLaunch({ url: url })
+    openTabPage(url)
     return
   }
-  // 内置底部导航页（首页 / 我的 / 我的资产）用 reLaunch 切换，避免页面栈叠加。
+  // 内置底部导航页（首页 / 我的 / 我的资产）按底部导航方式切换，避免页面栈叠加。
   if (url === '/pages/mine/index' || url === '/pages/index/index' || url === '/pages/assets/index') {
-    uni.reLaunch({ url: url })
+    openTabPage(url)
     return
   }
   uni.navigateTo({ url: url })
@@ -2645,22 +2685,16 @@ function navOptionItemStyle(opt: any): any {
   return { borderColor: navAccent() }
 }
 
-// 切换语言后重载当前页面，让标题栏、底部导航与固定页文案按新语言渲染。
+// 切换语言后同步刷新：单页 Tab 容器内由全局语言事件即时重渲染，不再整页刷新。
 function reloadPage() {
-  // #ifdef H5
-  try {
-    window.location.reload()
-    return
-  } catch (e) {
-    // 继续走下方 reLaunch 兜底
-  }
-  // #endif
   const pages = getCurrentPages()
   if (pages.length > 0) {
     const current: any = pages[pages.length - 1]
     const route = current != null && current.route != null ? '' + current.route : ''
     if (route != '') {
-      uni.reLaunch({ url: '/' + route })
+      // 单页 Tab 容器通过全局语言事件即时重渲染所有已挂载页面，无需重载容器。
+      if (route == 'pages/index/index') return
+      openTabPage('/' + route)
     }
   }
 }
@@ -3429,9 +3463,8 @@ watch(navSheet, function (value: any, oldValue: any) {
   else if (!isOpen && wasOpen) unlockPageScroll()
 })
 
-onPageScroll((e: any) => {
+function applyScrollTop(st: number) {
   if (!alive.value) return
-  const st = e != null && e.scrollTop != null ? Number('' + e.scrollTop) : currentScrollTop
   currentScrollTop = st < 0 ? 0 : st
   updateStickyStates(currentScrollTop)
   const targets = stickyTargets()
@@ -3445,6 +3478,21 @@ onPageScroll((e: any) => {
     }
     if (!anyStuck) scheduleStickyMeasure()
   }
+}
+
+onPageScroll((e: any) => {
+  const st = e != null && e.scrollTop != null ? Number('' + e.scrollTop) : currentScrollTop
+  applyScrollTop(st)
+})
+
+watch(() => props.scrollOffset, function (value: any) {
+  const st = value != null ? Number('' + value) : 0
+  applyScrollTop(st)
+})
+
+// 切回隐藏的 Tab 时内容区重新可见，重新测量一次吸顶位置。
+watch(() => props.active, function (value: any) {
+  if (value === true) scheduleStickyMeasure()
 })
 
 onMounted(() => {
@@ -3466,6 +3514,7 @@ onMounted(() => {
   onAuthChanged(authHandler)
   // 页面触底（小程序 / App 由页面 onReachBottom 转发）：列表自动加载下一页。
   const bottomHandler = () => {
+    if (props.active === false) return
     autoLoadMore()
   }
   bottomListener.value = bottomHandler
@@ -3477,6 +3526,13 @@ onMounted(() => {
   }
   assetListener.value = assetHandler
   onAssetChanged(assetHandler)
+  // 语言切换后刷新当前已挂载页面的语言偏好与吸顶尺寸。
+  const localeHandler = () => {
+    locale.value = getLocale()
+    scheduleStickyMeasure()
+  }
+  localeListener.value = localeHandler
+  onLocaleChanged(localeHandler)
   // 装修主色同步到全局，登录、充值等固定页面的按钮会跟随同一配色。
   const ps: any = props.pageStyle != null ? props.pageStyle : {}
   setDecorAccent(ps['accent'] != null ? '' + ps['accent'] : '')
@@ -3510,6 +3566,10 @@ onBeforeUnmount(() => {
   if (assetListener.value != null) {
     offAssetChanged(assetListener.value)
     assetListener.value = null
+  }
+  if (localeListener.value != null) {
+    offLocaleChanged(localeListener.value)
+    localeListener.value = null
   }
   // #ifdef H5
   window.removeEventListener('scroll', onWindowScroll, true)
@@ -3920,7 +3980,7 @@ onBeforeUnmount(() => {
   background-color: var(--cs-surface, #ffffff);
 }
 
-/* 卡片封面固定 1:1，内部居中显示应用图标（无图标时显示名称首字）。 */
+/* 卡片封面 1:1（高度由 appCardCoverStyle 按列宽计算），内部居中显示应用图标。 */
 .app-card-cover {
   width: 100%;
   height: 140rpx;
@@ -3929,6 +3989,7 @@ onBeforeUnmount(() => {
   background-color: var(--cs-accent, #2f6bff);
   align-items: center;
   justify-content: center;
+  overflow: hidden;
 }
 
 .app-card-cover-img {

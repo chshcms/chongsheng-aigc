@@ -29,6 +29,7 @@ const CAP_OPTIONS = [
   { value: 'asr', label: '语音识别', unit: '分钟' },
   { value: 'music', label: '音乐生成', unit: '首' },
   { value: 'digital_human', label: '数字人', unit: '秒' },
+  { value: 'realtime_digital_human', label: '实时数字人', unit: '秒' },
   { value: 'voice_clone', label: '声音复刻', unit: '次' },
   { value: 'audio', label: '音频生成', unit: '秒' },
   { value: 'embedding', label: '向量', unit: '1K tokens' },

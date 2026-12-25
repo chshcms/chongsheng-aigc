@@ -1,4 +1,4 @@
-import { get, post, put, del, postLong, postText, streamSse, upload } from './request.uts'
+import { get, post, put, del, postLong, postText, streamSse, streamSseRaw, upload } from './request.uts'
 import { TERMINAL } from './config.uts'
 
 // ---------- 站点 / 装修 ----------
@@ -12,6 +12,11 @@ export function fetchPage(key: string): Promise<any> {
 
 export function fetchPageList(): Promise<any> {
   return get('/client/site/pages?terminal=' + TERMINAL)
+}
+
+// 全局底部标签栏配置（后台装修自定义）。
+export function fetchTabbar(): Promise<any> {
+  return get('/client/site/tabbar')
 }
 
 export function fetchPublicWorks(kind: string, limit: number, page: number): Promise<any> {
@@ -160,6 +165,31 @@ export function transcribe(filePath: string, language: string): Promise<any> {
 
 export function generateDigitalHuman(payload: any): Promise<any> {
   return post('/client/ai/digital-human/generations', payload)
+}
+
+// 流式语音（实时 TTS）：SSE 事件 start / audio / done / error。
+export function speechStreamLive(payload: any, onEvent: any): any {
+  return streamSseRaw('POST', '/client/ai/audio/speech/stream', payload, 180000, onEvent)
+}
+
+// 实时数字人会话：创建会话（固定形象/档位/音色），返回 id 与事件路径。
+export function createAvatarSession(payload: any): Promise<any> {
+  return post('/client/ai/digital-human/realtime/sessions', payload)
+}
+
+// 实时数字人：提交一段文本或音频，返回该分段的 segmentId / taskId。
+export function submitAvatarUtterance(sessionId: string, payload: any): Promise<any> {
+  return post('/client/ai/digital-human/realtime/sessions/' + encodeURIComponent(sessionId) + '/utterances', payload)
+}
+
+// 实时数字人：关闭会话并断开事件流。
+export function closeAvatarSession(sessionId: string): Promise<any> {
+  return del('/client/ai/digital-human/realtime/sessions/' + encodeURIComponent(sessionId))
+}
+
+// 实时数字人：订阅会话事件流（SSE），断线重连时服务端回放最近事件。
+export function avatarSessionEvents(sessionId: string, onEvent: any): any {
+  return streamSseRaw('GET', '/client/ai/digital-human/realtime/sessions/' + encodeURIComponent(sessionId) + '/events', null, 1800000, onEvent)
 }
 
 export function autoCreate(payload: any): Promise<any> {

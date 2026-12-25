@@ -216,6 +216,11 @@ type SpeechProvider interface {
 	Speech(ctx context.Context, req SpeechRequest) (*SpeechResult, error)
 }
 
+// StreamingSpeechProvider 流式语音合成能力：逐段回调音频字节并返回音频 MIME。
+type StreamingSpeechProvider interface {
+	StreamSpeech(ctx context.Context, req SpeechRequest, emit func([]byte) error) (mime string, err error)
+}
+
 // TranscriptionRequest 语音识别请求。
 type TranscriptionRequest struct {
 	Model    string

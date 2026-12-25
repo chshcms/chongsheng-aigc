@@ -57,3 +57,6 @@ web/apps/uni/utils/config.local.uts
 
 # HBuilderX 本地工程配置，禁止提交
 .hbuilderx/
+
+# 本地草稿文档，禁止提交
+docs/drafts/

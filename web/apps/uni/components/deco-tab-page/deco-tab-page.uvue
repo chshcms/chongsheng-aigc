@@ -1,0 +1,427 @@
+<template>
+  <view class="deco-tab" :style="rootStyle()">
+    <scroll-view
+      class="deco-scroll"
+      scroll-y
+      :refresher-enabled="true"
+      :refresher-triggered="refreshing"
+      @refresherrefresh="onRefresh"
+      @scroll="onScroll"
+      @scrolltolower="onBottom"
+    >
+      <view class="deco-inner" :style="innerStyle()">
+        <view v-if="!loaded" class="deco-loading">
+          <view class="deco-spinner"></view>
+          <text class="deco-loading-text">{{ tr('页面加载中…') }}</text>
+        </view>
+        <cs-page-renderer
+          v-else-if="viewBlocks.length > 0"
+          :blocks="viewBlocks"
+          :page-style="pageStyle"
+          :active="active"
+          :scroll-offset="scrollTop"
+          :session-tick="sessionTick"
+          @scheme-change="onSchemeChange"
+        />
+        <view v-else class="deco-error">
+          <text class="deco-error-title">{{ tr('页面加载失败') }}</text>
+          <text class="deco-error-sub">{{ tr('未获取到页面装修内容，请稍后重试') }}</text>
+          <view class="deco-retry" @click="load(false)">
+            <text class="deco-retry-text">{{ tr('重新加载') }}</text>
+          </view>
+        </view>
+      </view>
+    </scroll-view>
+
+    <view v-if="loaded && popupVisible && popup != null" class="mask" @touchmove.stop="noop">
+      <view class="popup">
+        <view class="popup-head">
+          <text class="popup-title">{{ popup.title }}</text>
+          <text class="popup-kind">{{ popup.kind === 'activity' ? tr('活动') : tr('公告') }}</text>
+        </view>
+        <text class="popup-content">{{ popup.content }}</text>
+        <view class="popup-btn" @click="closePopup">
+          <text class="popup-btn-text">{{ tr('我知道了') }}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup>
+import { fetchPage, noticePopup, readNotice } from '../../utils/api.uts'
+import { getToken, readString, writeString } from '../../utils/storage.uts'
+import { getSchemeKey, schemeOf } from '../../utils/site-theme.uts'
+import { STORAGE_NOTICE_POPUP } from '../../utils/config.uts'
+import { tr as translate } from '../../utils/i18n.uts'
+import { getStatusBarHeight, hasStickyNavbar, hasStickyTitleAtTop } from '../../utils/safe-area.uts'
+import { applyNavigationBarColor, withThemeVars } from '../../utils/theme.uts'
+import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
+import { emitReachBottom, onLocaleChanged, offLocaleChanged } from '../../utils/app-events.uts'
+
+// 后台装修 Tab 页通用容器：按页面 key 动态渲染任意装修页，供单页底部导航容器托管缓存。
+const props = defineProps({
+  pageKey: {
+    type: String,
+    default: 'home',
+  },
+  // home / apps / assets / me / page，用于复用既有页面缓存与个别页面特性。
+  kind: {
+    type: String,
+    default: 'page',
+  },
+  active: {
+    type: Boolean,
+    default: false,
+  },
+})
+
+const blocks = ref<any[]>([])
+const viewBlocks = ref<any[]>([])
+const pageStyle = ref<any>({})
+const pageScheme = ref<any>(schemeOf(getSchemeKey()))
+const loaded = ref(false)
+const refreshing = ref(false)
+const sessionTick = ref(0)
+const popup = ref<any>(null)
+const popupVisible = ref(false)
+const safeTop = ref(0)
+const scrollTop = ref(0)
+const localeTick = ref(0)
+const hasShown = ref(false)
+
+function tr(text: string): string {
+  if (localeTick.value < 0) return text
+  return translate(text)
+}
+
+function onGlobalLocaleChange() {
+  localeTick.value = localeTick.value + 1
+}
+
+function noop() {
+}
+
+function cacheKeyOf(): string {
+  if (props.kind == 'home') return 'home'
+  if (props.kind == 'apps') return 'apps'
+  if (props.kind == 'assets') return 'assets'
+  if (props.kind == 'me') return 'me'
+  return 'page:' + props.pageKey
+}
+
+function stripTabbar(list: any[]): any[] {
+  const out: any[] = []
+  for (var i = 0; i < list.length; i++) {
+    const b: any = list[i]
+    if (b != null && b.type == 'tabbar') continue
+    out.push(b)
+  }
+  return out
+}
+
+function withoutAssets(list: any[]): any[] {
+  if (props.kind != 'me') return list
+  const out: any[] = []
+  for (var i = 0; i < list.length; i++) {
+    const b: any = list[i]
+    if (b != null && b.type == 'assets') continue
+    out.push(b)
+  }
+  return out
+}
+
+function ensureAssets(list: any[]): any[] {
+  if (props.kind != 'assets') return list
+  for (var i = 0; i < list.length; i++) {
+    const b: any = list[i]
+    if (b != null && b.type == 'assets') return list
+  }
+  const fallback: any = { id: 'assets-default', type: 'assets', props: {} as any }
+  list.push(fallback)
+  return list
+}
+
+function applyBlocks(list: any[]) {
+  const cleaned = stripTabbar(withoutAssets(ensureAssets(list)))
+  viewBlocks.value = cleaned
+}
+
+function rootStyle(): any {
+  const out: any = {}
+  const sc: any = pageScheme.value
+  if (sc != null && sc.background != null && '' + sc.background != '') out['backgroundColor'] = sc.background
+  return withThemeVars(out)
+}
+
+function innerStyle(): any {
+  const list = viewBlocks.value
+  // 吸顶导航 / 吸顶标题自身会填满状态栏区域，此时不再重复叠加顶部安全距离。
+  const needTop = safeTop.value > 0 && !hasStickyNavbar(list) && !hasStickyTitleAtTop(list)
+  const out: any = {
+    paddingTop: (needTop ? safeTop.value : 0) + 'px',
+    // 底部导航由外层容器布局占位，内容区不再叠加安全距离，避免底部留白重复。
+    paddingBottom: '12px',
+  }
+  return withThemeVars(out)
+}
+
+function onSchemeChange() {
+  pageScheme.value = schemeOf(getSchemeKey())
+  applyNavigationBarColor()
+}
+
+function onScroll(e: any) {
+  var st = 0
+  if (e != null) {
+    if (e.detail != null && e.detail.scrollTop != null) st = Number('' + e.detail.scrollTop)
+    else if (e.scrollTop != null) st = Number('' + e.scrollTop)
+  }
+  scrollTop.value = st < 0 ? 0 : st
+}
+
+async function load(silent: boolean) {
+  // 有内容时不再切回加载态：后台静默刷新，避免 tab 切换闪加载中。
+  if (!silent && viewBlocks.value.length == 0 && !loaded.value) loaded.value = false
+  try {
+    const page = await fetchPage(props.pageKey)
+    if (page != null) {
+      const list = page.blocks == null ? [] : page.blocks
+      blocks.value = list
+      if (page.style != null) pageStyle.value = page.style
+      const title = page.title != null ? '' + page.title : ''
+      writePageCache(cacheKeyOf(), list, pageStyle.value, title)
+      applyBlocks(list)
+    } else if (viewBlocks.value.length == 0) {
+      applyBlocks([])
+    }
+  } catch (e) {
+    if (viewBlocks.value.length == 0) applyBlocks([])
+  }
+  loaded.value = true
+  if (props.kind == 'home') loadPopup(silent)
+}
+
+async function loadPopup(silent: boolean) {
+  try {
+    const token = getToken()
+    const read = readString(STORAGE_NOTICE_POPUP)
+    if (token == '') {
+      if (!silent) {
+        const res: any = await noticePopup()
+        if (res != null && res.visible == true && res.popup != null) {
+          popup.value = res.popup
+          popupVisible.value = true
+        }
+      }
+      return
+    }
+    if (read == '1' && silent) return
+    const res: any = await noticePopup()
+    if (res != null && res.visible == true && res.popup != null) {
+      popup.value = res.popup
+      popupVisible.value = true
+    } else {
+      await readNotice()
+    }
+  } catch (e) {}
+}
+
+function closePopup() {
+  popupVisible.value = false
+  try {
+    const token = getToken()
+    if (token != '') {
+      writeString(STORAGE_NOTICE_POPUP, '1')
+      readNotice()
+    }
+  } catch (e) {}
+}
+
+async function onRefresh() {
+  refreshing.value = true
+  try {
+    await load(true)
+  } finally {
+    refreshing.value = false
+  }
+}
+
+function onBottom() {
+  emitReachBottom()
+}
+
+function onTabShown() {
+  if (props.kind == 'me' && hasShown.value) sessionTick.value = sessionTick.value + 1
+  hasShown.value = true
+}
+
+watch(() => props.active, (value: any) => {
+  if (!value) return
+  // 再次切回该 Tab：保留已有内容并静默刷新，同时通知“我的”刷新登录态数据。
+  load(true)
+  onTabShown()
+})
+
+onMounted(() => {
+  safeTop.value = getStatusBarHeight()
+  applyNavigationBarColor()
+  onLocaleChanged(onGlobalLocaleChange)
+  const cached: any = readPageCache(cacheKeyOf())
+  if (cached != null) {
+    const list = cached.blocks == null ? [] : cached.blocks
+    blocks.value = list
+    if (cached.style != null) pageStyle.value = cached.style
+    applyBlocks(list)
+    loaded.value = true
+  }
+  load(false)
+  hasShown.value = props.active
+})
+
+onBeforeUnmount(() => {
+  offLocaleChanged(onGlobalLocaleChange)
+})
+</script>
+
+<style>
+.deco-tab {
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.deco-scroll {
+  width: 100%;
+  height: 100%;
+  flex: 1;
+}
+
+.deco-inner {
+  width: 100%;
+  flex-direction: column;
+}
+
+.deco-loading {
+  padding-top: 120px;
+  align-items: center;
+}
+
+.deco-spinner {
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+  border-width: 2px;
+  border-style: solid;
+  border-color: #d9deea;
+  border-top-color: #2f6bff;
+}
+
+.deco-loading-text {
+  margin-top: 12px;
+  font-size: 13px;
+  color: #8b93a7;
+}
+
+.deco-error {
+  padding-top: 120px;
+  padding-left: 24px;
+  padding-right: 24px;
+  align-items: center;
+}
+
+.deco-error-title {
+  font-size: 16px;
+  color: #1f2329;
+}
+
+.deco-error-sub {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #8b93a7;
+  text-align: center;
+}
+
+.deco-retry {
+  margin-top: 18px;
+  padding-left: 18px;
+  padding-right: 18px;
+  height: 36px;
+  border-radius: 18px;
+  background-color: #2f6bff;
+  align-items: center;
+  justify-content: center;
+}
+
+.deco-retry-text {
+  color: #ffffff;
+  font-size: 13px;
+}
+
+.mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.5);
+  align-items: center;
+  justify-content: center;
+  z-index: 90;
+}
+
+.popup {
+  width: 78%;
+  padding: 20px;
+  border-radius: 14px;
+  background-color: #ffffff;
+}
+
+.popup-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.popup-title {
+  font-size: 16px;
+  font-weight: bold;
+  color: #1f2329;
+  flex: 1;
+}
+
+.popup-kind {
+  font-size: 11px;
+  color: #2f6bff;
+  background-color: rgba(47, 107, 255, 0.1);
+  padding-left: 6px;
+  padding-right: 6px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  border-radius: 4px;
+}
+
+.popup-content {
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 22px;
+  color: #4e5969;
+}
+
+.popup-btn {
+  margin-top: 18px;
+  height: 40px;
+  border-radius: 20px;
+  background-color: #2f6bff;
+  align-items: center;
+  justify-content: center;
+}
+
+.popup-btn-text {
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: bold;
+}
+</style>

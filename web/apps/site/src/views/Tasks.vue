@@ -19,6 +19,7 @@ const capabilityOptions = computed(() => [
   { value: 'tts', label: t('tasks.capTts') },
   { value: 'asr', label: t('tasks.capAsr') },
   { value: 'digital_human', label: t('tasks.capDigital') },
+  { value: 'realtime_digital_human', label: t('tasks.capRealtimeDigital') },
 ])
 const statusOptions = computed(() => [
   { value: '', label: t('tasks.allStatus') },

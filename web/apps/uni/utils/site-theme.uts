@@ -1,5 +1,7 @@
 import { readString, writeString, removeKey } from './storage.uts'
 
+import { emitLocaleChanged } from './app-events.uts'
+
 // 配色风格：与后台「配色风格」预设保持一致，'' 表示跟随后台装修配色。
 export interface WapColorScheme {
   key: string
@@ -45,11 +47,31 @@ export function setSchemeKey(key: string) {
 }
 
 export function getLocale(): string {
-  return readString(LOCALE_KEY) == 'en' ? 'en' : 'zh'
+  const saved = readString(LOCALE_KEY)
+  if (saved == 'en') return 'en'
+  if (saved != '') return 'zh'
+  // #ifdef H5
+  // H5 首次打开或独立访问子页时：复用站点统一的 cs-site-locale，避免回退成中文。
+  try {
+    if (localStorage.getItem('cs-site-locale') == 'en') return 'en'
+  } catch (e) {}
+  // #endif
+  return 'zh'
 }
 
 export function setLocale(locale: string) {
-  writeString(LOCALE_KEY, locale == 'en' ? 'en' : 'zh')
+  const next = locale == 'en' ? 'en' : 'zh'
+  writeString(LOCALE_KEY, next)
+  // #ifdef H5
+  // 同步站点级语言：插件应用读取 cs-site-locale / html[lang] / cs-site-locale-change，
+  // 这样手机端（含 web-view 内 H5）切换语言后所有插件应用与内置页面一致。
+  try {
+    localStorage.setItem('cs-site-locale', next)
+    document.documentElement.lang = next == 'en' ? 'en' : 'zh-CN'
+    window.dispatchEvent(new CustomEvent('cs-site-locale-change', { detail: next }))
+  } catch (e) {}
+  // #endif
+  emitLocaleChanged()
 }
 
 // 判断底色是否为深色，用于组件内表面色与文字色适配。

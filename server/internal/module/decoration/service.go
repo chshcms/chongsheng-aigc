@@ -646,6 +646,18 @@ func (s *Service) GetGlobal(ctx context.Context, terminal string) (*GlobalView, 
 	return &GlobalView{Terminal: row.Terminal, Enabled: row.Enabled, Blocks: parseBlocks(row.BlocksJSON), UpdatedAt: row.UpdatedAt}, nil
 }
 
+// PublicTabbar 前台读取 WAP 全局底部标签栏配置（未启用时返回空物料）。
+func (s *Service) PublicTabbar(ctx context.Context) (*GlobalView, error) {
+	g, err := s.GetGlobal(ctx, TemplateTerminalWAP)
+	if err != nil {
+		return nil, err
+	}
+	if !g.Enabled {
+		return &GlobalView{Terminal: g.Terminal, Enabled: false, Blocks: []Block{}}, nil
+	}
+	return g, nil
+}
+
 // SaveGlobal 保存全局组件配置，仅接受底部标签栏物料。
 func (s *Service) SaveGlobal(ctx context.Context, in GlobalInput) (*GlobalView, error) {
 	terminal := normalizeTerminal(in.Terminal)

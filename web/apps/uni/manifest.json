@@ -13,6 +13,7 @@
 		"vapor-default-script-lang": "ts"
 	},
 	"app": {
+		"defaultAppTheme": "light",
 		"distribute": {
 			"android": {
 				"minSdkVersion": 23,
@@ -51,6 +52,12 @@
 			"minSdkVersion": 23,
 			"targetSdkVersion": 34,
 			"modules": {},
+			"permissions": [
+				"<uses-permission android:name=\"android.permission.CAMERA\"/>",
+				"<uses-permission android:name=\"android.permission.RECORD_AUDIO\"/>",
+				"<uses-permission android:name=\"android.permission.MODIFY_AUDIO_SETTINGS\"/>",
+				"<uses-permission android:name=\"android.permission.INTERNET\"/>"
+			],
 			"icons": {},
 			"splashScreens": {
 				"default": {}
@@ -58,6 +65,11 @@
 		}
 	},
 	"app-ios": {
+		"privacyDescription": {
+			"NSCameraUsageDescription": "用于 AI 直推开播时采集直播画面",
+			"NSMicrophoneUsageDescription": "用于 AI 直推开播时采集主播声音",
+			"NSPhotoLibraryUsageDescription": "用于选择数字人形象图片"
+		},
 		"distribute": {
 			"deploymentTarget": "12.0",
 			"modules": {},

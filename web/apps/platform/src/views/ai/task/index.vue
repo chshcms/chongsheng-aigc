@@ -37,6 +37,7 @@ const capabilityOptions = [
   { value: 'image', label: '图片生成' },
   { value: 'video', label: '视频生成' },
   { value: 'digital_human', label: '数字人' },
+  { value: 'realtime_digital_human', label: '实时数字人' },
 ]
 
 function statusType(status: string) {

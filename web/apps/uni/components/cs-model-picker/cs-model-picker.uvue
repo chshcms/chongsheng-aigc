@@ -9,7 +9,7 @@
         @error="onLogoError(selectedLogo())"
       />
       <view v-else :class="['mp-logo', 'mp-logo-fb', compact ? 'mp-logo-sm' : '']">
-        <text class="mp-logo-char">{{ firstChar(selectedProvider()) }}</text>
+        <text class="mp-logo-char">{{ firstChar(localized(selectedProvider())) }}</text>
       </view>
       <text :class="['mp-name', compact ? 'mp-name-sm' : '']">{{ selectedName() }}</text>
       <text class="mp-caret">▾</text>
@@ -36,15 +36,15 @@
             @error="onLogoError(item.logo)"
           />
           <view v-else class="mp-item-logo mp-logo-fb">
-            <text class="mp-logo-char">{{ firstChar(item.providerName) }}</text>
+            <text class="mp-logo-char">{{ firstChar(localized(item.providerName)) }}</text>
           </view>
           <view class="mp-item-body">
             <view class="mp-item-row">
-              <text class="mp-item-name">{{ item.name }}</text>
-              <text v-if="item.badge != ''" class="mp-item-badge">{{ item.badge }}</text>
+              <text class="mp-item-name">{{ localized(item.name) }}</text>
+              <text v-if="item.badge != ''" class="mp-item-badge">{{ localized(item.badge) }}</text>
             </view>
             <view class="mp-item-sub">
-              <text class="mp-item-provider">{{ item.providerName }}</text>
+              <text class="mp-item-provider">{{ localized(item.providerName) }}</text>
               <text v-if="priceText(item) != ''" class="mp-item-price" :style="accentStyle()">{{ priceText(item) }}</text>
             </view>
           </view>
@@ -60,6 +60,7 @@
 import { aiCatalog } from '../../utils/api.uts'
 import { fileUrl } from '../../utils/util.uts'
 import { tr as translate } from '../../utils/i18n.uts'
+import { localizedText, onContentTranslated, offContentTranslated } from '../../utils/content-i18n.uts'
 import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
 
 // 应用独立页的模型选择：按能力读取目录，值为 providerKey::model，与 AI 创作区保持一致。
@@ -75,9 +76,17 @@ const options = ref([] as any[])
 const loading = ref(false)
 const panel = ref(false)
 const logoErrors = ref([] as string[])
+// 模型 / 厂商名称翻译版本号：服务端译文返回后自增，触发选项重新渲染。
+const contentI18nVersion = ref(0)
+const contentI18nListener = ref(null as any)
 
 function tr(text: string): string {
   return translate(text)
+}
+// 内置词典优先，后台配置的厂商与模型名称走服务端翻译缓存。
+function localized(value: string): string {
+  if (contentI18nVersion.value < 0) return ''
+  return localizedText(value)
 }
 // 浮层上的 touchmove 占位：阻止触摸滚动页面。
 function noop() {}
@@ -139,7 +148,7 @@ function findSelected(): any {
 }
 function selectedName(): string {
   const item = findSelected()
-  return item != null ? '' + item.name : translate('选择模型')
+  return item != null ? localized('' + item.name) : translate('选择模型')
 }
 function selectedProvider(): string {
   const item = findSelected()
@@ -239,7 +248,19 @@ watch(panel, (value: any) => {
 })
 
 onMounted(() => {
+  const listener = () => {
+    contentI18nVersion.value = contentI18nVersion.value + 1
+  }
+  contentI18nListener.value = listener
+  onContentTranslated(listener)
   load()
+})
+
+onUnmounted(() => {
+  if (contentI18nListener.value != null) {
+    offContentTranslated(contentI18nListener.value)
+    contentI18nListener.value = null
+  }
 })
 </script>
 

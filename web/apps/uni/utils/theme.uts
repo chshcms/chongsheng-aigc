@@ -172,6 +172,11 @@ export function applyAccentCss(): void {
   root.style.setProperty('--site-surface', palette.surface)
   root.style.setProperty('--site-surface-soft', palette.surfaceSoft)
   root.style.setProperty('--site-line', palette.line)
+  // 根节点与 body 同步底色：web-view 内的 H5 首屏与滚动回弹时不露出默认白底。
+  root.style.backgroundColor = palette.bg
+  if (document.body != null && document.body.style != null) {
+    document.body.style.backgroundColor = palette.bg
+  }
   // #endif
 }
 
@@ -214,6 +219,74 @@ export function getPageBackground(): string {
   return getPageBg()
 }
 
+// App 页面级 CSS 变量：直接写到 page 节点，页面底色和所有子组件（含插件容器与内置应用）都能继承。
+// 蒸汽模式下 page 选择器等价于 H5 的 :root，不能只在页面根 view 上定义变量。
+// #ifdef APP
+function applyThemeVarsToPageNode(current: any, pageBg: string): void {
+  try {
+    const node: any = current.querySelector('page')
+    if (node == null || node.style == null) return
+    const palette: ThemePalette = currentPalette()
+    const accent: string = palette.accent
+    node.style.setProperty('--cs-accent', accent)
+    node.style.setProperty('--cs-accent-soft', accentAlpha(0.10, accent))
+    node.style.setProperty('--cs-accent-line', accentAlpha(0.24, accent))
+    node.style.setProperty('--cs-bg', palette.bg)
+    node.style.setProperty('--cs-text', palette.text)
+    node.style.setProperty('--cs-muted', palette.muted)
+    node.style.setProperty('--cs-surface', palette.surface)
+    node.style.setProperty('--cs-surface-soft', palette.surfaceSoft)
+    node.style.setProperty('--cs-line', palette.line)
+    node.style.setProperty('--site-brand', accent)
+    node.style.setProperty('--site-bg', palette.bg)
+    node.style.setProperty('--site-ink', palette.text)
+    node.style.setProperty('--site-muted', palette.muted)
+    node.style.setProperty('--site-surface', palette.surface)
+    node.style.setProperty('--site-surface-soft', palette.surfaceSoft)
+    node.style.setProperty('--site-line', palette.line)
+    node.style.setProperty('background-color', pageBg)
+  } catch (e) {}
+}
+// #endif
+
+// 同步 App 当前页面的窗口背景 / 页面容器背景：下拉刷新露出的顶部区域与未铺满的页面底色都跟随配色。
+export function applyPageThemeStyle(): void {
+  // #ifdef APP
+  const pageBg: string = getPageBackground()
+  // 让 pages.json 的 theme.json 变量跟随站点配色：暗色主题下新页面创建瞬间即使用暗色底，
+  // 避免 reLaunch / 转场动画期间先露出 globalStyle 浅色底造成闪白。
+  try {
+    uni.setAppTheme({
+      theme: isDarkColor(pageBg) ? 'dark' : 'light',
+    })
+  } catch (e) {}
+  try {
+    const pages = getCurrentPages()
+    if (pages.length == 0) return
+    const current: any = pages[pages.length - 1]
+    if (current == null) return
+    // 蒸汽模式仅支持动态设置 backgroundColor；传入不支持的字段会导致整次设置无效。
+    // #ifdef VUE3-VAPOR
+    if (current.setPageStyle != null) {
+      current.setPageStyle({
+        backgroundColor: pageBg,
+      } as UTSJSONObject)
+    }
+    // #endif
+    // #ifndef VUE3-VAPOR
+    if (current.setPageStyle != null) {
+      current.setPageStyle({
+        backgroundColor: pageBg,
+        backgroundColorContent: pageBg,
+        backgroundTextStyle: isDarkColor(pageBg) ? 'light' : 'dark',
+      } as UTSJSONObject)
+    }
+    // #endif
+    applyThemeVarsToPageNode(current, pageBg)
+  } catch (e) {}
+  // #endif
+}
+
 // 同步原生导航栏 / 状态栏配色（小程序、App）。
 // 使用系统原生导航的页面由它决定整个标题栏颜色；自定义导航页面则用于状态栏背景与前景色。
 export function applyNavigationBarColor(background: string = ''): void {
@@ -238,5 +311,9 @@ export function applyNavigationBarColor(background: string = ''): void {
     success: () => {},
     fail: () => {},
   })
+  // #endif
+  // #ifdef APP
+  // App 没有全局窗口背景 API，通过当前页面 setPageStyle 同步下拉区域与页面容器底色。
+  applyPageThemeStyle()
   // #endif
 }

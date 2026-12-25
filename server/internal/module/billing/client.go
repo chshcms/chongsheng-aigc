@@ -1216,6 +1216,8 @@ func capabilityLabel(capability string) string {
 		return "语音识别"
 	case ai.CapDigitalHuman:
 		return "数字人视频"
+	case ai.CapRealtimeDigitalHuman:
+		return "实时数字人"
 	}
 	if strings.HasPrefix(capability, "app:") || strings.HasPrefix(capability, "app_") {
 		return "应用消费"

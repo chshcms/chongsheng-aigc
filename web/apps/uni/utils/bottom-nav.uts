@@ -21,6 +21,35 @@ export function routeOfLink(link: string): string {
   return ''
 }
 
+var tabShellHandler: any = null
+
+// 单页底部导航容器注册的页内切换回调。
+export function setTabShellHandler(handler: any): void {
+  tabShellHandler = handler
+}
+
+export function clearTabShellHandler(handler: any): void {
+  if (tabShellHandler == handler) tabShellHandler = null
+}
+
+// 切换底部导航页面。当前在单页容器内时优先页内切换；否则按普通页跳转。
+export function openTabPage(url: string): void {
+  if (url == null || '' + url == '') return
+  if (tabShellHandler != null && currentRoute() == 'pages/index/index') {
+    if (tabShellHandler(url) === true) return
+  }
+  // #ifdef APP
+  try {
+    const pages = getCurrentPages()
+    if (pages == null || pages.length <= 1) {
+      uni.redirectTo({ url: url })
+      return
+    }
+  } catch (e) {}
+  // #endif
+  uni.reLaunch({ url: url })
+}
+
 // 当前页面路由。
 export function currentRoute(): string {
   try {

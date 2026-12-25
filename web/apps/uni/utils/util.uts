@@ -54,6 +54,44 @@ export function go(url: string) {
   uni.navigateTo({ url: url })
 }
 
+const LIVE_STUDIO_KEYS: string[] = ['rtmp', 'mode', 'voice', 'text', 'speechText', 'humanText', 'avatarImage', 'avatarMode', 'title']
+
+// AI直推开播页地址：任何应用/页面都可携带默认数据，覆盖目标页默认值（rtmp/mode/voice/text 等）。
+export function liveStudioUrl(params: any): string {
+  var url = '/pages/live/studio'
+  if (params == null) return url
+  if (typeof params == 'string') {
+    const raw = '' + params
+    if (raw == '') return url
+    return raw.startsWith('?') ? url + raw : url + '?' + raw
+  }
+  const keys = Object.keys(params)
+  var query = ''
+  for (var i = 0; i < keys.length; i++) {
+    const key = keys[i]
+    var allowed = false
+    for (var j = 0; j < LIVE_STUDIO_KEYS.length; j++) {
+      if (LIVE_STUDIO_KEYS[j] == key) {
+        allowed = true
+        break
+      }
+    }
+    if (!allowed) continue
+    const value = params[key]
+    if (value == null) continue
+    const text = '' + value
+    if (text == '') continue
+    query += (query == '' ? '' : '&') + key + '=' + encodeURIComponent(text)
+  }
+  if (query == '') return url
+  return url + '?' + query
+}
+
+// 通用能力：在任意页面/应用内跳转到 AI直推开播页，并可用默认数据覆盖页面默认值。
+export function openLiveStudio(params: any) {
+  go(liveStudioUrl(params))
+}
+
 // 登录拦截：未登录时跳转登录页，并把当前页作为回跳目标。
 export function requireLogin(redirect: string): boolean {
   // 后台装修内嵌预览不做登录判断，交互失败交给接口提示。
@@ -120,6 +158,7 @@ export function kindText(kind: string): string {
   if (kind == 'chat') return '对话'
   if (kind == 'speech') return '语音'
   if (kind == 'digital_human') return '数字人'
+  if (kind == 'realtime_digital_human') return '实时数字人'
   return kind
 }
 

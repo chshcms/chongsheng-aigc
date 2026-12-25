@@ -28,7 +28,7 @@
               <music-view v-else-if="viewKey() == 'music'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" :hide-works="!uiWorksEnabled()" :works-title="uiWorksTitle()" :works-limit="uiWorksLimit()" />
               <speech-view v-else-if="viewKey() == 'speech'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" :hide-works="!uiWorksEnabled()" :works-title="uiWorksTitle()" :works-limit="uiWorksLimit()" />
               <digital-view v-else-if="viewKey() == 'digital'" :title="appTitle()" :subtitle="appSubtitle()" :hide-works="!uiWorksEnabled()" :works-title="uiWorksTitle()" :works-limit="uiWorksLimit()" />
-              <web-view v-else-if="isWebviewOnly()" class="app-webview" :src="webviewUrl()" :webview-styles="webviewStyles" @message="onWebviewMessage" />
+              <web-view v-else-if="isWebviewOnly()" class="app-webview" :style="webviewStyle()" :src="webviewUrl()" :webview-styles="webviewStyles" @message="onWebviewMessage" />
               <view v-else>
                 <cs-ai-creator :block="fallbackBlock()" :page-style="pageStyle" :scheme="pageScheme" />
               </view>
@@ -44,7 +44,7 @@
           <music-view v-else-if="viewKey() == 'music'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
           <speech-view v-else-if="viewKey() == 'speech'" :initial-prompt="prompt" :title="appTitle()" :subtitle="appSubtitle()" />
           <digital-view v-else-if="viewKey() == 'digital'" :title="appTitle()" :subtitle="appSubtitle()" />
-          <web-view v-else-if="isWebviewOnly()" :src="webviewUrl()" :webview-styles="webviewStyles" @message="onWebviewMessage" />
+          <web-view v-else-if="isWebviewOnly()" class="app-webview" :style="webviewStyle()" :src="webviewUrl()" :webview-styles="webviewStyles" @message="onWebviewMessage" />
           <view v-else>
             <cs-ai-creator :block="fallbackBlock()" :page-style="pageStyle" :scheme="pageScheme" />
           </view>
@@ -65,7 +65,7 @@
     </view>
 
     <!-- manifest.terminalHandlers 声明为 webview 的应用：直接打开 H5，新应用无需发版 -->
-    <web-view v-else-if="isWebviewOnly()" class="app-webview" :src="webviewUrl()" :webview-styles="webviewStyles" @message="onWebviewMessage"></web-view>
+    <web-view v-else-if="isWebviewOnly()" class="app-webview" :style="webviewStyle()" :src="webviewUrl()" :webview-styles="webviewStyles" @message="onWebviewMessage"></web-view>
 
     <!-- 新安装应用没有旧页面时，用通用创作界面兜底 -->
     <view v-else class="deco">
@@ -76,16 +76,18 @@
 
 <script setup lang="ts">
 import { fetchPage, fetchProfile, listApps } from '../../utils/api.uts'
-import { getSchemeKey, schemeOf } from '../../utils/site-theme.uts'
+import { getLocale, getSchemeKey, schemeOf, setLocale, setSchemeKey } from '../../utils/site-theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
+import { localizedText, onContentTranslated, offContentTranslated } from '../../utils/content-i18n.uts'
 import { setEmbedPreview } from '../../utils/preview.uts'
 import { getToken, getSiteCode, saveUser, setToken, setSiteCode } from '../../utils/storage.uts'
 import { WEB_BASE, WAP_BASE } from '../../utils/config.uts'
-import { ensureHostBridge, isHostBridgeReady, isHostLoginDelivered, isHostWebview, notifyHostLoginRequired, setHostWebview } from '../../utils/host.uts'
+import { ensureHostBridge, isHostBridgeReady, isHostLoginDelivered, isHostWebview, notifyHostLoginRequired, notifyHostOpenLiveStudio, setHostWebview } from '../../utils/host.uts'
+import { liveStudioUrl } from '../../utils/util.uts'
 import { getSafeAreaBottom, getStatusBarHeight, hasStickyNavbar } from '../../utils/safe-area.uts'
 import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
 import { setDetailItem } from '../../utils/detail.uts'
-import { applyAccentCss, applyNavigationBarColor, applyThemeFromPageStyle, currentPalette, withThemeVars } from '../../utils/theme.uts'
+import { applyAccentCss, applyNavigationBarColor, applyPageThemeStyle, applyThemeFromPageStyle, currentPalette, withThemeVars } from '../../utils/theme.uts'
 import { enableShareMenu } from '../../utils/share.uts'
 import { emitReachBottom } from '../../utils/app-events.uts'
 
@@ -96,13 +98,33 @@ let moduleDispose: any = null
 const webviewStyles = ref({
 	progress: {
 		color: '#2f6bff',
-	}
+	},
+	backgroundColor: '#f6f8fc',
 })
+
+// web-view 原生容器与加载中的底色跟随当前主题，避免暗色主题下露出白底。
+function webviewStyle(): any {
+  return { backgroundColor: currentPalette().bg }
+}
+
+function syncWebviewTheme(): void {
+  const palette: any = currentPalette()
+  webviewStyles.value = {
+    progress: { color: palette.accent },
+    backgroundColor: palette.bg,
+  }
+  applyPageThemeStyle()
+}
 // 统一应用详情页：优先渲染 app-<编码> 装修页；未装修时内置应用复用原页面组件。
 const code = ref('')
 const prompt = ref('')
 const title = ref('')
 const blocks = ref([] as any[])
+// 应用名称 / 装修标题翻译版本号：服务端译文返回后自增，触发标题与文案重新渲染。
+const contentI18nVersion = ref(0)
+const contentI18nListener = ref(null as any)
+// 配色版本号：切换配色风格或返回本页时递增，强制根容器重新计算主题变量与背景色。
+const themeVersion = ref(0)
 // 后台装修画布内嵌预览（?embed=1）：只渲染应用界面，不加载装修页，避免递归。
 const embed = ref(false)
 // 画布已绘制容器背景与内边距（?bare=1），应用区域不再重复应用样式。
@@ -186,17 +208,26 @@ function hasNavbar(): boolean {
   return false
 }
 
+// 应用名称与装修文案统一走翻译：内置词典优先，自定义文案走服务端翻译缓存。
+function localized(value: string): string {
+  // 读取版本号建立响应式依赖，译文返回后触发重新渲染。
+  if (contentI18nVersion.value < 0) return ''
+  return localizedText(value)
+}
+
 // 应用容器的装修标题/副标题：覆盖应用界面自带文案，PC / WAP 保持一致。
 function appTitle(): string {
   const block: any = appBlock.value
   const props: any = block != null ? block.props : null
-  return props != null && props.title != null ? '' + props.title : ''
+  const raw = props != null && props.title != null ? '' + props.title : ''
+  return raw != '' ? localized(raw) : ''
 }
 
 function appSubtitle(): string {
   const block: any = appBlock.value
   const props: any = block != null ? block.props : null
-  return props != null && props.subtitle != null ? '' + props.subtitle : ''
+  const raw = props != null && props.subtitle != null ? '' + props.subtitle : ''
+  return raw != '' ? localized(raw) : ''
 }
 
 // 容器内容包含作品块时，应用界面不再显示自带作品区，避免出现两份作品列表。
@@ -209,7 +240,8 @@ function uiWorksEnabled(): boolean {
 // 装修里配置的作品区标题，空串表示用组件默认标题。
 function uiWorksTitle(): string {
   if (uiWorks.value == null || uiWorks.value.title == null) return ''
-  return '' + uiWorks.value.title
+  const raw = '' + uiWorks.value.title
+  return raw != '' ? localized(raw) : ''
 }
 
 // 装修里配置的作品展示数量，0 表示用组件默认数量。
@@ -393,11 +425,26 @@ function appStyle(): any {
   return {}
 }
 
+function hasChinese(text: string): boolean {
+  for (var i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code >= 0x4e00 && code <= 0x9fa5) return true
+  }
+  return false
+}
+
 // 页面顶部导航标题：优先应用容器标题，其次应用名称。
+// 英文模式下若标题仍需等待服务端译文，先回退英文兜底，避免原生导航栏停留中文。
 function navTitle(): string {
+  const en = getLocale() == 'en'
   const t = appTitle()
-  if (t != '') return t
-  return title.value != '' ? title.value : tr('应用')
+  if (t != '' && (!en || !hasChinese(t))) return t
+  if (title.value != '') {
+    const name = localized(title.value)
+    if (!en || !hasChinese(name)) return name
+  }
+  if (t != '' && !en) return t
+  return en ? tr('应用') : (title.value != '' ? title.value : tr('应用'))
 }
 
 // 未装修应用的默认创作模式：按应用编码收敛到对应能力。
@@ -501,15 +548,11 @@ function detectWidth() {
 }
 
 function pageStyleObj(): any {
+  if (themeVersion.value < 0) return {}
   const out: any = {}
-  const sc: any = pageScheme.value
-  if (sc != null && sc.background != null && '' + sc.background != '') {
-    out['backgroundColor'] = '' + sc.background
-	webviewStyles.progress.color = sc.accent
-  } else if (pageStyle.value != null) {
-    const bg = pageStyle.value['background']
-    if (bg != null && '' + bg != '') out['backgroundColor'] = '' + bg
-  }
+  // 页面底色统一取当前生效配色（配色风格 > 装修页配色 > 默认底色），
+  // App 端不依赖 class 里的 var(--cs-bg)，避免原生页面背景回退成默认色。
+  out['backgroundColor'] = currentPalette().bg
   if (narrow.value) {
     out['maxWidth'] = '480px'
     out['marginLeft'] = 'auto'
@@ -552,6 +595,8 @@ function webviewUrl(): string {
   // 本站应用统一走 wap 端同名页面；宿主与 web-view 不共享登录态，需要带上 token 与站点标识。
   // from=webview 声明来源，H5 鉴权失败时回传登录事件而不是在 web-view 内跳 H5 登录页。
   let url = WAP_BASE + '#/pages/apps/detail?code=' + encodeURIComponent(code.value) + '&from=webview'
+  // 带上宿主当前语言：web-view 内 H5 与插件应用据此初始化 i18n，避免手机端始终中文。
+  url = url + '&locale=' + encodeURIComponent(getLocale())
   const token = getToken()
   if (token != '') url = url + '&token=' + encodeURIComponent(token)
   const site = getSiteCode()
@@ -561,6 +606,9 @@ function webviewUrl(): string {
   // 同时带上当前主题，web-view 内 H5 首屏即可使用站点配色。
   const palette: any = currentPalette()
   url = url + '&accent=' + encodeURIComponent(palette.accent) + '&bg=' + encodeURIComponent(palette.bg) + '&ink=' + encodeURIComponent(palette.text)
+  // 带上当前配色风格 key：H5 端写入本地后，后续装修页配色同步不会覆盖暗色主题。
+  const schemeKey = getSchemeKey()
+  if (schemeKey != '') url = url + '&scheme=' + encodeURIComponent(schemeKey)
   // 非 H5 宿主的 web-view 自带原生标题栏（无法隐藏），H5 页内不再渲染返回导航与顶部安全距离。
   // #ifndef H5
   url = url + '&nav=0'
@@ -648,7 +696,7 @@ function handleHostAuthRequired() {
   redirectLogin()
 }
 
-// 接收 web-view 内 H5 上报的事件（目前只有「需要登录」）。
+// 接收 web-view 内 H5 上报的事件（登录失效、打开 AI直推开播页）。
 function onWebviewMessage(e: any) {
   const detail: any = e != null ? e.detail : null
   if (detail == null || detail.data == null) return
@@ -666,7 +714,24 @@ function onWebviewMessage(e: any) {
       handleHostAuthRequired()
       return
     }
+    if (item != null && '' + item.type == 'open-live-studio') {
+      const target: string = item.url != null && '' + item.url != '' ? '' + item.url : liveStudioUrl(item.params)
+      openLiveStudioPage(target)
+      return
+    }
   }
+}
+
+// 通用能力：任意应用/页面打开 AI直推开播页；web-view 内交给宿主原生跳转，普通页面直接跳转。
+function openLiveStudioPage(url: string) {
+  if (url.indexOf('/pages/live/studio') != 0) return
+  // #ifdef H5
+  if (isHostWebview()) {
+    const query: string = url.indexOf('?') >= 0 ? url.substring(url.indexOf('?')) : ''
+    if (notifyHostOpenLiveStudio(query)) return
+  }
+  // #endif
+  uni.navigateTo({ url: url })
 }
 
 // H5 侧鉴权失败：web-view 内通知宿主登录；宿主通信不可用时回退到 H5 登录页。
@@ -750,6 +815,8 @@ function mountModule() {
     },
     tenant: { id: '', code: '', name: '' },
     token: token,
+    // 插件挂载前宿主已同步站点语言，ctx.locale 作为插件 i18n 的权威来源。
+    locale: getLocale(),
     // 宿主是否已有原生标题栏：插件据此隐藏自带返回按钮，避免双重导航。
     hostNav: hostNav.value,
     // 插件接口鉴权失败时回调宿主：web-view 里由宿主跳登录，普通浏览器仍走 H5 登录页。
@@ -789,6 +856,10 @@ function mountModule() {
             'mine=' + (mine ? '1' : '0'),
           ].join('&')
       uni.navigateTo({ url: '/pages/asset-detail/index?' + query })
+    },
+    // 通用能力：打开宿主 AI直推开播页，可传默认数据覆盖目标页默认值（rtmp / mode / voice / text 等）。
+    openLiveStudio: function (options: any) {
+      openLiveStudioPage(liveStudioUrl(options))
     },
   }
 
@@ -871,9 +942,11 @@ function mountModule() {
 
 function onSchemeChange() {
   pageScheme.value = schemeOf(getSchemeKey())
-  // 配色切换后同步刷新 CSS 变量，插件应用随之更新。
+  themeVersion.value = themeVersion.value + 1
+  // 配色切换后同步刷新 CSS 变量，插件应用与 web-view 随之更新。
   applyAccentCss()
   applyNavigationBarColor()
+  syncWebviewTheme()
 }
 
 // 推荐文案点击：写入应用输入框（应用组件监听 initialPrompt 变化后回填）。
@@ -903,10 +976,12 @@ async function load() {
       pageStyle.value = cached.style
       // 缓存先渲染时也先套用配色，避免插件容器白屏闪一下。
       applyThemeFromPageStyle(pageStyle.value)
+      themeVersion.value = themeVersion.value + 1
+      syncWebviewTheme()
     }
     if (cached.appTitle != null && '' + cached.appTitle != '') {
       title.value = '' + cached.appTitle
-      uni.setNavigationBarTitle({ title: title.value })
+      uni.setNavigationBarTitle({ title: navTitle() })
     }
     splitBlocks()
     loaded.value = true
@@ -927,7 +1002,7 @@ async function load() {
         break
       }
     }
-    if (title.value != '') uni.setNavigationBarTitle({ title: title.value })
+    uni.setNavigationBarTitle({ title: navTitle() })
   } catch (e) {
     title.value = ''
   }
@@ -951,6 +1026,8 @@ async function load() {
         pageStyle.value = page.style
         // 装修页配色同步到全局变量，插件应用与内置页面同时生效。
         applyThemeFromPageStyle(pageStyle.value)
+        themeVersion.value = themeVersion.value + 1
+        syncWebviewTheme()
       }
       writePageCache(cacheKey, blocks.value, pageStyle.value, title.value)
     } else if (blocks.value.length == 0) {
@@ -1039,6 +1116,10 @@ onLoad((options: any) => {
   }
   const querySite = options != null && options.site != null ? '' + options.site : ''
   if (querySite != '') setSiteCode(querySite)
+  // 宿主 web-view 传入的语言落到站点语言：同步 cs-site-locale / html[lang] / 语言变更事件，
+  // 保证后续动态加载的插件应用以及切语言后的内置页面都按同一语言渲染。
+  const queryLocale = options != null && options.locale != null ? '' + options.locale : ''
+  setLocale(queryLocale == 'en' || queryLocale == 'zh' ? queryLocale : getLocale())
   // #endif
   if (code.value == '') {
     uni.redirectTo({ url: '/pages/apps/index' })
@@ -1061,8 +1142,16 @@ onLoad((options: any) => {
   // #endif
   // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
   applyNavigationBarColor()
+  syncWebviewTheme()
   // web-view 宿主传入的主题参数：保证 H5 首屏即为站点配色。
   // #ifdef H5
+  const qScheme = options != null && options.scheme != null ? '' + options.scheme : ''
+  if (qScheme != '') {
+    // 先落配色风格，装修页返回的浅色样式不能覆盖宿主的暗色主题。
+    setSchemeKey(qScheme)
+    pageScheme.value = schemeOf(getSchemeKey())
+    themeVersion.value = themeVersion.value + 1
+  }
   const qAccent = options != null && options.accent != null ? '' + options.accent : ''
   const qBg = options != null && options.bg != null ? '' + options.bg : ''
   const qInk = options != null && options.ink != null ? '' + options.ink : ''
@@ -1071,12 +1160,25 @@ onLoad((options: any) => {
     applyThemeFromPageStyle(queryTheme)
   }
   // #endif
+  // 应用名称与装修标题的服务端译文返回后刷新导航标题。
+  const i18nListener = () => {
+    contentI18nVersion.value = contentI18nVersion.value + 1
+    uni.setNavigationBarTitle({ title: navTitle() })
+  }
+  contentI18nListener.value = i18nListener
+  onContentTranslated(i18nListener)
   load()
   // 设置标题
   uni.setNavigationBarTitle({title: navTitle()})
 })
 
 onPageShow(() => {
+  // H5 通过 :root 变量全局更新配色；App 原生页面从其它页返回时不会自动重算，
+  // 这里重新同步配色风格、主题变量与原生窗口底色。
+  pageScheme.value = schemeOf(getSchemeKey())
+  themeVersion.value = themeVersion.value + 1
+  applyNavigationBarColor()
+  syncWebviewTheme()
   // #ifdef H5
   // 从登录页返回后恢复插件层，并允许再次触发登录。
   if (moduleHostEl != null) moduleHostEl.style.display = 'flex'
@@ -1092,6 +1194,10 @@ onPageHide(() => {
 })
 
 onUnload(() => {
+  if (contentI18nListener.value != null) {
+    offContentTranslated(contentI18nListener.value)
+    contentI18nListener.value = null
+  }
   // #ifdef H5
   unmountModule()
   // #endif

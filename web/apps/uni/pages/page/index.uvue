@@ -28,6 +28,7 @@ import { tr as translate } from '../../utils/i18n.uts'
 import { getStatusBarHeight, hasStickyNavbar, hasStickyTitleAtTop } from '../../utils/safe-area.uts'
 import { applyNavigationBarColor, withThemeVars } from '../../utils/theme.uts'
 import { isBottomNavPage, currentRoute } from '../../utils/bottom-nav.uts'
+import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
 import { emitReachBottom } from '../../utils/app-events.uts'
 
 const key = ref('home')
@@ -103,8 +104,12 @@ function pageStyleObj(): any {
   }
   return withThemeVars(out)
 }
+function cacheKey(): string {
+  return 'page:' + key.value
+}
 async function load() {
-  loaded.value = false
+  // 有缓存时不再切回加载态，后台静默刷新，避免底部导航自定义装修页每次切换都闪加载中。
+  if (blocks.value.length == 0) loaded.value = false
   try {
     const page = await fetchPage(key.value)
     if (page != null) {
@@ -112,12 +117,14 @@ async function load() {
       const pageBlocks = page.blocks
       blocks.value = pageBlocks == null ? [] : pageBlocks
       if (page.style != null) pageStyle.value = page.style
+      writePageCache(cacheKey(), blocks.value, pageStyle.value, title.value)
       if (title.value != '') uni.setNavigationBarTitle({ title: title.value })
-    } else {
+    } else if (blocks.value.length == 0) {
       blocks.value = [] as any[]
     }
   } catch (e) {
-    blocks.value = [] as any[]
+    // 刷新失败保留缓存内容，避免已展示页面突然变错误页。
+    if (blocks.value.length == 0) blocks.value = [] as any[]
   }
   loaded.value = true
 }
@@ -129,7 +136,25 @@ onLoad((options: any) => {
   // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
   applyNavigationBarColor()
   detectWidth()
+  // 底部导航切换会重建页面：先用缓存立即渲染上次内容，再后台刷新。
+  const cached: any = readPageCache(cacheKey())
+  if (cached != null) {
+    blocks.value = cached.blocks == null ? [] : cached.blocks
+    if (cached.style != null) pageStyle.value = cached.style
+    if (cached.appTitle != null && '' + cached.appTitle != '') {
+      title.value = '' + cached.appTitle
+      uni.setNavigationBarTitle({ title: title.value })
+    }
+    loaded.value = true
+  }
   load()
+})
+onPullDownRefresh(async () => {
+  try {
+    await load()
+  } finally {
+    uni.stopPullDownRefresh()
+  }
 })
 // 小程序 / App 页面触底：转给装修渲染器自动加载列表下一页。
 onReachBottom(() => {
