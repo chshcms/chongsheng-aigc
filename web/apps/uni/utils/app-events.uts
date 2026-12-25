@@ -6,6 +6,7 @@ var authListeners: any[] = []
 var bottomListeners: any[] = []
 var assetListeners: any[] = []
 var localeListeners: any[] = []
+var themeListeners: any[] = []
 
 // 登录 / 登出后触发：清空或重新拉取用户相关资料。
 export function onAuthChanged(callback: any): void {
@@ -83,6 +84,26 @@ export function offLocaleChanged(callback: any): void {
 export function emitLocaleChanged(): void {
   for (var i = 0; i < localeListeners.length; i++) {
     const callback: any = localeListeners[i]
+    callback()
+  }
+}
+
+// 配色风格切换后触发：单页 Tab 容器底部导航与各缓存 Tab 同步更新主题。
+export function onThemeChanged(callback: any): void {
+  themeListeners.push(callback)
+}
+
+export function offThemeChanged(callback: any): void {
+  const rest: any[] = []
+  for (var i = 0; i < themeListeners.length; i++) {
+    if (themeListeners[i] != callback) rest.push(themeListeners[i])
+  }
+  themeListeners = rest
+}
+
+export function emitThemeChanged(): void {
+  for (var i = 0; i < themeListeners.length; i++) {
+    const callback: any = themeListeners[i]
     callback()
   }
 }

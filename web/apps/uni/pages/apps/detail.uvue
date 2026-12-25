@@ -89,7 +89,7 @@ import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
 import { setDetailItem } from '../../utils/detail.uts'
 import { applyAccentCss, applyNavigationBarColor, applyPageThemeStyle, applyThemeFromPageStyle, currentPalette, withThemeVars } from '../../utils/theme.uts'
 import { enableShareMenu } from '../../utils/share.uts'
-import { emitReachBottom } from '../../utils/app-events.uts'
+import { emitReachBottom, onThemeChanged, offThemeChanged } from '../../utils/app-events.uts'
 
 // H5 插件模块的挂载句柄与容器：放模块作用域，避免 DOM 节点进入 uvue 响应式数据。
 let moduleHostEl: any = null
@@ -607,8 +607,9 @@ function webviewUrl(): string {
   const palette: any = currentPalette()
   url = url + '&accent=' + encodeURIComponent(palette.accent) + '&bg=' + encodeURIComponent(palette.bg) + '&ink=' + encodeURIComponent(palette.text)
   // 带上当前配色风格 key：H5 端写入本地后，后续装修页配色同步不会覆盖暗色主题。
+  // 跟随装修时也要显式传 follow，让 web-view 内 H5 清除上次选择的其他主题。
   const schemeKey = getSchemeKey()
-  if (schemeKey != '') url = url + '&scheme=' + encodeURIComponent(schemeKey)
+  url = url + '&scheme=' + encodeURIComponent(schemeKey != '' ? schemeKey : 'follow')
   // 非 H5 宿主的 web-view 自带原生标题栏（无法隐藏），H5 页内不再渲染返回导航与顶部安全距离。
   // #ifndef H5
   url = url + '&nav=0'
@@ -941,9 +942,16 @@ function mountModule() {
 // #endif
 
 function onSchemeChange() {
-  pageScheme.value = schemeOf(getSchemeKey())
+  onGlobalThemeChange()
+}
+
+// 配色切换后实时刷新详情页底色、CSS 变量、插件应用与 web-view。
+function onGlobalThemeChange() {
+  const key = getSchemeKey()
+  pageScheme.value = schemeOf(key)
+  // 切回“跟随装修”时重新应用详情页自身装修配色，避免沿用过主题风格的底色。
+  if (key == '') applyThemeFromPageStyle(pageStyle.value)
   themeVersion.value = themeVersion.value + 1
-  // 配色切换后同步刷新 CSS 变量，插件应用与 web-view 随之更新。
   applyAccentCss()
   applyNavigationBarColor()
   syncWebviewTheme()
@@ -1143,10 +1151,16 @@ onLoad((options: any) => {
   // 原生导航栏 / 状态栏跟随当前配色风格（小程序、App 生效）。
   applyNavigationBarColor()
   syncWebviewTheme()
+  onThemeChanged(onGlobalThemeChange)
   // web-view 宿主传入的主题参数：保证 H5 首屏即为站点配色。
   // #ifdef H5
   const qScheme = options != null && options.scheme != null ? '' + options.scheme : ''
-  if (qScheme != '') {
+  if (qScheme == 'follow') {
+    // 宿主切回“跟随装修”：清除 web-view 本地保存的主题风格，避免沿用上次主题色。
+    setSchemeKey('')
+    pageScheme.value = null
+    themeVersion.value = themeVersion.value + 1
+  } else if (qScheme != '') {
     // 先落配色风格，装修页返回的浅色样式不能覆盖宿主的暗色主题。
     setSchemeKey(qScheme)
     pageScheme.value = schemeOf(getSchemeKey())
@@ -1194,6 +1208,7 @@ onPageHide(() => {
 })
 
 onUnload(() => {
+  offThemeChanged(onGlobalThemeChange)
   if (contentI18nListener.value != null) {
     offContentTranslated(contentI18nListener.value)
     contentI18nListener.value = null

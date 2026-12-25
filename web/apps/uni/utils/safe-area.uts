@@ -1,19 +1,24 @@
 // 安全区尺寸：小程序 / APP 上取原生状态栏与底部安全距离；H5 浏览器通常为 0。
 // 页面没有 cs-navbar 时用 statusBarHeight 给顶部留出状态栏高度，避免内容被遮挡。
+// 记录最近一次有效高度：App 切换深浅主题时窗口信息可能短暂返回 0，不能把安全距离覆盖成 0。
+var lastStatusBarHeight: number = 0
 
 export function getStatusBarHeight(): number {
+  // 状态栏高度在应用生命周期内固定不变；首次读取到有效值后固定使用，
+  // 避免深浅主题切换过程中窗口信息短暂异常导致各 Tab 安全距离不一致。
+  if (lastStatusBarHeight > 0) return lastStatusBarHeight
   var height = 0
   try {
     const info = uni.getWindowInfo()
     if (info.statusBarHeight != null) height = info.statusBarHeight
-  } catch (e) {
+  } catch (e) {}
+  if (height <= 0) {
     try {
       const info = uni.getSystemInfoSync()
       if (info.statusBarHeight != null) height = info.statusBarHeight
-    } catch (e2) {
-      height = 0
-    }
+    } catch (e2) {}
   }
+  if (height > 0) lastStatusBarHeight = height
   return height
 }
 

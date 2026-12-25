@@ -1,6 +1,6 @@
 import { readString, writeString, removeKey } from './storage.uts'
 
-import { emitLocaleChanged } from './app-events.uts'
+import { emitLocaleChanged, emitThemeChanged } from './app-events.uts'
 
 // 配色风格：与后台「配色风格」预设保持一致，'' 表示跟随后台装修配色。
 export interface WapColorScheme {
@@ -44,6 +44,7 @@ export function setSchemeKey(key: string) {
   const hit = schemeOf(key)
   if (hit == null) removeKey(SCHEME_KEY)
   else writeString(SCHEME_KEY, hit.key)
+  emitThemeChanged()
 }
 
 export function getLocale(): string {

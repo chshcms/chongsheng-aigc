@@ -821,7 +821,7 @@ import { tr as translate } from '../../utils/i18n.uts'
 import { localizedText, onContentTranslated, offContentTranslated } from '../../utils/content-i18n.uts'
 import { getStatusBarHeight, getCapsuleRightInset, getSafeAreaBottom, hasStickyTitleAtTop } from '../../utils/safe-area.uts'
 import { routeOfLink, isTabbarRoute, openTabPage } from '../../utils/bottom-nav.uts'
-import { onAuthChanged, offAuthChanged, onReachBottomEvent, offReachBottomEvent, onAssetChanged, offAssetChanged, onLocaleChanged, offLocaleChanged } from '../../utils/app-events.uts'
+import { onAuthChanged, offAuthChanged, onReachBottomEvent, offReachBottomEvent, onAssetChanged, offAssetChanged, onLocaleChanged, offLocaleChanged, onThemeChanged, offThemeChanged } from '../../utils/app-events.uts'
 import { centerScrollItem } from '../../utils/scroll-center.uts'
 import { lockPageScroll, unlockPageScroll } from '../../utils/scroll-lock.uts'
 
@@ -874,6 +874,11 @@ const props = defineProps({
   scrollOffset: {
     type: Number,
     default: 0,
+  },
+  // 外层 Tab 容器已统一提供顶部安全距离：静态内容不再重复加，吸顶固定时再补状态栏高度。
+  outerSafeTop: {
+    type: Boolean,
+    default: false,
   },
 })
 const emit = defineEmits(['scheme-change', 'use-prompt'])
@@ -962,6 +967,8 @@ const bottomListener = ref(null as any)
 const assetListener = ref(null as any)
 // 语言切换通知：单页 Tab 容器内其它已挂载页面同步刷新文案。
 const localeListener = ref(null as any)
+// 主题切换通知：已缓存的其它 Tab 同步更新配色。
+const themeListener = ref(null as any)
 // 组件存活标记：卸载后旧实例不再响应触底 / 滚动，避免继续请求下一页。
 const alive = ref(true)
 // 已触发的区块配置签名：mounted 与 blocks 变更同时触发时同一次页面只加载一轮。
@@ -1233,8 +1240,9 @@ function detectWidth() {
 // ---------- 基础取值 ----------
 // 装修文案统一走翻译：内置词典优先，自定义文案走服务端翻译缓存。
 function localized(value: string): string {
-  // 读取版本号建立响应式依赖，译文返回后触发重新渲染。
-  if (contentI18nVersion.value < 0) return ''
+  // 读取语言偏好与译文版本号建立响应式依赖：切换语言或译文返回后触发重新渲染。
+  if (locale.value == '') return value
+  if (contentI18nVersion.value < 0) return value
   return localizedText(value)
 }
 
@@ -1425,7 +1433,7 @@ function navbarStyle(block: any, i: number = -1): any {
   }
   // 手机端吸顶导航：与后台编辑器“滚动到顶部固定”开关一致。
   if (boolOf(block, 'sticky')) {
-    // 状态栏区域用导航自身背景填充，避免吸顶后上方露出页面底色。
+    // 状态栏区域始终用导航自身背景填充，避免顶部出现与导航不一致的空白。
     out['paddingTop'] = (numOf(block, 'paddingTop', numOf(block, 'paddingY', 12)) + safeTop.value) + 'px'
     out['zIndex'] = '90'
     const stickyBg = str(block, 'stickyBg')
@@ -3131,7 +3139,12 @@ function isStuck(i: number): boolean {
 function stickyPlaceholderStyle(i: number): any {
   const item: any = stickyMap.value['' + i]
   const h = item != null && item.height != null ? Number('' + item.height) : 0
-  return { height: h + 'px' }
+  // 外层提供静态安全距离时，吸顶固定后的标题会额外补状态栏高度，占位同步增加避免内容跳动；
+  // 吸顶导航本身始终包含状态栏高度，无需额外补偿。
+  const b: any = props.blocks != null && i >= 0 && i < props.blocks.length ? props.blocks[i] : null
+  const isNav = b != null && b.type == 'navbar'
+  const extra = props.outerSafeTop && !isNav && item != null && item.stuck === true ? safeTop.value : 0
+  return { height: (h + extra) + 'px' }
 }
 
 function isStickyTitle(block: any): boolean {
@@ -3260,7 +3273,10 @@ function stickyTitleStyle(block: any, i: number = -1): any {
   const navSticky = nav != null && boolOf(nav, 'sticky')
   const offset = props.navOffset + (navSticky ? 54 : 0)
   const out: any = {}
-  if (offset == 0 && hasStickyTitleAtTop(props.blocks)) {
+  if (props.outerSafeTop) {
+    // 外层 Tab 容器已统一提供静态顶部安全距离，仅在标题吸顶固定后补充状态栏高度。
+    if (i >= 0 && isStuck(i)) out['paddingTop'] = (safeTop.value + 8) + 'px'
+  } else if (offset == 0 && hasStickyTitleAtTop(props.blocks)) {
     // 页面上方没有导航时，吸顶标题就是页面最顶部的固定区域：
     // 高度需要包含状态栏安全距离，滚动时由标题背景填满状态栏，避免顶部出现空白。
     out['paddingTop'] = (safeTop.value + 8) + 'px'
@@ -3492,7 +3508,11 @@ watch(() => props.scrollOffset, function (value: any) {
 
 // 切回隐藏的 Tab 时内容区重新可见，重新测量一次吸顶位置。
 watch(() => props.active, function (value: any) {
-  if (value === true) scheduleStickyMeasure()
+  if (value === true) {
+    // 切回隐藏 Tab 时窗口主题/状态栏可能已变化，重新读取安全距离并测量吸顶。
+    safeTop.value = getStatusBarHeight()
+    scheduleStickyMeasure()
+  }
 })
 
 onMounted(() => {
@@ -3533,6 +3553,23 @@ onMounted(() => {
   }
   localeListener.value = localeHandler
   onLocaleChanged(localeHandler)
+  // 配色风格切换后刷新当前已挂载页面（含隐藏缓存 Tab）的主题状态。
+  const schemeHandler = () => {
+    const key = getSchemeKey()
+    schemeKey.value = key
+    scheme.value = schemeOf(key)
+    applyAccentCss()
+    // 主题切换可能改变窗口布局，重新读取状态栏安全距离，避免吸顶导航丢失顶部留白。
+    safeTop.value = getStatusBarHeight()
+    scheduleStickyMeasure()
+    // 原生主题切换完成后窗口尺寸可能稍晚更新，再校准一次安全距离。
+    setTimeout(() => {
+      safeTop.value = getStatusBarHeight()
+      scheduleStickyMeasure()
+    }, 80)
+  }
+  themeListener.value = schemeHandler
+  onThemeChanged(schemeHandler)
   // 装修主色同步到全局，登录、充值等固定页面的按钮会跟随同一配色。
   const ps: any = props.pageStyle != null ? props.pageStyle : {}
   setDecorAccent(ps['accent'] != null ? '' + ps['accent'] : '')
@@ -3570,6 +3607,10 @@ onBeforeUnmount(() => {
   if (localeListener.value != null) {
     offLocaleChanged(localeListener.value)
     localeListener.value = null
+  }
+  if (themeListener.value != null) {
+    offThemeChanged(themeListener.value)
+    themeListener.value = null
   }
   // #ifdef H5
   window.removeEventListener('scroll', onWindowScroll, true)

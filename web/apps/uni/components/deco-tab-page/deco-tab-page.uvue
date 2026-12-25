@@ -1,9 +1,10 @@
 <template>
-  <view class="deco-tab" :style="rootStyle()">
+  <view class="deco-tab">
     <scroll-view
       class="deco-scroll"
-      scroll-y
+      direction="vertical"
       :refresher-enabled="true"
+      :bounces="false"
       :refresher-triggered="refreshing"
       @refresherrefresh="onRefresh"
       @scroll="onScroll"
@@ -21,6 +22,7 @@
           :active="active"
           :scroll-offset="scrollTop"
           :session-tick="sessionTick"
+          :outer-safe-top="true"
           @scheme-change="onSchemeChange"
         />
         <view v-else class="deco-error">
@@ -51,13 +53,12 @@
 <script setup>
 import { fetchPage, noticePopup, readNotice } from '../../utils/api.uts'
 import { getToken, readString, writeString } from '../../utils/storage.uts'
-import { getSchemeKey, schemeOf } from '../../utils/site-theme.uts'
 import { STORAGE_NOTICE_POPUP } from '../../utils/config.uts'
 import { tr as translate } from '../../utils/i18n.uts'
-import { getStatusBarHeight, hasStickyNavbar, hasStickyTitleAtTop } from '../../utils/safe-area.uts'
-import { applyNavigationBarColor, withThemeVars } from '../../utils/theme.uts'
+import { getStatusBarHeight, hasStickyNavbar } from '../../utils/safe-area.uts'
+import { applyNavigationBarColor } from '../../utils/theme.uts'
 import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
-import { emitReachBottom, onLocaleChanged, offLocaleChanged } from '../../utils/app-events.uts'
+import { emitReachBottom, onLocaleChanged, offLocaleChanged, onThemeChanged, offThemeChanged } from '../../utils/app-events.uts'
 
 // 后台装修 Tab 页通用容器：按页面 key 动态渲染任意装修页，供单页底部导航容器托管缓存。
 const props = defineProps({
@@ -79,7 +80,6 @@ const props = defineProps({
 const blocks = ref<any[]>([])
 const viewBlocks = ref<any[]>([])
 const pageStyle = ref<any>({})
-const pageScheme = ref<any>(schemeOf(getSchemeKey()))
 const loaded = ref(false)
 const refreshing = ref(false)
 const sessionTick = ref(0)
@@ -97,6 +97,11 @@ function tr(text: string): string {
 
 function onGlobalLocaleChange() {
   localeTick.value = localeTick.value + 1
+}
+
+function onGlobalThemeChange() {
+  // 主题配色由根容器 CSS 变量与渲染器自行同步；这里只校准固定的顶部安全距离。
+  safeTop.value = getStatusBarHeight()
 }
 
 function noop() {
@@ -147,27 +152,18 @@ function applyBlocks(list: any[]) {
   viewBlocks.value = cleaned
 }
 
-function rootStyle(): any {
-  const out: any = {}
-  const sc: any = pageScheme.value
-  if (sc != null && sc.background != null && '' + sc.background != '') out['backgroundColor'] = sc.background
-  return withThemeVars(out)
-}
-
 function innerStyle(): any {
-  const list = viewBlocks.value
-  // 吸顶导航 / 吸顶标题自身会填满状态栏区域，此时不再重复叠加顶部安全距离。
-  const needTop = safeTop.value > 0 && !hasStickyNavbar(list) && !hasStickyTitleAtTop(list)
-  const out: any = {
+  // 吸顶导航自身背景需要铺满状态栏区域，由导航组件提供顶部安全距离；其余页面由容器统一提供。
+  const needTop = !hasStickyNavbar(viewBlocks.value)
+  return {
     paddingTop: (needTop ? safeTop.value : 0) + 'px',
     // 底部导航由外层容器布局占位，内容区不再叠加安全距离，避免底部留白重复。
     paddingBottom: '12px',
   }
-  return withThemeVars(out)
 }
 
 function onSchemeChange() {
-  pageScheme.value = schemeOf(getSchemeKey())
+  safeTop.value = getStatusBarHeight()
   applyNavigationBarColor()
 }
 
@@ -258,6 +254,8 @@ function onTabShown() {
 
 watch(() => props.active, (value: any) => {
   if (!value) return
+  // 切回该 Tab 时重新读取状态栏安全距离，避免主题切换后顶部间距残留异常。
+  safeTop.value = getStatusBarHeight()
   // 再次切回该 Tab：保留已有内容并静默刷新，同时通知“我的”刷新登录态数据。
   load(true)
   onTabShown()
@@ -267,6 +265,7 @@ onMounted(() => {
   safeTop.value = getStatusBarHeight()
   applyNavigationBarColor()
   onLocaleChanged(onGlobalLocaleChange)
+  onThemeChanged(onGlobalThemeChange)
   const cached: any = readPageCache(cacheKeyOf())
   if (cached != null) {
     const list = cached.blocks == null ? [] : cached.blocks
@@ -281,6 +280,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   offLocaleChanged(onGlobalLocaleChange)
+  offThemeChanged(onGlobalThemeChange)
 })
 </script>
 
@@ -291,6 +291,7 @@ onBeforeUnmount(() => {
   flex: 1;
   flex-direction: column;
   overflow: hidden;
+  background-color: var(--cs-bg, #f6f8fc);
 }
 
 .deco-scroll {

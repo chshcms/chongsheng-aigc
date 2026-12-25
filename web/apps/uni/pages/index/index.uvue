@@ -47,7 +47,7 @@ import { routeOfLink, setTabShellHandler, clearTabShellHandler } from '../../uti
 import { getSafeAreaBottom } from '../../utils/safe-area.uts'
 import { applyNavigationBarColor, currentPalette, withThemeVars } from '../../utils/theme.uts'
 import { enableShareMenu } from '../../utils/share.uts'
-import { onLocaleChanged, offLocaleChanged } from '../../utils/app-events.uts'
+import { onLocaleChanged, offLocaleChanged, onThemeChanged, offThemeChanged } from '../../utils/app-events.uts'
 
 // 单页底部导航容器：后台装修配置多少个 Tab、指向哪些页面均动态读取；
 // 装修页（内置页 / 自定义 /p/<key> 页）作为子组件统一缓存，切换只切显隐，不再重新 loading 或闪白。
@@ -58,6 +58,7 @@ const block = ref<any>(null)
 const safeBottom = ref(0)
 const pendingTab = ref('')
 const localeTick = ref(0)
+const themeTick = ref(0)
 const cachedConfig = readString(STORAGE_TAB_CONFIG)
 
 function tr(text: string): string {
@@ -68,6 +69,11 @@ function tr(text: string): string {
 
 function onGlobalLocaleChange() {
   localeTick.value = localeTick.value + 1
+}
+
+function onGlobalThemeChange() {
+  themeTick.value = themeTick.value + 1
+  applyNavigationBarColor()
 }
 
 // 从 link 解析页面类型与装修页面 key；非装修业务页返回 supported=false，点击时正常打开业务页面。
@@ -245,6 +251,7 @@ function onTabClick(index: number, tab: any) {
 }
 
 function barStyle(): any {
+  if (themeTick.value < 0) return {}
   const p = currentPalette()
   const out: any = {
     backgroundColor: p.surface,
@@ -255,16 +262,19 @@ function barStyle(): any {
 }
 
 function iconStyle(index: number): any {
+  if (themeTick.value < 0) return {}
   const p = currentPalette()
   return { color: activeIndex.value == index ? p.accent : p.muted }
 }
 
 function labelStyle(index: number): any {
+  if (themeTick.value < 0) return {}
   const p = currentPalette()
   return { color: activeIndex.value == index ? p.accent : p.muted }
 }
 
 function shellStyle(): any {
+  if (themeTick.value < 0) return {}
   const p = currentPalette()
   return withThemeVars({ backgroundColor: p.bg })
 }
@@ -322,11 +332,13 @@ onLoad((options: any) => {
   applyNavigationBarColor()
   setTabShellHandler(onShellTabLink)
   onLocaleChanged(onGlobalLocaleChange)
+  onThemeChanged(onGlobalThemeChange)
   loadTabbar()
 })
 
 onUnload(() => {
   offLocaleChanged(onGlobalLocaleChange)
+  offThemeChanged(onGlobalThemeChange)
   clearTabShellHandler(onShellTabLink)
 })
 
@@ -344,6 +356,11 @@ onShareTimeline(() => {
 
 <style>
 .tab-shell {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
   width: 100%;
   height: 100%;
   flex: 1;
