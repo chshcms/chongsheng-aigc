@@ -8,6 +8,7 @@ import (
 
 	"github.com/chongsheng-aigc/server/internal/core"
 	"github.com/chongsheng-aigc/server/internal/infra/cache"
+	"github.com/chongsheng-aigc/server/internal/infra/database"
 	"github.com/chongsheng-aigc/server/internal/infra/queue"
 	"github.com/chongsheng-aigc/server/internal/infra/storage"
 	"gorm.io/gorm"
@@ -498,6 +499,47 @@ func (m *Module) Migrations() []core.Migration {
 			Up: func(ctx context.Context, db *gorm.DB) error {
 				// 实时数字人拆为独立能力：补充厂商能力与实时模型（复用既有厂商模型，价目单独维护）。
 				return forceSeedCatalog(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 39,
+			Name:    "generation_task_billing_and_request_unique",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				if err := db.AutoMigrate(&GenerationTask{}); err != nil {
+					return err
+				}
+				// 历史并发提交可能遗留同租户同能力同请求号的重复任务：保留最早一条，其余取消并改写请求号，
+				// 保证唯一索引可以建立且重复任务不再继续执行。
+				type dupGroup struct {
+					TenantID   string
+					Capability string
+					RequestID  string
+				}
+				var groups []dupGroup
+				if err := db.Model(&GenerationTask{}).
+					Select("tenant_id, capability, request_id").
+					Group("tenant_id, capability, request_id").
+					Having("COUNT(*) > 1").Scan(&groups).Error; err != nil {
+					return err
+				}
+				for _, g := range groups {
+					var rows []GenerationTask
+					if err := db.Where("tenant_id = ? AND capability = ? AND request_id = ?", g.TenantID, g.Capability, g.RequestID).
+						Order("created_at asc, id asc").Find(&rows).Error; err != nil {
+						return err
+					}
+					for _, row := range rows[1:] {
+						if err := db.Model(&GenerationTask{}).Where("id = ?", row.ID).Updates(map[string]any{
+							"status":     TaskCanceled,
+							"request_id": "dup-" + row.ID,
+							"updated_at": nowUTC(),
+						}).Error; err != nil {
+							return err
+						}
+					}
+				}
+				return database.CreateIndexIfNotExists(db, "ai_generation_task", "uk_ai_task_tenant_cap_req", "tenant_id, capability, request_id", true)
 			},
 		},
 	}

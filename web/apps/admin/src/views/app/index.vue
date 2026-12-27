@@ -29,6 +29,11 @@ const purchaseVisible = ref(false)
 const purchaseApp = ref<AppView | null>(null)
 const purchaseChannel = ref<'wallet' | 'alipay' | 'wechat'>('wallet')
 const purchasing = ref(false)
+// 在线支付渠道能力以计费配置为准，未开启的渠道不展示为可选。
+const payChannels = ref({ alipay: false, wechat: false })
+// 微信支付返回二维码时展示扫码弹窗。
+const payQrVisible = ref(false)
+const payQr = ref<{ qrCode?: string; qrContent?: string; remark?: string; amount?: number } | null>(null)
 
 const orderStatusMeta: Record<string, { text: string; type: 'success' | 'warning' | 'info' }> = {
   pending: { text: '待平台确认', type: 'warning' },
@@ -233,14 +238,16 @@ function applyOrders(res: { list: AppOrder[]; total: number } | AppOrder[]) {
 async function load() {
   loading.value = true
   try {
-    const [marketList, orderPageData, summary] = await Promise.all([
+    const [marketList, orderPageData, summary, channels] = await Promise.all([
       appApi.market(),
       appApi.myOrdersPage({ page: orderPage.value, pageSize: orderPageSize.value }),
       billingApi.summary().catch(() => null),
+      billingApi.payChannels().catch(() => ({ alipay: false, wechat: false })),
     ])
     market.value = marketList
     applyOrders(orderPageData)
     walletBalance.value = summary?.wallet?.balance || 0
+    payChannels.value = channels
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '加载失败')
   } finally {
@@ -371,6 +378,14 @@ async function submitPurchase() {
     } else if (result.payment?.enabled && result.payment.payUrl) {
       window.open(result.payment.payUrl, '_blank', 'noopener')
       ElMessage.success('已创建支付订单，请在新窗口完成支付')
+    } else if (result.payment?.enabled && result.payment.qrCode) {
+      payQr.value = {
+        qrCode: result.payment.qrCode,
+        qrContent: result.payment.qrContent,
+        remark: result.payment.remark,
+        amount: result.order?.amount,
+      }
+      payQrVisible.value = true
     } else {
       ElMessage.info(result.payment?.remark || '订单已提交，等待平台确认到账后自动开通')
     }
@@ -546,8 +561,8 @@ onMounted(load)
         <el-form-item label="支付方式">
           <el-radio-group v-model="purchaseChannel" class="channels">
             <el-radio value="wallet">余额支付（可用 ¥{{ walletBalance }}）</el-radio>
-            <el-radio value="alipay">支付宝</el-radio>
-            <el-radio value="wechat">微信支付</el-radio>
+            <el-radio v-if="payChannels.alipay" value="alipay">支付宝</el-radio>
+            <el-radio v-if="payChannels.wechat" value="wechat">微信支付</el-radio>
           </el-radio-group>
         </el-form-item>
       </el-form>
@@ -558,6 +573,14 @@ onMounted(load)
           {{ (purchaseApp?.price || 0) > 0 ? '确认支付' : '立即开通' }}
         </el-button>
       </template>
+    </el-dialog>
+
+    <el-dialog v-model="payQrVisible" title="扫码支付" width="380px">
+      <div class="pay-qr">
+        <img v-if="payQr?.qrCode" :src="payQr.qrCode" alt="支付二维码" />
+        <p v-if="payQr?.amount">应付金额：¥{{ payQr.amount }}</p>
+        <p>{{ payQr?.remark || '请使用微信扫码支付，支付完成后自动开通' }}</p>
+      </div>
     </el-dialog>
 
     <el-dialog v-model="dialog" :title="`配置：${current?.name || ''}`" width="520px">
@@ -845,6 +868,19 @@ onMounted(load)
   background: var(--el-fill-color-light);
   font-size: 13px;
   line-height: 1.6;
+}
+.pay-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.pay-qr img {
+  width: 220px;
+  height: 220px;
 }
 .purchase-summary strong {
   font-size: 18px;

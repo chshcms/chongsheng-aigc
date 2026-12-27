@@ -350,12 +350,28 @@ func (h *Handler) Purchase(c *gin.Context) {
 		Channel string `json:"channel"`
 	}
 	_ = c.ShouldBindJSON(&req)
-	result, err := h.svc.Purchase(c.Request.Context(), c.Param("id"), req.Channel)
+	result, err := h.svc.Purchase(WithPaymentNotifyBase(c.Request.Context(), requestBaseURL(c)), c.Param("id"), req.Channel)
 	if err != nil {
 		core.Fail(c, err)
 		return
 	}
 	core.OK(c, result)
+}
+
+// requestBaseURL 从当前请求推导回调域名，反向代理场景优先读取 X-Forwarded-*。
+func requestBaseURL(c *gin.Context) string {
+	scheme := "http"
+	if c.Request.TLS != nil {
+		scheme = "https"
+	}
+	if proto := c.GetHeader("X-Forwarded-Proto"); proto != "" {
+		scheme = strings.TrimSpace(strings.Split(proto, ",")[0])
+	}
+	host := c.Request.Host
+	if forwarded := c.GetHeader("X-Forwarded-Host"); forwarded != "" {
+		host = strings.TrimSpace(strings.Split(forwarded, ",")[0])
+	}
+	return scheme + "://" + host
 }
 
 // MyOrders 租户应用订单。

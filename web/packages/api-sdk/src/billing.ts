@@ -571,8 +571,8 @@ export const billingApi = {
   savePaymentConfig(payload: PaymentConfig) {
     return request<PaymentConfigView>({ url: '/platform/billing/payment/config', method: 'PUT', data: payload })
   },
-  payOrder(id: string) {
-    return request<BillingOrder>({ url: `/platform/billing/orders/${id}/pay`, method: 'POST' })
+  payOrder(id: string, remark?: string) {
+    return request<BillingOrder>({ url: `/platform/billing/orders/${id}/pay`, method: 'POST', data: { remark } })
   },
   cancelOrder(id: string) {
     return request<null>({ url: `/platform/billing/orders/${id}/cancel`, method: 'POST' })
@@ -620,8 +620,8 @@ export const billingApi = {
   cancelOwnOrder(id: string) {
     return request<null>({ url: `/admin/billing/orders/${id}/cancel`, method: 'POST' })
   },
-  confirmOrder(id: string) {
-    return request<BillingOrder>({ url: `/admin/billing/orders/${id}/confirm`, method: 'POST' })
+  confirmOrder(id: string, remark: string) {
+    return request<BillingOrder>({ url: `/admin/billing/orders/${id}/confirm`, method: 'POST', data: { remark } })
   },
   ledger(params: { page?: number; pageSize?: number; type?: string } = {}) {
     return request<PageResult<BillingLedger>>({ url: '/admin/billing/ledger', params })

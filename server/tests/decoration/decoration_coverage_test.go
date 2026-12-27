@@ -294,7 +294,7 @@ func TestDecorationModuleRoutes(t *testing.T) {
 	}
 	registrar := core.NewRouteRegistrar()
 	mod.RegisterRoutes(registrar)
-	if len(registrar.All()) != 48 {
+	if len(registrar.All()) != 49 {
 		t.Fatalf("unexpected route count: %d", len(registrar.All()))
 	}
 }

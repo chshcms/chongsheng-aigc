@@ -84,12 +84,16 @@ function onFilter() {
 
 async function pay(order: BillingOrder) {
   try {
-    await ElMessageBox.confirm(
-      `确认已收到「${order.tenantName || order.tenantId}」的 ${kindLabel(order.kind)} 款项 ¥${order.amount}？确认后将立即到账生效。`,
+    const { value } = await ElMessageBox.prompt(
+      `确认已收到「${order.tenantName || order.tenantId}」的 ${kindLabel(order.kind)} 款项 ¥${order.amount}？请填写到账依据。`,
       '确认到账',
-      { type: 'warning' },
+      {
+        type: 'warning',
+        inputPlaceholder: '例如：银行回单 / 流水号',
+        inputValidator: (v: string) => (v && v.trim() ? true : '请填写到账依据'),
+      },
     )
-    await billingApi.payOrder(order.id)
+    await billingApi.payOrder(order.id, value.trim())
     ElMessage.success('已确认到账')
     await load()
   } catch (err) {

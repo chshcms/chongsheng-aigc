@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -22,24 +23,42 @@ import (
 
 // PaymentRequest 应用购买支付请求。
 type PaymentRequest struct {
-	OrderID string
-	OrderNo string
-	Amount  float64
-	Channel string
+	OrderID       string
+	OrderNo       string
+	Amount        float64
+	Channel       string
+	NotifyBaseURL string
 }
 
 // PaymentResult 在线支付结果；未接入支付渠道时 Enabled=false。
 type PaymentResult struct {
-	Provider string `json:"provider"`
-	PayURL   string `json:"payUrl"`
-	Channel  string `json:"channel"`
-	Remark   string `json:"remark"`
-	Enabled  bool   `json:"enabled"`
+	Provider  string `json:"provider"`
+	PayURL    string `json:"payUrl"`
+	QRCode    string `json:"qrCode,omitempty"`
+	QRContent string `json:"qrContent,omitempty"`
+	Channel   string `json:"channel"`
+	Remark    string `json:"remark"`
+	Enabled   bool   `json:"enabled"`
+}
+
+type notifyBaseKey struct{}
+
+// WithPaymentNotifyBase 由 HTTP 层注入回调基地址，供在线支付回调拼接 notify_url。
+func WithPaymentNotifyBase(ctx context.Context, base string) context.Context {
+	return context.WithValue(ctx, notifyBaseKey{}, base)
+}
+
+func paymentNotifyBase(ctx context.Context) string {
+	if v, ok := ctx.Value(notifyBaseKey{}).(string); ok {
+		return v
+	}
+	return ""
 }
 
 // PaymentGateway 应用购买支付网关（由计费模块装配，避免包依赖环）。
 type PaymentGateway interface {
 	PayWithWallet(ctx context.Context, tenantID string, amount float64, refType, refID, remark string) error
+	RefundWallet(ctx context.Context, tenantID string, amount float64, refType, refID, remark string) error
 	CreatePaymentIntent(ctx context.Context, req PaymentRequest) (*PaymentResult, error)
 }
 
@@ -1099,6 +1118,20 @@ func (s *Service) SetTenantApps(ctx context.Context, tenantID string, appIDs []s
 		if len(apps) != len(ids) {
 			return core.BadRequest("部分应用不存在")
 		}
+		// 平台未获得有效许可（不存在/已撤销/已过期）的应用不可赠送给站点。
+		licenses, err := s.licenseMap(ctx)
+		if err != nil {
+			return err
+		}
+		for _, item := range apps {
+			if item.Source == SourcePrivate {
+				continue
+			}
+			license, ok := licenses[item.ID]
+			if !ok || !s.licenseUsable(license) {
+				return core.BadRequest("应用未获得平台有效授权，无法赠送给站点：" + item.Name)
+			}
+		}
 	}
 	now := nowUTC()
 	// revokedCodes 记录因授权被收回而卸载的应用，事务提交后停止对应插件进程。
@@ -1199,6 +1232,17 @@ func (s *Service) isEntitled(ctx context.Context, appRow *App) (bool, error) {
 	if !appRow.Entitled {
 		return false, nil
 	}
+	// 官方/内置/市场应用需要平台侧有效许可；自建私有应用不受许可限制。
+	if appRow.Source != SourcePrivate {
+		licenses, err := s.licenseMap(ctx)
+		if err != nil {
+			return false, err
+		}
+		license, ok := licenses[appRow.ID]
+		if !ok || !s.licenseUsable(license) {
+			return false, nil
+		}
+	}
 	ents, scoped, err := s.entitlementState(ctx)
 	if err != nil {
 		return false, err
@@ -1212,13 +1256,17 @@ func (s *Service) isEntitled(ctx context.Context, appRow *App) (bool, error) {
 }
 
 func (s *Service) grantToTenant(ctx context.Context, tenantID string, appRow *App, source string) error {
+	return s.grantToTenantTx(s.platform(ctx), tenantID, appRow, source)
+}
+
+func (s *Service) grantToTenantTx(tx *gorm.DB, tenantID string, appRow *App, source string) error {
 	now := nowUTC()
 	row := AppEntitlement{
 		TenantBase: database.TenantBase{TenantID: tenantID},
 		ID:         core.NewID(), AppID: appRow.ID, AppCode: appRow.Code, Source: source,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := s.platform(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
 		return core.Internal(err)
 	}
 	return nil
@@ -1247,9 +1295,18 @@ func (s *Service) Market(ctx context.Context) ([]View, error) {
 		view := toView(row)
 		// 授权状态只用于展示；运行时拦截由市场注入到插件内的授权守卫负责。
 		view.Licensed = s.licenseUsable(licenses[row.ID])
+		if row.Source != SourcePrivate && !view.Licensed {
+			// 平台许可不可用时，租户侧与实际可用状态保持一致：不可授权、不可安装。
+			view.Entitled = false
+			view.EntitleSource = ""
+		}
 		if scoped {
 			if ent, ok := ents[row.ID]; ok {
-				view.EntitleSource = ent.Source
+				if row.Source == SourcePrivate || view.Licensed {
+					view.EntitleSource = ent.Source
+				} else {
+					view.Entitled = false
+				}
 			} else {
 				view.Entitled = false
 			}
@@ -1680,20 +1737,33 @@ func (s *Service) Purchase(ctx context.Context, appID, channel string) (*Purchas
 		}
 		if err := s.gateway.PayWithWallet(ctx, tenantID, order.Amount, "app_order", order.ID, "购买应用："+appRow.Name); err != nil {
 			// 扣款失败时清理占位订单，避免产生无法支付的待确认记录。
-			_ = s.platform(ctx).Delete(&AppOrder{}, "id = ?", order.ID).Error
+			_ = s.conn(ctx).Delete(&AppOrder{}, "id = ?", order.ID).Error
 			return nil, err
 		}
 		paidAt := nowUTC()
+		if err := s.conn(ctx).Transaction(func(tx *gorm.DB) error {
+			res := tx.Model(&AppOrder{}).Where("id = ? AND status = ?", order.ID, OrderStatusPending).Updates(map[string]any{
+				"status": OrderStatusPaid, "paid_at": paidAt, "updated_at": paidAt, "remark": "余额支付",
+			})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return core.Conflict("订单状态不允许支付")
+			}
+			return s.grantToTenantTx(tx, tenantID, appRow, EntitleSourcePurchase)
+		}); err != nil {
+			// 扣款成功但订单/授权写入失败：退回已扣余额并清理占位订单，保持资金与权益一致。
+			if rerr := s.gateway.RefundWallet(ctx, tenantID, order.Amount, "app_order", order.ID, "应用购买失败退款："+appRow.Name); rerr != nil {
+				return nil, core.Internal(fmt.Errorf("应用开通失败且退款失败: %w", rerr))
+			}
+			_ = s.conn(ctx).Delete(&AppOrder{}, "id = ?", order.ID).Error
+			return nil, err
+		}
 		order.Status = OrderStatusPaid
 		order.PaidAt = &paidAt
 		order.UpdatedAt = paidAt
 		order.Remark = "余额支付"
-		if err := s.platform(ctx).Save(&order).Error; err != nil {
-			return nil, core.Internal(err)
-		}
-		if err := s.grantToTenant(ctx, tenantID, appRow, EntitleSourcePurchase); err != nil {
-			return nil, err
-		}
 		return &PurchaseResult{Order: order, Granted: true}, nil
 	case PayChannelAlipay, PayChannelWechat:
 		order.Remark = "在线支付：" + channel
@@ -1704,8 +1774,10 @@ func (s *Service) Purchase(ctx context.Context, appID, channel string) (*Purchas
 		if s.gateway != nil {
 			intent, err := s.gateway.CreatePaymentIntent(ctx, PaymentRequest{
 				OrderID: order.ID, OrderNo: order.OrderNo, Amount: order.Amount, Channel: channel,
+				NotifyBaseURL: paymentNotifyBase(ctx),
 			})
 			if err != nil {
+				_ = s.conn(ctx).Delete(&AppOrder{}, "id = ?", order.ID).Error
 				return nil, err
 			}
 			if intent != nil {
@@ -1810,6 +1882,48 @@ func (s *Service) ListOrders(ctx context.Context, q OrderQuery) ([]AppOrderView,
 	return out, nil
 }
 
+// ConfirmOrderByPayment 在线支付回调确认应用订单到账并开通应用，重复通知幂等返回。
+func (s *Service) ConfirmOrderByPayment(ctx context.Context, tenantID, orderID, orderNo, tradeNo string) error {
+	var order AppOrder
+	if err := s.conn(ctx).Where("id = ? AND order_no = ?", orderID, orderNo).First(&order).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return core.NotFound("订单不存在")
+		}
+		return core.Internal(err)
+	}
+	if order.Status == OrderStatusPaid {
+		return nil
+	}
+	if order.Status != OrderStatusPending {
+		return core.Conflict("订单状态不允许确认")
+	}
+	appRow, err := s.find(ctx, order.AppID)
+	if err != nil {
+		return err
+	}
+	now := nowUTC()
+	remark := strings.TrimSpace(order.Remark)
+	if tradeNo != "" {
+		remark = strings.TrimSpace(remark + " 交易号:" + tradeNo)
+	}
+	return s.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&AppOrder{}).Where("id = ? AND status = ?", order.ID, OrderStatusPending).Updates(map[string]any{
+			"status": OrderStatusPaid, "paid_at": now, "updated_at": now, "remark": remark,
+		})
+		if res.Error != nil {
+			return core.Internal(res.Error)
+		}
+		if res.RowsAffected == 0 {
+			var cur AppOrder
+			if err := tx.Where("id = ?", order.ID).First(&cur).Error; err == nil && cur.Status == OrderStatusPaid {
+				return nil
+			}
+			return core.Conflict("订单状态不允许确认")
+		}
+		return s.grantToTenantTx(tx, tenantID, appRow, EntitleSourcePurchase)
+	})
+}
+
 // ConfirmOrder 平台确认应用订单到账并开通应用。
 func (s *Service) ConfirmOrder(ctx context.Context, id string) (*AppOrder, error) {
 	var order AppOrder
@@ -1826,16 +1940,24 @@ func (s *Service) ConfirmOrder(ctx context.Context, id string) (*AppOrder, error
 	if err != nil {
 		return nil, err
 	}
-	if err := s.grantToTenant(ctx, order.TenantID, appRow, EntitleSourcePurchase); err != nil {
+	now := nowUTC()
+	if err := s.platform(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&AppOrder{}).Where("id = ? AND status = ?", order.ID, OrderStatusPending).Updates(map[string]any{
+			"status": OrderStatusPaid, "paid_at": now, "updated_at": now,
+		})
+		if res.Error != nil {
+			return core.Internal(res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return core.Conflict("订单状态不允许确认")
+		}
+		return s.grantToTenantTx(tx, order.TenantID, appRow, EntitleSourcePurchase)
+	}); err != nil {
 		return nil, err
 	}
-	now := nowUTC()
 	order.Status = OrderStatusPaid
 	order.PaidAt = &now
 	order.UpdatedAt = now
-	if err := s.platform(ctx).Save(&order).Error; err != nil {
-		return nil, core.Internal(err)
-	}
 	return &order, nil
 }
 

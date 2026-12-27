@@ -2,6 +2,8 @@ package billing
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -81,26 +83,71 @@ func toPaymentChannelView(cfg PaymentChannelConfig) PaymentChannelView {
 
 // loadPaymentConfig 按配置 ID 读取已保存的收款配置（未配置时返回空配置）。
 func (s *Service) loadPaymentConfig(ctx context.Context, settingID string) (PaymentConfig, error) {
+	cfg, _, err := s.loadPaymentConfigWithVersion(ctx, settingID)
+	return cfg, err
+}
+
+// loadPaymentConfigWithVersion 同时返回配置版本摘要，用于把交易绑定到下单时的配置。
+func (s *Service) loadPaymentConfigWithVersion(ctx context.Context, settingID string) (PaymentConfig, string, error) {
+	if strings.TrimSpace(settingID) == "" {
+		settingID = paymentSettingID
+	}
 	var row PaymentSetting
 	err := s.db.WithContext(ctx).Where("id = ?", settingID).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return PaymentConfig{}, nil
+		return PaymentConfig{}, "", nil
 	}
 	if err != nil {
-		return PaymentConfig{}, core.Internal(err)
+		return PaymentConfig{}, "", core.Internal(err)
 	}
+	sum := sha256.Sum256([]byte(row.ConfigEnc))
+	version := hex.EncodeToString(sum[:8])
 	if row.ConfigEnc == "" || s.cipher == nil {
-		return PaymentConfig{}, nil
+		return PaymentConfig{}, version, nil
 	}
 	raw, derr := s.cipher.Decrypt(row.ConfigEnc)
 	if derr != nil {
-		return PaymentConfig{}, core.Internal(derr)
+		return PaymentConfig{}, version, core.Internal(derr)
 	}
 	var cfg PaymentConfig
 	if uerr := json.Unmarshal([]byte(raw), &cfg); uerr != nil {
-		return PaymentConfig{}, core.Internal(uerr)
+		return PaymentConfig{}, version, core.Internal(uerr)
 	}
-	return cfg, nil
+	return cfg, version, nil
+}
+
+// channelReady 判断某个在线渠道的配置是否完整可用。
+func channelReady(cfg PaymentConfig, channel string) bool {
+	switch channel {
+	case OrderChannelAlipay:
+		return cfg.Alipay.Enabled && cfg.Alipay.AppID != "" && cfg.Alipay.PrivateKey != ""
+	case OrderChannelWechat:
+		return cfg.Wechat.Enabled && cfg.Wechat.AppID != "" && cfg.Wechat.MchID != "" &&
+			cfg.Wechat.PrivateKey != "" && cfg.Wechat.CertSerialNo != ""
+	}
+	return false
+}
+
+// resolvePaymentSetting 为订单选择收款主体：站点独立收款启用时优先站点配置，否则使用平台代收配置。
+func (s *Service) resolvePaymentSetting(ctx context.Context, tenantID, channel string) (string, string, error) {
+	if strings.TrimSpace(tenantID) != "" {
+		sid := tenantPaymentSettingID(tenantID)
+		cfg, version, err := s.loadPaymentConfigWithVersion(ctx, sid)
+		if err != nil {
+			return "", "", err
+		}
+		if channelReady(cfg, channel) {
+			return sid, version, nil
+		}
+	}
+	cfg, version, err := s.loadPaymentConfigWithVersion(ctx, paymentSettingID)
+	if err != nil {
+		return "", "", err
+	}
+	if channelReady(cfg, channel) {
+		return paymentSettingID, version, nil
+	}
+	return paymentSettingID, version, nil
 }
 
 // PaymentConfigView 返回平台脱敏后的收款渠道配置。

@@ -34,29 +34,55 @@ func (s *Service) runTaskJanitor(ctx context.Context) {
 	}
 }
 
-// patrolTasks 巡检一次：排队超时重新入队，执行/取消中断的收敛到终态并释放预扣。
+// patrolTasks 巡检一次：共享库扫描全部站点行；独立 schema / 独立库按站点数据源逐库执行，
+// 覆盖停滞的排队、运行、取消中任务，并重试执行成功但结算失败的待结算任务。
 func (s *Service) patrolTasks(ctx context.Context) {
 	now := nowUTC()
-	base := func() *gorm.DB { return s.db.WithContext(core.WithPlatform(ctx)) }
+	if s.tenants != nil {
+		err := s.tenants.ForEachTenantDB(ctx, func(tc *core.TenantContext, db *gorm.DB) error {
+			if tc == nil {
+				s.patrolDB(core.WithPlatform(ctx), func() *gorm.DB { return s.db.WithContext(core.WithPlatform(ctx)) }, now)
+				return nil
+			}
+			pctx := core.WithTenant(ctx, tc)
+			s.patrolDB(pctx, func() *gorm.DB { return db.WithContext(pctx) }, now)
+			return nil
+		})
+		if err == nil {
+			return
+		}
+	}
+	s.patrolDB(core.WithPlatform(ctx), func() *gorm.DB { return s.db.WithContext(core.WithPlatform(ctx)) }, now)
+}
+
+// patrolDB 巡检单个数据源中的任务。
+func (s *Service) patrolDB(ctx context.Context, base func() *gorm.DB, now time.Time) {
+	// 待结算重试：生成已成功但计费失败的任务，重试结算或达到上限释放预扣。
+	var pending []GenerationTask
+	if err := base().Where("status = ? AND billing_status = ? AND updated_at < ?", TaskSucceeded, BillingPending, now.Add(-taskBillingRetryAfter)).
+		Order("updated_at asc").Limit(50).Find(&pending).Error; err == nil {
+		for _, task := range pending {
+			s.settleTaskBilling(s.taskCtx(ctx, task.TenantID), task.ID)
+		}
+	}
 
 	var queued []GenerationTask
 	if err := base().Where("status = ? AND updated_at < ?", TaskQueued, now.Add(-taskQueuedStale)).
-		Order("updated_at asc").Limit(50).Find(&queued).Error; err != nil {
-		return
-	}
-	for _, task := range queued {
-		if task.Attempts >= 3 {
-			s.failStaleTask(ctx, task, "任务排队超时，已自动终止，请重新发起")
-			continue
+		Order("updated_at asc").Limit(50).Find(&queued).Error; err == nil {
+		for _, task := range queued {
+			if task.Attempts >= 3 {
+				s.failStaleTask(ctx, base(), task, "任务排队超时，已自动终止，请重新发起")
+				continue
+			}
+			// 抢占式更新，避免多实例重复投递同一任务。
+			res := base().Model(&GenerationTask{}).
+				Where("id = ? AND status = ? AND updated_at < ?", task.ID, TaskQueued, now.Add(-taskQueuedStale)).
+				Updates(map[string]any{"attempts": task.Attempts + 1, "updated_at": now})
+			if res.Error != nil || res.RowsAffected == 0 {
+				continue
+			}
+			s.requeueTask(ctx, base(), task)
 		}
-		// 抢占式更新，避免多实例重复投递同一任务。
-		res := base().Model(&GenerationTask{}).
-			Where("id = ? AND status = ? AND updated_at < ?", task.ID, TaskQueued, now.Add(-taskQueuedStale)).
-			Updates(map[string]any{"attempts": task.Attempts + 1, "updated_at": now})
-		if res.Error != nil || res.RowsAffected == 0 {
-			continue
-		}
-		s.requeueTask(ctx, task)
 	}
 
 	var running []GenerationTask
@@ -67,19 +93,19 @@ func (s *Service) patrolTasks(ctx context.Context) {
 			// 重新投递恢复查询，由上游返回成功或失败后再收敛（不限定具体能力，兼容后续新增的异步能力）。
 			if task.UpstreamJobID != "" {
 				if task.Attempts >= 20 {
-					s.failStaleTask(ctx, task, "任务长时间未取到上游结果，已自动终止，请重新发起")
+					s.failStaleTask(ctx, base(), task, "任务长时间未取到上游结果，已自动终止，请重新发起")
 					continue
 				}
 				res := base().Model(&GenerationTask{}).
 					Where("id = ? AND status = ? AND updated_at < ?", task.ID, TaskRunning, now.Add(-taskRunningStale)).
 					Updates(map[string]any{"attempts": task.Attempts + 1, "updated_at": now})
 				if res.Error == nil && res.RowsAffected > 0 {
-					s.requeueTask(ctx, task)
+					s.requeueTask(ctx, base(), task)
 				}
 				continue
 			}
 			// 无法查询上游（未拿到任务 ID 或同步类任务）才判定中断。
-			s.failStaleTask(ctx, task, "任务执行中断（服务重启或进程异常），已自动终止并退回预扣，请重新发起")
+			s.failStaleTask(ctx, base(), task, "任务执行中断（服务重启或进程异常），已自动终止并退回预扣，请重新发起")
 		}
 	}
 
@@ -92,13 +118,14 @@ func (s *Service) patrolTasks(ctx context.Context) {
 				Updates(map[string]any{"status": TaskCanceled, "updated_at": nowUTC()})
 			if res.Error == nil && res.RowsAffected > 0 {
 				s.releaseHold(s.taskCtx(ctx, task.TenantID), task.RequestID)
+				cleanupTaskStagedRefs(task.ID)
 			}
 		}
 	}
 }
 
 // requeueTask 重新投递任务；队列不可用时退回进程内执行。
-func (s *Service) requeueTask(ctx context.Context, task GenerationTask) {
+func (s *Service) requeueTask(ctx context.Context, db *gorm.DB, task GenerationTask) {
 	jctx := s.taskCtx(ctx, task.TenantID)
 	queueName, taskType := "", ""
 	switch task.Capability {
@@ -114,7 +141,7 @@ func (s *Service) requeueTask(ctx context.Context, task GenerationTask) {
 		if task.UpstreamJobID != "" {
 			return
 		}
-		s.failStaleTask(ctx, task, "任务类型无法恢复，请重新发起")
+		s.failStaleTask(ctx, db, task, "任务类型无法恢复，请重新发起")
 		return
 	}
 	if s.q != nil && s.q.Enabled() {
@@ -135,10 +162,10 @@ func (s *Service) requeueTask(ctx context.Context, task GenerationTask) {
 }
 
 // failStaleTask 将中断任务收敛为失败，并退回预扣占用。
-func (s *Service) failStaleTask(ctx context.Context, task GenerationTask, message string) {
+func (s *Service) failStaleTask(ctx context.Context, db *gorm.DB, task GenerationTask, message string) {
 	tctx := s.taskCtx(ctx, task.TenantID)
-	res := s.db.WithContext(core.WithPlatform(ctx)).Model(&GenerationTask{}).
-		Where("id = ? AND status IN ?", task.ID, []string{TaskQueued, TaskRunning}).
+	res := db.Model(&GenerationTask{}).
+		Where("id = ? AND status IN ?", task.ID, []string{TaskQueued, TaskRunning, TaskProcessing}).
 		Updates(map[string]any{
 			"status":     TaskFailed,
 			"error_code": fmt.Sprintf("%d", core.CodeAIUnavailable),
@@ -149,6 +176,7 @@ func (s *Service) failStaleTask(ctx context.Context, task GenerationTask, messag
 		return
 	}
 	s.releaseHold(tctx, task.RequestID)
+	cleanupTaskStagedRefs(task.ID)
 }
 
 // taskCtx 为指定站点恢复租户上下文，确保后续数据库/队列操作落在正确站点。

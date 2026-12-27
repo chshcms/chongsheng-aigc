@@ -663,8 +663,8 @@ func TestAIModuleContract(t *testing.T) {
 	if mod.Name() != "ai" || mod.Service() != svc {
 		t.Fatalf("unexpected module name/service")
 	}
-	if len(mod.Migrations()) != 27 {
-		t.Fatalf("expected 27 migrations, got %d", len(mod.Migrations()))
+	if len(mod.Migrations()) != 39 {
+		t.Fatalf("expected 39 migrations, got %d", len(mod.Migrations()))
 	}
 	if len(mod.Permissions()) == 0 || len(mod.Menus()) == 0 {
 		t.Fatalf("expected permissions and menus")

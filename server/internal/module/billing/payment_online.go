@@ -50,20 +50,30 @@ func (p onlinePaymentProvider) Create(ctx context.Context, req PaymentRequest) (
 	if order == nil {
 		return nil, core.BadRequest("订单不能为空")
 	}
-	cfg, err := p.svc.loadPaymentConfig(ctx, paymentSettingID)
+	settingID := strings.TrimSpace(req.SettingID)
+	if settingID == "" {
+		settingID = paymentSettingID
+	}
+	cfg, version, err := p.svc.loadPaymentConfigWithVersion(ctx, settingID)
 	if err != nil {
 		return nil, err
+	}
+	if req.ConfigVer == "" {
+		req.ConfigVer = version
+	}
+	if req.SettingID == "" {
+		req.SettingID = settingID
 	}
 	var intent *PaymentIntent
 	switch order.Channel {
 	case OrderChannelAlipay:
-		if !cfg.Alipay.Enabled || cfg.Alipay.AppID == "" || cfg.Alipay.PrivateKey == "" {
-			return disabledIntent(order, "平台未启用支付宝收款，请线下付款后联系管理员确认到账"), nil
+		if !channelReady(cfg, OrderChannelAlipay) {
+			return disabledIntent(order, "当前收款主体未启用支付宝收款，请线下付款后联系管理员确认到账"), nil
 		}
 		intent, err = p.alipay(ctx, order, cfg.Alipay, req)
 	case OrderChannelWechat:
-		if !cfg.Wechat.Enabled || cfg.Wechat.AppID == "" || cfg.Wechat.MchID == "" || cfg.Wechat.PrivateKey == "" {
-			return disabledIntent(order, "平台未启用微信收款，请线下付款后联系管理员确认到账"), nil
+		if !channelReady(cfg, OrderChannelWechat) {
+			return disabledIntent(order, "当前收款主体未启用微信收款，请线下付款后联系管理员确认到账"), nil
 		}
 		intent, err = p.wechat(ctx, order, cfg.Wechat, req)
 	default:
@@ -72,7 +82,7 @@ func (p onlinePaymentProvider) Create(ctx context.Context, req PaymentRequest) (
 	if err != nil {
 		return nil, err
 	}
-	p.svc.savePaymentTxn(ctx, order, intent.Provider)
+	p.svc.savePaymentTxn(ctx, order, intent.Provider, req.SettingID, req.ConfigVer, req.Scene)
 	return intent, nil
 }
 
@@ -83,12 +93,16 @@ func disabledIntent(order *Order, remark string) *PaymentIntent {
 	}
 }
 
-func paymentNotifyURL(base, channel string) string {
+func paymentNotifyURL(base, channel, settingID string) string {
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	if base == "" {
 		base = "http://127.0.0.1:8080"
 	}
-	return base + "/api/v1/open/payment/" + channel + "/notify"
+	u := base + "/api/v1/open/payment/" + channel + "/notify"
+	if strings.TrimSpace(settingID) != "" {
+		u += "?sid=" + url.QueryEscape(settingID)
+	}
+	return u
 }
 
 func orderSubject(order *Order) string {
@@ -120,13 +134,25 @@ func qrDataURL(content string) string {
 // PayChannels 返回平台已启用且配置完整的在线支付渠道。
 func (s *Service) PayChannels(ctx context.Context) map[string]bool {
 	out := map[string]bool{"alipay": false, "wechat": false}
-	cfg, err := s.loadPaymentConfig(ctx, paymentSettingID)
-	if err != nil {
-		return out
+	tenantID := ""
+	if tc := core.TenantFrom(ctx); tc != nil {
+		tenantID = tc.ID
 	}
-	out[OrderChannelAlipay] = cfg.Alipay.Enabled && cfg.Alipay.AppID != "" && cfg.Alipay.PrivateKey != ""
-	out[OrderChannelWechat] = cfg.Wechat.Enabled && cfg.Wechat.AppID != "" && cfg.Wechat.MchID != "" &&
-		cfg.Wechat.PrivateKey != "" && cfg.Wechat.CertSerialNo != ""
+	// 站点自建收款配置优先，未启用时回退平台配置。
+	if tenantID != "" {
+		if cfg, err := s.loadPaymentConfig(ctx, tenantPaymentSettingID(tenantID)); err == nil {
+			out[OrderChannelAlipay] = channelReady(cfg, OrderChannelAlipay)
+			out[OrderChannelWechat] = channelReady(cfg, OrderChannelWechat)
+		}
+	}
+	if cfg, err := s.loadPaymentConfig(ctx, paymentSettingID); err == nil {
+		if !out[OrderChannelAlipay] {
+			out[OrderChannelAlipay] = channelReady(cfg, OrderChannelAlipay)
+		}
+		if !out[OrderChannelWechat] {
+			out[OrderChannelWechat] = channelReady(cfg, OrderChannelWechat)
+		}
+	}
 	return out
 }
 
@@ -140,9 +166,9 @@ func (s *Service) EnsurePayChannel(ctx context.Context, channel string) error {
 		return nil
 	}
 	if channel == OrderChannelAlipay {
-		return core.BadRequest("平台未开启支付宝收款，请选择线下转账或联系平台管理员")
+		return core.BadRequest("当前收款主体未开启支付宝收款，请选择线下转账或联系管理员")
 	}
-	return core.BadRequest("平台未开启微信收款，请选择线下转账或联系平台管理员")
+	return core.BadRequest("当前收款主体未开启微信收款，请选择线下转账或联系管理员")
 }
 
 // ---------- 支付宝 ----------
@@ -170,7 +196,7 @@ func (p onlinePaymentProvider) alipay(ctx context.Context, order *Order, cfg Pay
 		"sign_type":  "RSA2",
 		"timestamp":  time.Now().Format("2006-01-02 15:04:05"),
 		"version":    "1.0",
-		"notify_url": paymentNotifyURL(req.NotifyBaseURL, "alipay"),
+		"notify_url": paymentNotifyURL(req.NotifyBaseURL, "alipay", req.SettingID),
 	}
 	biz := map[string]any{
 		"out_trade_no": order.OrderNo,
@@ -366,7 +392,7 @@ func (p onlinePaymentProvider) wechat(ctx context.Context, order *Order, cfg Pay
 		"mchid":        cfg.MchID,
 		"description":  orderSubject(order),
 		"out_trade_no": order.OrderNo,
-		"notify_url":   paymentNotifyURL(req.NotifyBaseURL, "wechat"),
+		"notify_url":   paymentNotifyURL(req.NotifyBaseURL, "wechat", req.SettingID),
 		"amount": map[string]any{
 			"total":    int(math.Round(order.Amount * 100)),
 			"currency": "CNY",
@@ -597,7 +623,7 @@ func decodePEM(raw, typ string) *pem.Block {
 
 // ---------- 交易记录与到账确认 ----------
 
-func (s *Service) savePaymentTxn(ctx context.Context, order *Order, provider string) {
+func (s *Service) savePaymentTxn(ctx context.Context, order *Order, provider, settingID, configVer, scene string) {
 	now := nowUTC()
 	db := s.db.WithContext(ctx)
 	var txn PaymentTxn
@@ -609,6 +635,9 @@ func (s *Service) savePaymentTxn(ctx context.Context, order *Order, provider str
 	txn.TenantID = order.TenantID
 	txn.Channel = order.Channel
 	txn.Provider = provider
+	txn.SettingID = settingID
+	txn.ConfigVer = configVer
+	txn.Scene = scene
 	txn.Amount = order.Amount
 	txn.UpdatedAt = now
 	_ = db.Save(&txn).Error
@@ -631,6 +660,15 @@ func (s *Service) ConfirmPaidOrder(ctx context.Context, orderNo, tradeNo string)
 		return err
 	}
 	tctx := core.WithTenant(ctx, tc)
+	if txn.Scene == "app_order" {
+		if s.appConfirm == nil {
+			return core.BadRequest("应用订单支付确认未配置")
+		}
+		if err := s.appConfirm(tctx, txn.TenantID, txn.OrderID, txn.OrderNo, tradeNo); err != nil {
+			return err
+		}
+		return s.markTxnPaid(ctx, &txn, tradeNo)
+	}
 	var order Order
 	if err := s.conn(tctx).Where("id = ?", txn.OrderID).First(&order).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -645,7 +683,7 @@ func (s *Service) ConfirmPaidOrder(ctx context.Context, orderNo, tradeNo string)
 	if order.Status != OrderPending {
 		return core.Conflict("订单状态不允许确认")
 	}
-	if err := s.confirmOrder(tctx, &order, nowUTC()); err != nil {
+	if err := s.confirmOrder(tctx, &order, nowUTC(), ""); err != nil {
 		return err
 	}
 	return s.markTxnPaid(ctx, &txn, tradeNo)
@@ -698,7 +736,7 @@ func (s *Service) syncOrderPayment(ctx context.Context, order *Order) {
 	if txn.Status == OrderPaid {
 		return
 	}
-	cfg, err := s.loadPaymentConfig(ctx, paymentSettingID)
+	cfg, err := s.loadPaymentConfig(ctx, txn.SettingID)
 	if err != nil {
 		return
 	}

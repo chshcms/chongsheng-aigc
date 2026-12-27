@@ -83,6 +83,10 @@ func (g *stubAppGateway) PayWithWallet(_ context.Context, _ string, _ float64, _
 	return nil
 }
 
+func (g *stubAppGateway) RefundWallet(_ context.Context, _ string, _ float64, _, _, _ string) error {
+	return nil
+}
+
 func (g *stubAppGateway) CreatePaymentIntent(_ context.Context, _ app.PaymentRequest) (*app.PaymentResult, error) {
 	return g.intent, nil
 }
@@ -199,7 +203,8 @@ func TestTenantAppEntitlementAndPurchase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("free purchase: %v", err)
 	}
-	if !res.Granted || res.Order.Channel != app.PayChannelFree || res.Order.Status != app.OrderStatusPaid {
+	// 免费应用直接开通，不再生成 0 元订单。
+	if !res.Granted || res.Order.ID != "" {
 		t.Fatalf("unexpected free purchase: %+v", res)
 	}
 
@@ -218,8 +223,9 @@ func TestTenantAppEntitlementAndPurchase(t *testing.T) {
 	if err := svc.CancelOrder(platform, pending.Order.ID); err == nil {
 		t.Fatal("canceling canceled order should fail")
 	}
+	// 免费应用不生成 0 元订单：余额、支付宝、微信三笔付费订单。
 	myOrders, err := svc.MyOrders(ctx)
-	if err != nil || len(myOrders) != 4 {
+	if err != nil || len(myOrders) != 3 {
 		t.Fatalf("my orders: %d %v", len(myOrders), err)
 	}
 }

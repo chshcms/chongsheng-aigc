@@ -120,6 +120,8 @@ export interface AppOrderView extends AppOrder {
 export interface AppPaymentResult {
   provider?: string
   payUrl?: string
+  qrCode?: string
+  qrContent?: string
   channel?: string
   remark?: string
   enabled: boolean

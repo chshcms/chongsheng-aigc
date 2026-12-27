@@ -37,6 +37,13 @@ const (
 	TaskCanceling  = "canceling"
 )
 
+// 任务计费状态：生成结果与计费结果分开记录，结算失败交由巡检重试或释放预扣。
+const (
+	BillingPending = "pending"
+	BillingSettled = "settled"
+	BillingFailed  = "failed"
+)
+
 // PlatformTenantID 平台级厂商实例的 tenant_id 占位。
 const PlatformTenantID = "0"
 
@@ -220,7 +227,12 @@ type GenerationTask struct {
 	ErrorMsg          string     `gorm:"column:error_msg;type:text" json:"errorMsg"`
 	Cost              float64    `gorm:"column:cost;not null;default:0" json:"cost"`
 	PriceSnapshotJSON string     `gorm:"column:price_snapshot_json;type:text" json:"-"`
-	RequestID         string     `gorm:"column:request_id;size:64;not null;index" json:"requestId"`
+	// BillingStatus 待结算流程状态：pending 待结算 / settled 已结算 / failed 重试耗尽待对账。
+	BillingStatus   string `gorm:"column:billing_status;size:16;not null;default:''" json:"billingStatus,omitempty"`
+	BillingAttempts int    `gorm:"column:billing_attempts;not null;default:0" json:"-"`
+	BillingError    string `gorm:"column:billing_error;type:text" json:"-"`
+	BillingJSON     string `gorm:"column:billing_json;type:text" json:"-"`
+	RequestID       string `gorm:"column:request_id;size:64;not null;index" json:"requestId"`
 	ExpiresAt         *time.Time `gorm:"column:expires_at" json:"expiresAt"`
 	CreatedAt         time.Time  `gorm:"column:created_at;not null" json:"createdAt"`
 	UpdatedAt         time.Time  `gorm:"column:updated_at;not null" json:"updatedAt"`

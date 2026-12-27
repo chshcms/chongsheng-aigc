@@ -83,11 +83,22 @@ func runMigrate(args []string) {
 		fail(err)
 	}
 	defer container.Close()
-	count, err := database.Migrate(context.Background(), container.DB, container.Registry.Modules(), true)
+	ctx := context.Background()
+	count, err := database.Migrate(ctx, container.DB, container.Registry.Modules(), true)
 	if err != nil {
 		fail(err)
 	}
 	fmt.Printf("migrations applied: %d\n", count)
+	tenantResults, err := bootstrap.MigrateTenantDatabases(ctx, container, true)
+	if err != nil {
+		fail(err)
+	}
+	totalTenant := 0
+	for _, r := range tenantResults {
+		fmt.Printf("tenant %s (%s) migrations applied: %d\n", r.TenantCode, r.Mode, r.Applied)
+		totalTenant += r.Applied
+	}
+	fmt.Printf("tenant migrations applied: %d\n", totalTenant)
 }
 
 func runSeed(args []string) {

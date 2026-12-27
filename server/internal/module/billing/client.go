@@ -934,6 +934,7 @@ func (s *Service) ClientPaymentIntent(ctx context.Context, userType, userID, ord
 		}, nil
 	}
 	// 复用平台 / 租户订单的在线支付适配器，交易记录仍按订单号归属当前租户。
+	// C 端订单优先使用站点独立收款配置，未启用时回退平台代收。
 	pseudo := &Order{
 		TenantBase: order.TenantBase,
 		ID:         order.ID,
@@ -945,8 +946,19 @@ func (s *Service) ClientPaymentIntent(ctx context.Context, userType, userID, ord
 		Channel:    order.Channel,
 		Remark:     order.Remark,
 	}
+	tenantID := order.TenantID
+	if tc := core.TenantFrom(ctx); tc != nil {
+		tenantID = tc.ID
+	}
+	// 部分 C 端订单（如旧数据）可能未写入 TenantBase，回退到当前租户上下文。
+	pseudo.TenantBase.TenantID = tenantID
+	settingID, version, err := s.resolvePaymentSetting(ctx, tenantID, order.Channel)
+	if err != nil {
+		return nil, err
+	}
 	return s.payment.Create(ctx, PaymentRequest{
 		Order: pseudo, NotifyBaseURL: opts.NotifyBaseURL, ClientIP: opts.ClientIP, ClientType: opts.ClientType,
+		SettingID: settingID, ConfigVer: version, Scene: "client_order",
 	})
 }
 

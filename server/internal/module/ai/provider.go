@@ -67,6 +67,8 @@ type ChatChunk struct {
 	Reasoning    string
 	Usage        *Usage
 	FinishReason string
+	Done         bool  // 上游明确结束（[DONE] 或已收到 finish_reason 后正常关闭）
+	Err          error // 上游错误帧、读取失败或异常中断
 }
 
 // ChatRequest 对话请求。
@@ -807,8 +809,17 @@ func (p *openAICompat) Chat(ctx context.Context, req ChatRequest) (<-chan ChatCh
 	go func() {
 		defer close(ch)
 		defer resp.Body.Close()
+		send := func(c ChatChunk) bool {
+			select {
+			case ch <- c:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		sawFinish := false
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
 			if line == "" || strings.HasPrefix(line, ":") {
@@ -819,6 +830,23 @@ func (p *openAICompat) Chat(ctx context.Context, req ChatRequest) (<-chan ChatCh
 			}
 			payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 			if payload == "[DONE]" {
+				send(ChatChunk{Done: true})
+				return
+			}
+			var errFrame struct {
+				Error json.RawMessage `json:"error"`
+			}
+			if json.Unmarshal([]byte(payload), &errFrame) == nil && len(errFrame.Error) > 0 && string(errFrame.Error) != "null" {
+				message := strings.Trim(string(errFrame.Error), "\"")
+				var detail struct {
+					Message string `json:"message"`
+					Code    any    `json:"code"`
+					Type    string `json:"type"`
+				}
+				if json.Unmarshal(errFrame.Error, &detail) == nil && detail.Message != "" {
+					message = detail.Message
+				}
+				send(ChatChunk{Err: fmt.Errorf("上游流错误: %s", message)})
 				return
 			}
 			var chunk struct {
@@ -843,6 +871,9 @@ func (p *openAICompat) Chat(ctx context.Context, req ChatRequest) (<-chan ChatCh
 				out.Delta = chunk.Choices[0].Delta.Content
 				out.Reasoning = chunk.Choices[0].Delta.ReasoningContent
 				out.FinishReason = chunk.Choices[0].FinishReason
+				if out.FinishReason != "" {
+					sawFinish = true
+				}
 			}
 			if chunk.Usage != nil {
 				out.Usage = &Usage{
@@ -854,15 +885,24 @@ func (p *openAICompat) Chat(ctx context.Context, req ChatRequest) (<-chan ChatCh
 			if out.Delta == "" && out.Reasoning == "" && out.Usage == nil && out.FinishReason == "" {
 				continue
 			}
-			select {
-			case ch <- out:
-			case <-ctx.Done():
+			if !send(out) {
 				return
 			}
 		}
-		if err := scanner.Err(); err != nil && ctx.Err() == nil {
-			slog.WarnContext(ctx, "openai compat stream ended", "error", err)
+		if ctx.Err() != nil {
+			return
 		}
+		if err := scanner.Err(); err != nil {
+			slog.WarnContext(ctx, "openai compat stream read failed", "error", err)
+			send(ChatChunk{Err: fmt.Errorf("读取上游流失败: %w", err)})
+			return
+		}
+		if sawFinish {
+			// 部分兼容服务商在 finish_reason 后直接关闭连接，不发送 [DONE]。
+			send(ChatChunk{Done: true})
+			return
+		}
+		send(ChatChunk{Err: fmt.Errorf("上游流未正常结束")})
 	}()
 	return ch, nil
 }
@@ -1413,6 +1453,7 @@ func (m mockProvider) Chat(ctx context.Context, req ChatRequest) (<-chan ChatChu
 		select {
 		case ch <- ChatChunk{
 			FinishReason: "stop",
+			Done:         true,
 			Usage: &Usage{
 				PromptTokens:     estimateTokens(last),
 				CompletionTokens: estimateTokens(reply),

@@ -36,8 +36,10 @@ const (
 )
 
 // TenantLoader 按 ID 解析站点数据库上下文（由 bootstrap 注入 tenant 服务）。
+// ForEachTenantDB 遍历所有站点数据源，供巡检覆盖独立 schema / 独立库租户。
 type TenantLoader interface {
 	PlatformContext(ctx context.Context, id string) (*core.TenantContext, error)
+	ForEachTenantDB(ctx context.Context, fn func(tc *core.TenantContext, db *gorm.DB) error) error
 }
 
 // Service AI 网关领域服务。
@@ -1299,6 +1301,8 @@ type ChatSession struct {
 	UserMessage Message
 	Citations   []Citation
 	Chunks      <-chan ChatChunk
+	EstimateIn  int
+	EstimateOut int
 	capture     *upstreamCapture
 }
 
@@ -1443,8 +1447,9 @@ func (s *Service) PrepareChat(ctx context.Context, in ChatInput) (*ChatSession, 
 	if err != nil {
 		return nil, core.AIUnavailable(err.Error())
 	}
+	estIn, estOut := 0, 0
 	if s.meter != nil {
-		estIn, estOut := estimateChatTokens(messages, in.MaxTokens)
+		estIn, estOut = estimateChatTokens(messages, in.MaxTokens)
 		if err := s.meter.Authorize(ctx, MeterInput{
 			RequestID: in.RequestID, Capability: CapChat, Scene: scene,
 			Provider: rp.ProviderKey, Model: rp.Model,
@@ -1454,9 +1459,14 @@ func (s *Service) PrepareChat(ctx context.Context, in ChatInput) (*ChatSession, 
 		}); err != nil {
 			return nil, err
 		}
-		defer s.releaseHold(ctx, in.RequestID)
 	}
 
+	// 预扣转交给会话结束逻辑（CompleteChat 结算 / FailChat 释放），准备阶段失败立即释放。
+	failRelease := func() {
+		if s.meter != nil {
+			s.releaseHold(ctx, in.RequestID)
+		}
+	}
 	conv.Model = rp.Model
 	if conv.Title == "" {
 		conv.Title = truncateRunes(lastUser, 30)
@@ -1467,6 +1477,7 @@ func (s *Service) PrepareChat(ctx context.Context, in ChatInput) (*ChatSession, 
 		conv.CreatedAt = now
 	}
 	if err := s.conn(ctx).Save(&conv).Error; err != nil {
+		failRelease()
 		return nil, core.Internal(err)
 	}
 
@@ -1479,6 +1490,7 @@ func (s *Service) PrepareChat(ctx context.Context, in ChatInput) (*ChatSession, 
 		CreatedAt:      now,
 	}
 	if err := s.conn(ctx).Create(&userMsg).Error; err != nil {
+		failRelease()
 		return nil, core.Internal(err)
 	}
 
@@ -1489,6 +1501,7 @@ func (s *Service) PrepareChat(ctx context.Context, in ChatInput) (*ChatSession, 
 		MaxTokens:   in.MaxTokens,
 	})
 	if err != nil {
+		failRelease()
 		return nil, core.AIUnavailable(err.Error())
 	}
 
@@ -1510,18 +1523,41 @@ func (s *Service) PrepareChat(ctx context.Context, in ChatInput) (*ChatSession, 
 		UserMessage: userMsg,
 		Citations:   citations,
 		Chunks:      chunks,
+		EstimateIn:  estIn,
+		EstimateOut: estOut,
 		capture:     capture,
 	}, nil
 }
 
 // CompleteChat 保存助手消息与用量（调用方应使用脱离断连的上下文）。
 func (s *Service) CompleteChat(ctx context.Context, sess *ChatSession, auth *core.AuthContext, content, reasoning string, usage *Usage) error {
+	return s.completeChat(ctx, sess, auth, content, reasoning, usage, "success", "")
+}
+
+// CompleteChatInterrupted 保存被上游错误中断的部分输出，并按已确认/估算用量结算费用。
+func (s *Service) CompleteChatInterrupted(ctx context.Context, sess *ChatSession, auth *core.AuthContext, content, reasoning string, usage *Usage, reason string) error {
+	return s.completeChat(ctx, sess, auth, content, reasoning, usage, "interrupted", reason)
+}
+
+func (s *Service) completeChat(ctx context.Context, sess *ChatSession, auth *core.AuthContext, content, reasoning string, usage *Usage, status, reason string) error {
 	ctx = withUpstreamCaptureValue(ctx, sess.capture)
 	latency := int(time.Since(sess.StartedAt).Milliseconds())
 	in, out := 0, 0
 	if usage != nil {
 		in = usage.PromptTokens
 		out = usage.CompletionTokens
+	}
+	if in == 0 && out == 0 {
+		// 上游错误中断时可能拿不到 usage，按已估算/已输出的内容作为确认用量计费。
+		in = sess.EstimateIn
+		if usage != nil && usage.PromptTokens > 0 {
+			in = usage.PromptTokens
+		}
+		if usage != nil && usage.CompletionTokens > 0 {
+			out = usage.CompletionTokens
+		} else if n := utf8.RuneCountInString(content) + utf8.RuneCountInString(reasoning); n > 0 {
+			out = n
+		}
 	}
 	msg := Message{
 		ID:             sess.AssistantID,
@@ -1532,7 +1568,7 @@ func (s *Service) CompleteChat(ctx context.Context, sess *ChatSession, auth *cor
 		TokensIn:       in,
 		TokensOut:      out,
 		LatencyMs:      latency,
-		Status:         "success",
+		Status:         status,
 		CreatedAt:      nowUTC(),
 	}
 	if len(sess.Citations) > 0 {
@@ -1556,9 +1592,11 @@ func (s *Service) CompleteChat(ctx context.Context, sess *ChatSession, auth *cor
 		TokensOut:   out,
 		LatencyMs:   latency,
 		RequestID:   sess.RequestID,
+		Status:      status,
+		ErrorMsg:    truncateRunes(reason, 500),
 		RequestJSON: sess.RequestJSON,
 		ResponseJSON: logPayload(map[string]any{
-			"content": content, "reasoning": reasoning,
+			"content": content, "reasoning": reasoning, "interrupted": status != "success", "error": reason,
 		}),
 	}
 	if s.meter != nil {
@@ -1567,7 +1605,10 @@ func (s *Service) CompleteChat(ctx context.Context, sess *ChatSession, auth *cor
 			Provider: sess.ProviderKey, Model: sess.Model,
 			UserType: row.UserType, UserID: row.UserID,
 			Quantity: row.Quantity, Unit: row.Unit, TokensIn: in, TokensOut: out,
-		}); err == nil && res != nil {
+		}); err != nil {
+			// 结算失败时释放预扣，避免额度长期被占用；用量日志仍保留待人工核对。
+			s.releaseHold(ctx, sess.RequestID)
+		} else if res != nil {
 			row.PriceItemID = res.PriceItemID
 			row.PriceBookVer = res.PriceVersion
 			row.UnitPriceCost = res.UnitCost
@@ -1608,6 +1649,7 @@ func (s *Service) FailChat(ctx context.Context, sess *ChatSession, auth *core.Au
 		ErrorMsg:     truncateRunes(reason, 500),
 		ResponseJSON: logPayload(map[string]any{"error": reason}),
 	})
+	s.releaseHold(ctx, sess.RequestID)
 }
 
 func userTypeOf(auth *core.AuthContext) string {
@@ -1812,7 +1854,7 @@ func (s *Service) CreateVideoTask(ctx context.Context, in CreateVideoInput) (*Ta
 		requestID = core.NewID()
 	}
 	var existing GenerationTask
-	err := s.conn(ctx).Where("request_id = ?", requestID).First(&existing).Error
+	err := s.conn(ctx).Where("request_id = ? AND capability = ?", requestID, CapVideo).First(&existing).Error
 	if err == nil {
 		view, err := s.taskView(ctx, existing)
 		return view, false, err
@@ -1828,6 +1870,7 @@ func (s *Service) CreateVideoTask(ctx context.Context, in CreateVideoInput) (*Ta
 	// 参考素材先落盘，避免大体积 data URL 进入任务参数与轮询响应。
 	refImages, refVideos, refAudios, err := stageVideoRefs(taskID, in.RefImages, in.RefVideos, in.RefAudios)
 	if err != nil {
+		cleanupTaskStagedRefs(taskID)
 		return nil, false, core.BadRequest("参考素材处理失败: " + err.Error())
 	}
 	params, _ := json.Marshal(map[string]any{
@@ -1846,6 +1889,7 @@ func (s *Service) CreateVideoTask(ctx context.Context, in CreateVideoInput) (*Ta
 			UserType: userType, UserID: in.UserID,
 			Quantity: float64(in.Duration), Unit: "秒",
 		}); err != nil {
+			cleanupTaskStagedRefs(taskID)
 			return nil, false, err
 		}
 	}
@@ -1866,6 +1910,10 @@ func (s *Service) CreateVideoTask(ctx context.Context, in CreateVideoInput) (*Ta
 		UpdatedAt:   nowUTC(),
 	}
 	if err := s.conn(ctx).Create(&task).Error; err != nil {
+		cleanupTaskStagedRefs(taskID)
+		if view, ok := s.existingTaskForRequest(ctx, requestID, CapVideo); ok {
+			return view, false, nil
+		}
 		s.releaseHold(ctx, requestID)
 		return nil, false, core.Internal(err)
 	}
@@ -1953,7 +2001,7 @@ func (s *Service) loadStagedRefs(ctx context.Context, paths []string) ([]string,
 		}
 		data, err := os.ReadFile(p)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("参考素材缺失: %s", p)
 		}
 		out = append(out, "data:"+refMimeByPath(p)+";base64,"+base64.StdEncoding.EncodeToString(data))
 	}
@@ -2034,17 +2082,144 @@ func refMimeByPath(path string) string {
 	return "image/png"
 }
 
-// cleanupStagedRefs 删除落盘的参考素材文件。
-func cleanupStagedRefs(groups ...[]string) {
-	for _, group := range groups {
-		for _, p := range group {
-			if !strings.HasPrefix(p, refStageDir+string(filepath.Separator)) {
-				continue
-			}
-			_ = os.RemoveAll(filepath.Dir(p))
-			break
+// cleanupTaskStagedRefs 删除任务落盘的参考素材目录。
+// 仅在任务终态（成功 / 最终失败 / 取消）或创建任务失败时调用，重试中的任务保留素材供后续执行读取。
+func cleanupTaskStagedRefs(taskID string) {
+	if strings.TrimSpace(taskID) == "" {
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(refStageDir, taskID))
+}
+
+// existingTaskForRequest 按租户内请求号返回已存在的同能力任务，用于并发提交的唯一冲突处理。
+func (s *Service) existingTaskForRequest(ctx context.Context, requestID, capability string) (*TaskView, bool) {
+	var existing GenerationTask
+	if err := s.conn(ctx).Where("request_id = ? AND capability = ?", requestID, capability).First(&existing).Error; err != nil {
+		return nil, false
+	}
+	view, err := s.taskView(ctx, existing)
+	if err != nil {
+		return nil, false
+	}
+	return view, true
+}
+
+// discardAssets 取消胜出或状态写入失败时回收已生成素材：删除资产记录并尽力清理对象存储文件。
+func (s *Service) discardAssets(ctx context.Context, assets []Asset) {
+	if len(assets) == 0 {
+		return
+	}
+	db := s.conn(ctx)
+	for _, asset := range assets {
+		_ = db.Unscoped().Where("id = ?", asset.ID).Delete(&Asset{}).Error
+		if s.st == nil {
+			continue
+		}
+		if objectPath, ok := mediaObjectPath(asset.URL); ok {
+			_ = s.st.Delete(ctx, objectPath)
 		}
 	}
+}
+
+// taskBilling 任务待结算快照：与生成结果分开落库，结算失败由巡检重试或释放预扣。
+type taskBilling struct {
+	Meter MeterInput `json:"meter"`
+	Row   UsageLog   `json:"row"`
+}
+
+const (
+	// taskBillingRetryAfter 巡检发现待结算任务的等待时间，避免与执行进程即时结算撞车。
+	taskBillingRetryAfter = time.Minute
+	// taskBillingMaxAttempts 结算重试上限，达到后标记失败并释放预扣，留待人工对账。
+	taskBillingMaxAttempts = 5
+)
+
+// settleTaskBilling 对任务执行已成功的待结算记录执行结算。
+// 结算成功写价格快照并转已结算；失败保留待结算由巡检重试；超过上限标记失败并释放预扣。
+func (s *Service) settleTaskBilling(ctx context.Context, taskID string) {
+	var task GenerationTask
+	if err := s.conn(ctx).Where("id = ? AND status = ? AND billing_status = ?", taskID, TaskSucceeded, BillingPending).First(&task).Error; err != nil {
+		return
+	}
+	var pending taskBilling
+	if err := json.Unmarshal([]byte(task.BillingJSON), &pending); err != nil {
+		s.markBillingFailed(ctx, task, pending, "结算数据损坏: "+err.Error())
+		return
+	}
+	row := pending.Row
+	if s.meter != nil {
+		res, err := s.meter.Settle(ctx, pending.Meter)
+		if err != nil {
+			s.markBillingRetry(ctx, task, pending, err)
+			return
+		}
+		if res != nil {
+			row.PriceItemID = res.PriceItemID
+			row.PriceBookVer = res.PriceVersion
+			row.UnitPriceCost = res.UnitCost
+			row.UnitPriceIn = res.UnitInbound
+			row.UnitPriceRetail = res.UnitRetail
+			row.CostAmount = res.CostAmount
+			row.InboundAmount = res.InboundAmount
+			row.RetailAmount = res.RetailAmount
+		}
+	}
+	upd := s.conn(ctx).Model(&GenerationTask{}).
+		Where("id = ? AND billing_status = ?", taskID, BillingPending).
+		Updates(map[string]any{"billing_status": BillingSettled, "billing_error": "", "updated_at": nowUTC()})
+	if upd.Error != nil || upd.RowsAffected == 0 {
+		return
+	}
+	s.recordTaskUsageOnce(ctx, row)
+}
+
+func (s *Service) markBillingRetry(ctx context.Context, task GenerationTask, pending taskBilling, cause error) {
+	attempts := task.BillingAttempts + 1
+	if attempts >= taskBillingMaxAttempts {
+		s.markBillingFailed(ctx, task, pending, truncateRunes("结算失败: "+cause.Error(), 500))
+		return
+	}
+	_ = s.conn(ctx).Model(&GenerationTask{}).
+		Where("id = ? AND billing_status = ?", task.ID, BillingPending).
+		Updates(map[string]any{
+			"billing_attempts": attempts,
+			"billing_error":    truncateRunes("结算失败: "+cause.Error(), 500),
+			"updated_at":       nowUTC(),
+		}).Error
+}
+
+func (s *Service) markBillingFailed(ctx context.Context, task GenerationTask, pending taskBilling, errMsg string) {
+	attempts := task.BillingAttempts + 1
+	upd := s.conn(ctx).Model(&GenerationTask{}).
+		Where("id = ? AND billing_status = ?", task.ID, BillingPending).
+		Updates(map[string]any{
+			"billing_status":   BillingFailed,
+			"billing_attempts": attempts,
+			"billing_error":    errMsg,
+			"updated_at":       nowUTC(),
+		})
+	if upd.Error != nil || upd.RowsAffected == 0 {
+		return
+	}
+	// 重试耗尽：释放预扣避免额度长期被占用，并记录失败用量日志待人工对账。
+	s.releaseHold(ctx, task.RequestID)
+	row := pending.Row
+	row.Status = "failed"
+	row.ErrorMsg = errMsg
+	s.recordTaskUsageOnce(ctx, row)
+}
+
+// recordTaskUsageOnce 按请求号与能力写入一条用量日志，避免重试重复记账。
+func (s *Service) recordTaskUsageOnce(ctx context.Context, row UsageLog) {
+	if row.RequestID != "" {
+		var count int64
+		if err := s.conn(ctx).Model(&UsageLog{}).
+			Where("request_id = ? AND capability = ?", row.RequestID, row.Capability).
+			Count(&count).Error; err == nil && count > 0 {
+			return
+		}
+	}
+	_ = s.recordUsage(ctx, row)
 }
 
 // sumSeconds 汇总参考素材时长（秒），忽略无效值。
@@ -2141,12 +2316,21 @@ func (s *Service) executeVideo(ctx context.Context, taskID string) {
 		return
 	}
 	if resume {
-		// 恢复执行：沿用上游任务 ID 继续查询，不重复提交。
-		_ = s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", taskID).
-			Updates(map[string]any{"progress": 30, "updated_at": nowUTC()}).Error
-	} else if err := s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", taskID).
-		Updates(map[string]any{"status": TaskRunning, "progress": 20, "updated_at": nowUTC()}).Error; err != nil {
-		return
+		// 恢复执行：沿用上游任务 ID 继续查询，不重复提交；仅当任务仍处于运行中才继续处理。
+		res := s.conn(ctx).Model(&GenerationTask{}).
+			Where("id = ? AND status = ?", taskID, TaskRunning).
+			Updates(map[string]any{"progress": 30, "updated_at": nowUTC()})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return
+		}
+	} else {
+		// 条件认领：仅排队任务可被本次执行接管，避免与取消或重复投递竞争。
+		res := s.conn(ctx).Model(&GenerationTask{}).
+			Where("id = ? AND status = ?", taskID, TaskQueued).
+			Updates(map[string]any{"status": TaskRunning, "progress": 20, "updated_at": nowUTC()})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return
+		}
 	}
 	var params struct {
 		Prompt            string    `json:"prompt"`
@@ -2178,7 +2362,6 @@ func (s *Service) executeVideo(ctx context.Context, taskID string) {
 		s.failTask(ctx, taskID, core.CodeBadRequest, err.Error())
 		return
 	}
-	defer cleanupStagedRefs(params.RefImages, params.RefVideos, params.RefAudios)
 
 	started := time.Now()
 	rp, err := s.resolve(ctx, CapVideo, task.Provider, task.Model)
@@ -2289,14 +2472,6 @@ func (s *Service) executeVideo(ctx context.Context, taskID string) {
 		"provider": rp.ProviderKey,
 		"model":    rp.Model,
 	})
-	if err := s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", taskID).Updates(map[string]any{
-		"status": TaskSucceeded, "progress": 100, "result_json": string(resultJSON),
-		"provider": rp.ProviderKey, "model": rp.Model, "updated_at": nowUTC(),
-	}).Error; err != nil {
-		return
-	}
-	s.sendWebhook(ctx, &task, TaskSucceeded, "")
-
 	row := UsageLog{
 		Capability:    CapVideo,
 		Scene:         task.Scene,
@@ -2314,25 +2489,35 @@ func (s *Service) executeVideo(ctx context.Context, taskID string) {
 		}),
 		ResponseJSON: truncateRunes(string(resultJSON), logPayloadLimit),
 	}
-	if s.meter != nil {
-		if res, err := s.meter.Settle(ctx, MeterInput{
+	pending := taskBilling{
+		Meter: MeterInput{
 			RequestID: task.RequestID, Capability: CapVideo, Scene: task.Scene,
 			Provider: rp.ProviderKey, Model: rp.Model, Variant: VideoVariant(params.Size),
 			UserType: task.UserType, UserID: task.UserID,
 			Quantity: row.Quantity, Unit: row.Unit,
 			InputImages: len(refImages), InputVideoSeconds: sumSeconds(params.RefVideoDurations), InputAudioSeconds: sumSeconds(params.RefAudioDurations),
-		}); err == nil && res != nil {
-			row.PriceItemID = res.PriceItemID
-			row.PriceBookVer = res.PriceVersion
-			row.UnitPriceCost = res.UnitCost
-			row.UnitPriceIn = res.UnitInbound
-			row.UnitPriceRetail = res.UnitRetail
-			row.CostAmount = res.CostAmount
-			row.InboundAmount = res.InboundAmount
-			row.RetailAmount = res.RetailAmount
-		}
+		},
+		Row: row,
 	}
-	_ = s.recordUsage(ctx, row)
+	billingRaw, _ := json.Marshal(pending)
+	res := s.conn(ctx).Model(&GenerationTask{}).
+		Where("id = ? AND status IN ?", taskID, []string{TaskRunning, TaskProcessing}).
+		Updates(map[string]any{
+			"status": TaskSucceeded, "progress": 100, "result_json": string(resultJSON),
+			"provider": rp.ProviderKey, "model": rp.Model,
+			"billing_status": BillingPending, "billing_json": string(billingRaw), "updated_at": nowUTC(),
+		})
+	if res.Error != nil || res.RowsAffected == 0 {
+		// 取消已胜出或状态写入失败：停止交付、通知与结算，回收已生成素材。
+		s.discardAssets(ctx, []Asset{asset})
+		if res.Error == nil {
+			cleanupTaskStagedRefs(taskID)
+		}
+		return
+	}
+	cleanupTaskStagedRefs(taskID)
+	s.settleTaskBilling(ctx, taskID)
+	s.sendWebhook(ctx, &task, TaskSucceeded, "")
 }
 
 // CreateDigitalHumanInput 创建数字人任务入参。
@@ -2391,7 +2576,7 @@ func (s *Service) createDigitalHumanTask(ctx context.Context, in CreateDigitalHu
 		requestID = core.NewID()
 	}
 	var existing GenerationTask
-	err := s.conn(ctx).Where("request_id = ?", requestID).First(&existing).Error
+	err := s.conn(ctx).Where("request_id = ? AND capability = ?", requestID, capability).First(&existing).Error
 	if err == nil {
 		view, err := s.taskView(ctx, existing)
 		return view, false, err
@@ -2407,6 +2592,7 @@ func (s *Service) createDigitalHumanTask(ctx context.Context, in CreateDigitalHu
 	// 大体积 data URL 先落盘，任务参数只保存文件路径。
 	images, _, audios, err := stageVideoRefs(taskID, []string{image}, nil, []string{audio})
 	if err != nil {
+		cleanupTaskStagedRefs(taskID)
 		return nil, false, core.BadRequest("形象图片或音频处理失败: " + err.Error())
 	}
 	imagePath, audioPath := "", ""
@@ -2441,6 +2627,7 @@ func (s *Service) createDigitalHumanTask(ctx context.Context, in CreateDigitalHu
 			UserType: userType, UserID: in.UserID,
 			Quantity: duration, Unit: "秒",
 		}); err != nil {
+			cleanupTaskStagedRefs(taskID)
 			return nil, false, err
 		}
 	}
@@ -2461,6 +2648,10 @@ func (s *Service) createDigitalHumanTask(ctx context.Context, in CreateDigitalHu
 		UpdatedAt:   nowUTC(),
 	}
 	if err := s.conn(ctx).Create(&task).Error; err != nil {
+		cleanupTaskStagedRefs(taskID)
+		if view, ok := s.existingTaskForRequest(ctx, requestID, capability); ok {
+			return view, false, nil
+		}
 		s.releaseHold(ctx, requestID)
 		return nil, false, core.Internal(err)
 	}
@@ -2496,12 +2687,21 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 		return
 	}
 	if resume {
-		// 恢复执行：沿用上游任务 ID 继续查询，不重复提交。
-		_ = s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", taskID).
-			Updates(map[string]any{"progress": 30, "updated_at": nowUTC()}).Error
-	} else if err := s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", taskID).
-		Updates(map[string]any{"status": TaskRunning, "progress": 20, "updated_at": nowUTC()}).Error; err != nil {
-		return
+		// 恢复执行：沿用上游任务 ID 继续查询，不重复提交；仅当任务仍处于运行中才继续处理。
+		res := s.conn(ctx).Model(&GenerationTask{}).
+			Where("id = ? AND status = ?", taskID, TaskRunning).
+			Updates(map[string]any{"progress": 30, "updated_at": nowUTC()})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return
+		}
+	} else {
+		// 条件认领：仅排队任务可被本次执行接管，避免与取消或重复投递竞争。
+		res := s.conn(ctx).Model(&GenerationTask{}).
+			Where("id = ? AND status = ?", taskID, TaskQueued).
+			Updates(map[string]any{"status": TaskRunning, "progress": 20, "updated_at": nowUTC()})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return
+		}
 	}
 	var params struct {
 		Prompt   string  `json:"prompt"`
@@ -2517,7 +2717,6 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 	audioSeconds := params.Duration
 	// 恢复执行时无需重新准备素材（尤其避免重复做文本驱动语音合成），直接查询上游结果。
 	if !resume {
-		defer cleanupStagedRefs([]string{params.Image}, []string{params.Audio})
 		images, err := s.loadStagedRefs(ctx, []string{params.Image})
 		if err != nil {
 			s.failTask(ctx, taskID, core.CodeBadRequest, err.Error())
@@ -2696,14 +2895,6 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 		"provider": rp.ProviderKey,
 		"model":    rp.Model,
 	})
-	if err := s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", taskID).Updates(map[string]any{
-		"status": TaskSucceeded, "progress": 100, "result_json": string(resultJSON),
-		"provider": rp.ProviderKey, "model": rp.Model, "updated_at": nowUTC(),
-	}).Error; err != nil {
-		return
-	}
-	s.sendWebhook(ctx, &task, TaskSucceeded, "")
-
 	row := UsageLog{
 		Capability:    capability,
 		Scene:         task.Scene,
@@ -2721,25 +2912,35 @@ func (s *Service) executeDigitalHuman(ctx context.Context, taskID string) {
 		}),
 		ResponseJSON: truncateRunes(string(resultJSON), logPayloadLimit),
 	}
-	if s.meter != nil {
-		if res, err := s.meter.Settle(ctx, MeterInput{
+	pending := taskBilling{
+		Meter: MeterInput{
 			RequestID: task.RequestID, Capability: capability, Scene: task.Scene,
 			Provider: rp.ProviderKey, Model: rp.Model, Variant: DigitalHumanVariant(params.Mode),
 			Params:   map[string]string{"mode": DigitalHumanVariant(params.Mode)},
 			UserType: task.UserType, UserID: task.UserID,
 			Quantity: duration, Unit: "秒", InputImages: 1,
-		}); err == nil && res != nil {
-			row.PriceItemID = res.PriceItemID
-			row.PriceBookVer = res.PriceVersion
-			row.UnitPriceCost = res.UnitCost
-			row.UnitPriceIn = res.UnitInbound
-			row.UnitPriceRetail = res.UnitRetail
-			row.CostAmount = res.CostAmount
-			row.InboundAmount = res.InboundAmount
-			row.RetailAmount = res.RetailAmount
-		}
+		},
+		Row: row,
 	}
-	_ = s.recordUsage(ctx, row)
+	billingRaw, _ := json.Marshal(pending)
+	res := s.conn(ctx).Model(&GenerationTask{}).
+		Where("id = ? AND status IN ?", taskID, []string{TaskRunning, TaskProcessing}).
+		Updates(map[string]any{
+			"status": TaskSucceeded, "progress": 100, "result_json": string(resultJSON),
+			"provider": rp.ProviderKey, "model": rp.Model,
+			"billing_status": BillingPending, "billing_json": string(billingRaw), "updated_at": nowUTC(),
+		})
+	if res.Error != nil || res.RowsAffected == 0 {
+		// 取消已胜出或状态写入失败：停止交付、通知与结算，回收已生成素材。
+		s.discardAssets(ctx, []Asset{asset})
+		if res.Error == nil {
+			cleanupTaskStagedRefs(taskID)
+		}
+		return
+	}
+	cleanupTaskStagedRefs(taskID)
+	s.settleTaskBilling(ctx, taskID)
+	s.sendWebhook(ctx, &task, TaskSucceeded, "")
 }
 
 // digitalHumanVariantSafe 返回价目规格，空值时回退 standard。
@@ -2856,7 +3057,7 @@ func (s *Service) CreateImageTask(ctx context.Context, in CreateImageInput) (*Ta
 		requestID = core.NewID()
 	}
 	var existing GenerationTask
-	err := s.conn(ctx).Where("request_id = ?", requestID).First(&existing).Error
+	err := s.conn(ctx).Where("request_id = ? AND capability = ?", requestID, CapImage).First(&existing).Error
 	if err == nil {
 		view, err := s.taskView(ctx, existing)
 		return view, false, err
@@ -2898,6 +3099,7 @@ func (s *Service) CreateImageTask(ctx context.Context, in CreateImageInput) (*Ta
 	// 参考图先落盘，避免大体积 data URL 进入任务参数与轮询响应。
 	stagedRefs, _, _, err := stageVideoRefs(taskID, refs, nil, nil)
 	if err != nil {
+		cleanupTaskStagedRefs(taskID)
 		return nil, false, core.BadRequest("参考图处理失败: " + err.Error())
 	}
 	paramMap := map[string]any{"prompt": prompt, "size": in.Size, "n": in.N}
@@ -2919,6 +3121,7 @@ func (s *Service) CreateImageTask(ctx context.Context, in CreateImageInput) (*Ta
 			UserType: userType, UserID: in.UserID,
 			Quantity: float64(in.N), Unit: "张",
 		}); err != nil {
+			cleanupTaskStagedRefs(taskID)
 			return nil, false, err
 		}
 	}
@@ -2939,6 +3142,10 @@ func (s *Service) CreateImageTask(ctx context.Context, in CreateImageInput) (*Ta
 		UpdatedAt:   nowUTC(),
 	}
 	if err := s.conn(ctx).Create(&task).Error; err != nil {
+		cleanupTaskStagedRefs(taskID)
+		if view, ok := s.existingTaskForRequest(ctx, requestID, CapImage); ok {
+			return view, false, nil
+		}
 		s.releaseHold(ctx, requestID)
 		return nil, false, core.Internal(err)
 	}
@@ -2973,8 +3180,19 @@ func (s *Service) executeImage(ctx context.Context, taskID string) {
 		return
 	}
 	if !resume {
-		if err := s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", taskID).
-			Updates(map[string]any{"status": TaskRunning, "progress": 10, "updated_at": nowUTC()}).Error; err != nil {
+		// 条件认领：仅排队任务可被本次执行接管，避免与取消或重复投递竞争。
+		res := s.conn(ctx).Model(&GenerationTask{}).
+			Where("id = ? AND status = ?", taskID, TaskQueued).
+			Updates(map[string]any{"status": TaskRunning, "progress": 10, "updated_at": nowUTC()})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return
+		}
+	} else {
+		// 恢复轮询前确认任务仍处于运行中，已取消/已完成的任务不再继续。
+		res := s.conn(ctx).Model(&GenerationTask{}).
+			Where("id = ? AND status = ?", taskID, TaskRunning).
+			Updates(map[string]any{"updated_at": nowUTC()})
+		if res.Error != nil || res.RowsAffected == 0 {
 			return
 		}
 	}
@@ -3015,8 +3233,6 @@ func (s *Service) executeImage(ctx context.Context, taskID string) {
 			}
 		}
 	}
-	defer cleanupStagedRefs(params.RefImages)
-
 	started := time.Now()
 	rp, err := s.resolve(ctx, CapImage, task.Provider, task.Model)
 	if err != nil {
@@ -3108,6 +3324,7 @@ func (s *Service) executeImage(ctx context.Context, taskID string) {
 	for _, out := range result.Outputs {
 		asset, err := s.saveImageAsset(ctx, task, out, rp.ProviderKey, rp.Model)
 		if err != nil {
+			s.discardAssets(ctx, assets)
 			s.failTask(ctx, taskID, core.CodeInternal, err.Error())
 			return
 		}
@@ -3128,13 +3345,7 @@ func (s *Service) executeImage(ctx context.Context, taskID string) {
 		"provider":      rp.ProviderKey,
 		"model":         rp.Model,
 	})
-	if err := s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", taskID).Updates(map[string]any{
-		"status": TaskSucceeded, "progress": 100, "result_json": string(resultJSON),
-		"provider": rp.ProviderKey, "model": rp.Model, "updated_at": nowUTC(),
-	}).Error; err != nil {
-		return
-	}
-	s.sendWebhook(ctx, &task, TaskSucceeded, "")
+	inputImages := len(refs)
 	row := UsageLog{
 		Capability:    CapImage,
 		Scene:         task.Scene,
@@ -3152,25 +3363,34 @@ func (s *Service) executeImage(ctx context.Context, taskID string) {
 		}),
 		ResponseJSON: truncateRunes(string(resultJSON), logPayloadLimit),
 	}
-	inputImages := len(refs)
-	if s.meter != nil {
-		if res, err := s.meter.Settle(ctx, MeterInput{
+	pending := taskBilling{
+		Meter: MeterInput{
 			RequestID: task.RequestID, Capability: CapImage, Scene: task.Scene,
 			Provider: rp.ProviderKey, Model: rp.Model, Variant: ImageVariant(params.Size),
 			UserType: task.UserType, UserID: task.UserID,
 			Quantity: row.Quantity, Unit: row.Unit, InputImages: inputImages,
-		}); err == nil && res != nil {
-			row.PriceItemID = res.PriceItemID
-			row.PriceBookVer = res.PriceVersion
-			row.UnitPriceCost = res.UnitCost
-			row.UnitPriceIn = res.UnitInbound
-			row.UnitPriceRetail = res.UnitRetail
-			row.CostAmount = res.CostAmount
-			row.InboundAmount = res.InboundAmount
-			row.RetailAmount = res.RetailAmount
-		}
+		},
+		Row: row,
 	}
-	_ = s.recordUsage(ctx, row)
+	billingRaw, _ := json.Marshal(pending)
+	res := s.conn(ctx).Model(&GenerationTask{}).
+		Where("id = ? AND status IN ?", taskID, []string{TaskRunning, TaskProcessing}).
+		Updates(map[string]any{
+			"status": TaskSucceeded, "progress": 100, "result_json": string(resultJSON),
+			"provider": rp.ProviderKey, "model": rp.Model,
+			"billing_status": BillingPending, "billing_json": string(billingRaw), "updated_at": nowUTC(),
+		})
+	if res.Error != nil || res.RowsAffected == 0 {
+		// 取消已胜出或状态写入失败：停止交付、通知与结算，回收已生成素材。
+		s.discardAssets(ctx, assets)
+		if res.Error == nil {
+			cleanupTaskStagedRefs(taskID)
+		}
+		return
+	}
+	cleanupTaskStagedRefs(taskID)
+	s.settleTaskBilling(ctx, taskID)
+	s.sendWebhook(ctx, &task, TaskSucceeded, "")
 }
 
 // gifMinFrameDelayCs 动图最小单帧时长（1/100 秒）。上游默认约 220ms，播放明显偏快，
@@ -4031,13 +4251,15 @@ func (s *Service) failTask(ctx context.Context, taskID string, code int, message
 	if maxAttempts <= 0 {
 		maxAttempts = 3
 	}
+	active := []string{TaskQueued, TaskRunning, TaskProcessing}
 	retryable := code == core.CodeAIUnavailable || code == core.CodeInternal
 	if retryable && attempts < maxAttempts && s.q != nil && s.q.Enabled() {
-		if err := db.Model(&GenerationTask{}).Where("id = ?", taskID).Updates(map[string]any{
+		res := db.Model(&GenerationTask{}).Where("id = ? AND status IN ?", taskID, active).Updates(map[string]any{
 			"status": TaskQueued, "progress": 0, "attempts": attempts,
 			"error_code": fmt.Sprintf("%d", code), "error_msg": truncateRunes(message, 500),
 			"updated_at": nowUTC(),
-		}).Error; err == nil {
+		})
+		if res.Error == nil && res.RowsAffected > 0 {
 			queueName, taskType := queue.QueueImage, TaskTypeImage
 			switch task.Capability {
 			case CapVideo:
@@ -4048,20 +4270,33 @@ func (s *Service) failTask(ctx context.Context, taskID string, code int, message
 			delay := time.Duration(attempts*attempts) * 5 * time.Second
 			if err := s.q.EnqueueAfter(context.WithoutCancel(ctx), queueName, taskType,
 				map[string]string{"taskId": taskID}, delay); err == nil {
+				// 重试中保留暂存参考素材供下次执行使用。
 				return
 			}
+			// 重新入队失败时继续走终态收敛。
+		} else if res.Error == nil && res.RowsAffected == 0 {
+			// 任务已被取消或已完成，不再覆盖状态。
+			return
 		}
 	}
-	_ = db.Model(&GenerationTask{}).Where("id = ?", taskID).Updates(map[string]any{
+	res := db.Model(&GenerationTask{}).Where("id = ? AND status IN ?", taskID, active).Updates(map[string]any{
 		"status": TaskFailed, "attempts": attempts,
 		"error_code": fmt.Sprintf("%d", code), "error_msg": truncateRunes(message, 500),
 		"updated_at": nowUTC(),
-	}).Error
+	})
+	if res.Error != nil {
+		return
+	}
+	if res.RowsAffected == 0 {
+		// 取消、完成或已终态胜出：不退款、不发通知、不记录失败日志。
+		return
+	}
 	// 兜底退回已结算金额：正常情况下失败任务尚未结算，Refund 为空操作且幂等；
 	// 若已产生结算（如上游返回成功后被判定失败），这里把钱退还给调用方。
 	if s.meter != nil && task.RequestID != "" {
 		_ = s.meter.Refund(ctx, task.RequestID)
 	}
+	cleanupTaskStagedRefs(taskID)
 	task.Attempts = attempts
 	// 重试耗尽后的最终失败同样记录 AI 日志，保留提交参数与上游错误信息
 	s.recordFailure(ctx, UsageLog{
@@ -4156,13 +4391,18 @@ func (s *Service) CancelTask(ctx context.Context, id string, auth *core.AuthCont
 	default:
 		return nil, core.AITaskStatus("当前状态不允许取消")
 	}
-	if err := s.conn(ctx).Model(&GenerationTask{}).Where("id = ?", id).
-		Updates(map[string]any{"status": TaskCanceled, "updated_at": nowUTC()}).Error; err != nil {
-		return nil, core.Internal(err)
+	res := s.conn(ctx).Model(&GenerationTask{}).Where("id = ? AND status IN ?", id, []string{TaskQueued, TaskRunning, TaskProcessing, TaskCanceling}).
+		Updates(map[string]any{"status": TaskCanceled, "updated_at": nowUTC()})
+	if res.Error != nil {
+		return nil, core.Internal(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return nil, core.AITaskStatus("当前状态不允许取消")
 	}
 	if s.meter != nil && task.RequestID != "" {
 		_ = s.meter.Refund(ctx, task.RequestID)
 	}
+	cleanupTaskStagedRefs(id)
 	return s.GetTask(ctx, id, auth)
 }
 

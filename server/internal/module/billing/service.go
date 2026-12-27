@@ -17,6 +17,7 @@ import (
 	"github.com/chongsheng-aigc/server/internal/module/ai"
 	"github.com/chongsheng-aigc/server/internal/module/tenant"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Service 计费领域服务：套餐、订阅、钱包、双账本、订单与用量。
@@ -25,6 +26,12 @@ type Service struct {
 	payment         PaymentProvider
 	externalPayment PaymentProvider
 	cipher          *core.Cipher
+	appConfirm      func(ctx context.Context, tenantID, orderID, orderNo, tradeNo string) error
+}
+
+// SetAppPaymentConfirmer 注入应用购买订单的到账确认回调，供在线支付回调统一路由。
+func (s *Service) SetAppPaymentConfirmer(fn func(ctx context.Context, tenantID, orderID, orderNo, tradeNo string) error) {
+	s.appConfirm = fn
 }
 
 func NewService(db *gorm.DB) *Service { return &Service{db: db} }
@@ -1032,7 +1039,9 @@ func (s *Service) holdUsage(ctx context.Context, cfg *tenant.Tenant, in ai.Meter
 		}
 		held := s.heldSums(ctx, "")
 		if row.InboundAmount > 0 && wallet.Balance-held.inbound < row.InboundAmount {
-			return s.quotaError(ctx, cfg, "服务额度暂不足，请稍后重试")
+			if err := s.quotaError(ctx, cfg, "服务额度暂不足，请稍后重试"); err != nil {
+				return err
+			}
 		}
 	} else {
 		row.Source = SourceBYOK
@@ -1067,7 +1076,12 @@ func (s *Service) holdUsage(ctx context.Context, cfg *tenant.Tenant, in ai.Meter
 		row.ClientQuotaUsed = quota
 		row.ClientCharge = amount
 	}
-	return s.conn(ctx).Create(&row).Error
+	res := s.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+	if res.Error != nil {
+		return res.Error
+	}
+	// 并发重复预检命中唯一约束时视为幂等成功，由先写入的预扣占用额度。
+	return nil
 }
 
 // Authorize 请求前额度预检：校验通过后创建预扣占用，真正扣费仍在成功后结算。
@@ -1111,7 +1125,9 @@ func (s *Service) Authorize(ctx context.Context, in ai.MeterInput) error {
 		}
 		if inbound > 0 {
 			if available < inbound {
-				return core.AIQuota("服务额度暂不足，请稍后重试")
+				if err := s.quotaError(ctx, cfg, "服务额度暂不足，请稍后重试"); err != nil {
+					return err
+				}
 			}
 			return s.holdUsage(ctx, cfg, in, false)
 		}
@@ -1220,24 +1236,70 @@ func (s *Service) recordUsageOnly(ctx context.Context, tenantID string, in ai.Me
 		result.CostAmount = row.CostAmount
 		result.RetailAmount = row.RetailAmount
 	}
+	already := false
 	err := s.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if hold != nil {
+			row.ID = hold.ID
+			row.CreatedAt = hold.CreatedAt
+			res := tx.Model(&Usage{}).Where("id = ? AND status = ?", hold.ID, UsageHeld).
+				Select("*").Omit("id", "tenant_id").Updates(&row)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				already = true
+				return nil
+			}
+		} else {
+			res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				already = true
+				return nil
+			}
+		}
 		if clientCharge > 0 {
 			if err := s.clientChargeTx(tx, in.UserType, in.UserID, tenantID, in.Capability, in.RequestID, clientCharge, usageRemark(in), now); err != nil {
 				return err
 			}
 		}
-		if hold != nil {
-			row.ID = hold.ID
-			row.CreatedAt = hold.CreatedAt
-			return tx.Model(&Usage{}).Where("id = ? AND status = ?", hold.ID, UsageHeld).
-				Select("*").Omit("id", "tenant_id").Updates(&row).Error
-		}
-		return tx.Create(&row).Error
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	if already {
+		if existing := s.usageByRequest(ctx, in.RequestID, in.Capability); existing != nil {
+			return meterResultOf(existing), nil
+		}
+	}
 	return result, nil
+}
+
+// usageByRequest 查询同一租户同一能力同一请求号的已落库用量，用于重复结算幂等返回。
+func (s *Service) usageByRequest(ctx context.Context, requestID, capability string) *Usage {
+	if strings.TrimSpace(requestID) == "" {
+		return nil
+	}
+	var row Usage
+	err := s.conn(ctx).Where("request_id = ? AND capability = ?", requestID, capability).
+		Order("created_at desc").First(&row).Error
+	if err != nil {
+		return nil
+	}
+	return &row
+}
+
+// meterResultOf 从已落库用量还原结算结果。
+func meterResultOf(row *Usage) *ai.MeterResult {
+	return &ai.MeterResult{
+		PriceItemID: row.PriceItemID, PriceVersion: row.PriceVersion,
+		UnitCost: row.UnitCost, UnitInbound: row.UnitInbound, UnitRetail: row.UnitRetail,
+		CostAmount: row.CostAmount, InboundAmount: row.InboundAmount,
+		RetailAmount: row.RetailAmount, QuotaUsed: row.QuotaUsed,
+	}
 }
 
 // Settle 结算：BYOK 不参与平台结算，但仍按零售价扣减 C 端会员额度与钱包；
@@ -1309,11 +1371,15 @@ func (s *Service) Settle(ctx context.Context, in ai.MeterInput) (*ai.MeterResult
 	// 零售金额按零售价全额记录，与价目报价口径保持一致。
 	retail := round4(fullRetail)
 	now := nowUTC()
+	allowOverdraft := false
 	// 可用余额需扣除其他在途预扣。
 	if inbound > 0 {
 		held := s.heldSums(ctx, excludeID)
 		if wallet.Balance-held.inbound < inbound {
-			return nil, core.AIQuota("服务额度暂不足，请稍后重试")
+			if err := s.quotaError(ctx, cfg, "服务额度暂不足，请稍后重试"); err != nil {
+				return nil, err
+			}
+			allowOverdraft = true
 		}
 	}
 	result := &ai.MeterResult{
@@ -1332,7 +1398,31 @@ func (s *Service) Settle(ctx context.Context, in ai.MeterInput) (*ai.MeterResult
 		CostAmount: cost, InboundAmount: inbound, RetailAmount: retail,
 		Status: UsageCharged, CreatedAt: now,
 	}
+	already := false
 	err = s.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// 先取得状态变更权，再执行资金变动；并发重复结算只有一个事务能成功转正。
+		if hold != nil {
+			row.ID = hold.ID
+			row.CreatedAt = hold.CreatedAt
+			res := tx.Model(&Usage{}).Where("id = ? AND status = ?", hold.ID, UsageHeld).
+				Select("*").Omit("id", "tenant_id").Updates(&row)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				already = true
+				return nil
+			}
+		} else {
+			res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				already = true
+				return nil
+			}
+		}
 		if clientCharge > 0 {
 			if err := s.clientChargeTx(tx, in.UserType, in.UserID, tenantID, in.Capability, in.RequestID, clientCharge, usageRemark(in), now); err != nil {
 				return err
@@ -1340,12 +1430,15 @@ func (s *Service) Settle(ctx context.Context, in ai.MeterInput) (*ai.MeterResult
 		}
 		balanceAfter := wallet.Balance
 		if inbound > 0 {
-			res := tx.Model(&Wallet{}).Where("id = ? AND balance >= ?", wallet.ID, inbound).
-				Updates(map[string]any{
-					"balance":     gorm.Expr("balance - ?", inbound),
-					"total_spend": gorm.Expr("total_spend + ?", inbound),
-					"updated_at":  now,
-				})
+			q := tx.Model(&Wallet{}).Where("id = ?", wallet.ID)
+			if !allowOverdraft {
+				q = q.Where("balance >= ?", inbound)
+			}
+			res := q.Updates(map[string]any{
+				"balance":     gorm.Expr("balance - ?", inbound),
+				"total_spend": gorm.Expr("total_spend + ?", inbound),
+				"updated_at":  now,
+			})
 			if res.Error != nil {
 				return res.Error
 			}
@@ -1372,16 +1465,15 @@ func (s *Service) Settle(ctx context.Context, in ai.MeterInput) (*ai.MeterResult
 				return err
 			}
 		}
-		if hold != nil {
-			row.ID = hold.ID
-			row.CreatedAt = hold.CreatedAt
-			return tx.Model(&Usage{}).Where("id = ? AND status = ?", hold.ID, UsageHeld).
-				Select("*").Omit("id", "tenant_id").Updates(&row).Error
-		}
-		return tx.Create(&row).Error
+		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if already {
+		if existing := s.usageByRequest(ctx, in.RequestID, in.Capability); existing != nil {
+			return meterResultOf(existing), nil
+		}
 	}
 	return result, nil
 }
@@ -1408,16 +1500,30 @@ func (s *Service) Refund(ctx context.Context, requestID string) error {
 	if row.Source == SourceBYOK {
 		// BYOK 无平台结算，仅需退回 C 端钱包已扣金额（若有）。
 		return s.conn(ctx).Transaction(func(tx *gorm.DB) error {
-			if row.ClientCharge > 0 {
-				if err := s.clientRefundTx(tx, row, now); err != nil {
-					return err
-				}
+			res := tx.Model(&Usage{}).Where("id = ? AND status = ?", row.ID, UsageCharged).
+				Updates(map[string]any{"status": UsageRefunded})
+			if res.Error != nil {
+				return res.Error
 			}
-			return tx.Model(&Usage{}).Where("id = ? AND status = ?", row.ID, UsageCharged).
-				Updates(map[string]any{"status": UsageRefunded}).Error
+			if res.RowsAffected == 0 {
+				return nil
+			}
+			if row.ClientCharge > 0 {
+				return s.clientRefundTx(tx, row, now)
+			}
+			return nil
 		})
 	}
 	return s.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// 先取得退款状态变更权，避免并发重复退款重复加款。
+		res := tx.Model(&Usage{}).Where("id = ? AND status = ?", row.ID, UsageCharged).
+			Updates(map[string]any{"status": UsageRefunded})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
 		if row.ClientCharge > 0 {
 			if err := s.clientRefundTx(tx, row, now); err != nil {
 				return err
@@ -1452,8 +1558,7 @@ func (s *Service) Refund(ctx context.Context, requestID string) error {
 				return err
 			}
 		}
-		return tx.Model(&Usage{}).Where("id = ? AND status = ?", row.ID, UsageCharged).
-			Updates(map[string]any{"status": UsageRefunded}).Error
+		return nil
 	})
 }
 
@@ -1880,45 +1985,117 @@ func (s *Service) Subscribe(ctx context.Context, planCode, channel string) (*Ord
 		}
 		return &order, nil
 	}
-	// 余额支付：先落单再扣款，扣款失败时回滚订单；成功后立即生效并记平台订阅收入。
+	// 余额支付：订单、扣款、流水、订阅激活在同一事务内完成，失败整体回滚。
 	order.Status = OrderPaid
 	order.PaidAt = &now
-	if err := s.conn(ctx).Create(&order).Error; err != nil {
-		return nil, core.Internal(err)
-	}
-	if err := s.WalletPay(ctx, tenantID, order.Amount, "order", order.ID, "套餐订阅："+plan.Name); err != nil {
-		_ = s.conn(ctx).Delete(&Order{}, "id = ?", order.ID).Error
-		return nil, err
-	}
-	if err := s.activatePlan(ctx, tenantID, plan, now); err != nil {
-		return nil, core.Internal(err)
-	}
-	if err := s.platform(ctx).Create(&Ledger{
-		TenantBase: database.TenantBase{TenantID: tenantID}, ID: core.NewID(), AccountScope: ScopePlatform, Type: LedgerSubscription,
-		Amount: order.Amount, RefType: "order", RefID: order.ID, Remark: "套餐订阅收入：" + plan.Name, CreatedAt: now,
-	}).Error; err != nil {
-		return nil, core.Internal(err)
+	err = s.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&order).Error; err != nil {
+			return err
+		}
+		if err := s.debitWalletTx(tx, tenantID, order.Amount, "order", order.ID, "套餐订阅："+plan.Name, now); err != nil {
+			return err
+		}
+		if err := s.activatePlanTx(tx, tenantID, plan, now); err != nil {
+			return err
+		}
+		return tx.Create(&Ledger{
+			TenantBase: database.TenantBase{TenantID: tenantID}, ID: core.NewID(), AccountScope: ScopePlatform, Type: LedgerSubscription,
+			Amount: order.Amount, RefType: "order", RefID: order.ID, Remark: "套餐订阅收入：" + plan.Name, CreatedAt: now,
+		}).Error
+	})
+	if err != nil {
+		return nil, txError(err)
 	}
 	return &order, nil
 }
 
 func (s *Service) activatePlan(ctx context.Context, tenantID string, plan Plan, now time.Time) error {
-	expire := now.AddDate(0, 0, plan.PeriodDays)
 	return s.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&Subscription{}).Where("tenant_id = ? AND status = ?", tenantID, SubActive).
-			Updates(map[string]any{"status": SubExpired, "updated_at": now}).Error; err != nil {
-			return err
-		}
-		return tx.Create(&Subscription{
-			TenantBase: database.TenantBase{TenantID: tenantID}, ID: core.NewID(), PlanCode: plan.Code, PlanName: plan.Name,
-			Status: SubActive, StartedAt: now, ExpireAt: &expire, QuotaJSON: plan.QuotaJSON,
-			CreatedAt: now, UpdatedAt: now,
-		}).Error
+		return s.activatePlanTx(tx, tenantID, plan, now)
 	})
+}
+
+func (s *Service) activatePlanTx(tx *gorm.DB, tenantID string, plan Plan, now time.Time) error {
+	expire := now.AddDate(0, 0, plan.PeriodDays)
+	if err := tx.Model(&Subscription{}).Where("tenant_id = ? AND status = ?", tenantID, SubActive).
+		Updates(map[string]any{"status": SubExpired, "updated_at": now}).Error; err != nil {
+		return err
+	}
+	return tx.Create(&Subscription{
+		TenantBase: database.TenantBase{TenantID: tenantID}, ID: core.NewID(), PlanCode: plan.Code, PlanName: plan.Name,
+		Status: SubActive, StartedAt: now, ExpireAt: &expire, QuotaJSON: plan.QuotaJSON,
+		CreatedAt: now, UpdatedAt: now,
+	}).Error
+}
+
+// txError 保留业务错误类型，其余数据库错误统一转为内部错误。
+func txError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var appErr *core.AppError
+	if errors.As(err, &appErr) {
+		return appErr
+	}
+	return core.Internal(err)
+}
+
+// ensureWalletTx 在事务内取得或创建租户钱包。
+func ensureWalletTx(tx *gorm.DB, tenantID string, now time.Time) (*Wallet, error) {
+	var wallet Wallet
+	err := tx.Where("tenant_id = ?", tenantID).First(&wallet).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		wallet = Wallet{TenantBase: database.TenantBase{TenantID: tenantID}, ID: core.NewID(), Currency: "CNY", CreatedAt: now, UpdatedAt: now}
+		if err := tx.Create(&wallet).Error; err != nil {
+			return nil, err
+		}
+		return &wallet, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &wallet, nil
+}
+
+// debitWalletTx 在事务内扣减租户钱包并写入租户侧消费流水。
+func (s *Service) debitWalletTx(tx *gorm.DB, tenantID string, amount float64, refType, refID, remark string, now time.Time) error {
+	if amount <= 0 {
+		return nil
+	}
+	wallet, err := ensureWalletTx(tx, tenantID, now)
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&Wallet{}).Where("id = ? AND balance >= ?", wallet.ID, amount).Updates(map[string]any{
+		"balance":     gorm.Expr("balance - ?", amount),
+		"total_spend": gorm.Expr("total_spend + ?", amount),
+		"updated_at":  now,
+	})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return core.BadRequest("钱包余额不足，请先充值")
+	}
+	var fresh Wallet
+	if err := tx.Where("id = ?", wallet.ID).First(&fresh).Error; err != nil {
+		return err
+	}
+	return tx.Create(&Ledger{
+		TenantBase: database.TenantBase{TenantID: tenantID}, ID: core.NewID(),
+		AccountScope: ScopeTenant, Type: LedgerConsume,
+		Amount: -amount, BalanceAfter: fresh.Balance, RefType: refType, RefID: refID,
+		Remark: remark, CreatedAt: now,
+	}).Error
 }
 
 // PayOrder 平台确认订单到账。
 func (s *Service) PayOrder(ctx context.Context, id string) (*Order, error) {
+	return s.PayOrderWithRemark(ctx, id, "")
+}
+
+// PayOrderWithRemark 平台确认订单到账并留存到账依据。
+func (s *Service) PayOrderWithRemark(ctx context.Context, id, remark string) (*Order, error) {
 	var order Order
 	if err := s.platform(ctx).Where("id = ?", id).First(&order).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1933,14 +2110,21 @@ func (s *Service) PayOrder(ctx context.Context, id string) (*Order, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.confirmOrder(core.WithTenant(ctx, tc), &order, nowUTC()); err != nil {
+	if strings.TrimSpace(remark) == "" {
+		remark = "平台人工确认到账"
+	}
+	if err := s.confirmOrder(core.WithTenant(ctx, tc), &order, nowUTC(), remark); err != nil {
 		return nil, err
 	}
 	return &order, nil
 }
 
-// ConfirmOrder 租户管理员补单：确认本租户待支付订单已到账并完成入账/开通套餐。
-func (s *Service) ConfirmOrder(ctx context.Context, id string) (*Order, error) {
+// ConfirmOrder 租户管理员补单：确认本租户待支付订单已到账并完成入账/开通套餐，必须填写到账依据。
+func (s *Service) ConfirmOrder(ctx context.Context, id, remark string) (*Order, error) {
+	remark = strings.TrimSpace(remark)
+	if remark == "" {
+		return nil, core.BadRequest("请填写到账依据（如银行流水号或转账回单号）")
+	}
 	var order Order
 	if err := s.conn(ctx).Where("id = ?", id).First(&order).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1955,7 +2139,7 @@ func (s *Service) ConfirmOrder(ctx context.Context, id string) (*Order, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.confirmOrder(core.WithTenant(ctx, tc), &order, nowUTC()); err != nil {
+	if err := s.confirmOrder(core.WithTenant(ctx, tc), &order, nowUTC(), remark); err != nil {
 		return nil, err
 	}
 	return &order, nil
@@ -2000,20 +2184,45 @@ func (s *Service) tenantContext(ctx context.Context, tenantID string) (*core.Ten
 }
 
 // confirmOrder 将待支付订单标记为已支付并完成入账/开通套餐，ctx 需带租户上下文。
-func (s *Service) confirmOrder(ctx context.Context, order *Order, now time.Time) error {
-	switch order.Kind {
-	case OrderKindRecharge:
-		var wallet Wallet
-		if err := s.platform(ctx).Where("tenant_id = ?", order.TenantID).First(&wallet).Error; err != nil {
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
-				return core.Internal(err)
-			}
-			wallet = Wallet{TenantBase: database.TenantBase{TenantID: order.TenantID}, ID: core.NewID(), Currency: "CNY", CreatedAt: now, UpdatedAt: now}
-			if err := s.platform(ctx).Create(&wallet).Error; err != nil {
-				return core.Internal(err)
-			}
+// 订单状态变更、钱包、账本与权益发放共用租户库的同一事务，重复确认只入账一次。
+func (s *Service) confirmOrder(ctx context.Context, order *Order, now time.Time, remark string) error {
+	var plan *Plan
+	if order.Kind == OrderKindSubscription {
+		var row Plan
+		if err := s.platform(ctx).Where("code = ?", order.PlanCode).First(&row).Error; err != nil {
+			return core.NotFound("套餐不存在")
 		}
-		err := s.platform(ctx).Transaction(func(tx *gorm.DB) error {
+		plan = &row
+	}
+	updates := map[string]any{
+		"status": OrderPaid, "paid_at": now, "updated_at": now,
+	}
+	if strings.TrimSpace(remark) != "" {
+		updates["remark"] = remark
+	}
+	err := s.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&Order{}).Where("id = ? AND status = ?", order.ID, OrderPending).Updates(updates)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			var cur Order
+			if err := tx.Where("id = ?", order.ID).First(&cur).Error; err != nil {
+				return err
+			}
+			if cur.Status == OrderPaid {
+				// 并发通知/人工确认撞车：已入账，按幂等成功返回。
+				order.Status, order.PaidAt, order.UpdatedAt = cur.Status, cur.PaidAt, cur.UpdatedAt
+				return nil
+			}
+			return core.Conflict("订单状态不允许确认")
+		}
+		switch order.Kind {
+		case OrderKindRecharge:
+			wallet, err := ensureWalletTx(tx, order.TenantID, now)
+			if err != nil {
+				return err
+			}
 			if err := tx.Model(&Wallet{}).Where("id = ?", wallet.ID).Updates(map[string]any{
 				"balance":        gorm.Expr("balance + ?", order.Amount),
 				"total_recharge": gorm.Expr("total_recharge + ?", order.Amount),
@@ -2036,34 +2245,37 @@ func (s *Service) confirmOrder(ctx context.Context, order *Order, now time.Time)
 				TenantBase: database.TenantBase{TenantID: order.TenantID}, ID: core.NewID(), AccountScope: ScopePlatform, Type: LedgerRecharge,
 				Amount: order.Amount, RefType: "order", RefID: order.ID, Remark: "充值收入", CreatedAt: now,
 			}).Error
-		})
-		if err != nil {
-			return core.Internal(err)
-		}
-	case OrderKindSubscription:
-		var plan Plan
-		if err := s.platform(ctx).Where("code = ?", order.PlanCode).First(&plan).Error; err != nil {
-			return core.NotFound("套餐不存在")
-		}
-		if err := s.activatePlan(ctx, order.TenantID, plan, now); err != nil {
-			return core.Internal(err)
-		}
-		if order.Amount > 0 {
-			if err := s.platform(ctx).Create(&Ledger{
-				TenantBase: database.TenantBase{TenantID: order.TenantID}, ID: core.NewID(), AccountScope: ScopePlatform, Type: LedgerSubscription,
-				Amount: order.Amount, RefType: "order", RefID: order.ID, Remark: "套餐订阅收入：" + plan.Name, CreatedAt: now,
-			}).Error; err != nil {
-				return core.Internal(err)
+		case OrderKindSubscription:
+			if plan == nil {
+				return core.NotFound("套餐不存在")
 			}
+			if err := s.activatePlanTx(tx, order.TenantID, *plan, now); err != nil {
+				return err
+			}
+			if order.Amount > 0 {
+				return tx.Create(&Ledger{
+					TenantBase: database.TenantBase{TenantID: order.TenantID}, ID: core.NewID(), AccountScope: ScopePlatform, Type: LedgerSubscription,
+					Amount: order.Amount, RefType: "order", RefID: order.ID, Remark: "套餐订阅收入：" + plan.Name, CreatedAt: now,
+				}).Error
+			}
+			return nil
+		default:
+			return core.BadRequest("订单类型不支持")
 		}
-	default:
-		return core.BadRequest("订单类型不支持")
+	})
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return core.NotFound("订单不存在")
+		}
+		return txError(err)
 	}
-	order.Status = OrderPaid
-	order.PaidAt = &now
-	order.UpdatedAt = now
-	if err := s.conn(ctx).Save(order).Error; err != nil {
-		return core.Internal(err)
+	if order.Status != OrderPaid {
+		order.Status = OrderPaid
+		order.PaidAt = &now
+		order.UpdatedAt = now
+	}
+	if strings.TrimSpace(remark) != "" {
+		order.Remark = remark
 	}
 	return nil
 }
@@ -2571,6 +2783,44 @@ func (s *Service) seed(ctx context.Context) error {
 
 // ---------- 应用购买（外部订单）支付能力 ----------
 
+// WalletRefund 余额支付失败补偿：退回已扣余额并冲回对应收入，使用独立退款引用避免重复冲正。
+func (s *Service) WalletRefund(ctx context.Context, tenantID string, amount float64, refType, refID, remark string) error {
+	if amount <= 0 {
+		return nil
+	}
+	now := nowUTC()
+	return s.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		wallet, err := ensureWalletTx(tx, tenantID, now)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&Wallet{}).Where("id = ?", wallet.ID).Updates(map[string]any{
+			"balance":     gorm.Expr("balance + ?", amount),
+			"total_spend": gorm.Expr("total_spend - ?", amount),
+			"updated_at":  now,
+		}).Error; err != nil {
+			return err
+		}
+		var fresh Wallet
+		if err := tx.Where("id = ?", wallet.ID).First(&fresh).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&Ledger{
+			TenantBase: database.TenantBase{TenantID: tenantID}, ID: core.NewID(),
+			AccountScope: ScopeTenant, Type: LedgerRefund,
+			Amount: amount, BalanceAfter: fresh.Balance, RefType: refType + "_refund", RefID: refID,
+			Remark: remark, CreatedAt: now,
+		}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&Ledger{
+			TenantBase: database.TenantBase{TenantID: tenantID}, ID: core.NewID(),
+			AccountScope: ScopePlatform, Type: LedgerRefund,
+			Amount: -amount, RefType: refType + "_refund", RefID: refID, Remark: remark, CreatedAt: now,
+		}).Error
+	})
+}
+
 // WalletPay 从租户钱包扣款，用于应用购买等预付消费，并写入双账本流水。
 func (s *Service) WalletPay(ctx context.Context, tenantID string, amount float64, refType, refID, remark string) error {
 	if amount <= 0 {
@@ -2580,65 +2830,45 @@ func (s *Service) WalletPay(ctx context.Context, tenantID string, amount float64
 		return core.BadRequest("站点不存在")
 	}
 	now := nowUTC()
-	err := s.platform(ctx).Transaction(func(tx *gorm.DB) error {
-		var wallet Wallet
-		if err := tx.Where("tenant_id = ?", tenantID).First(&wallet).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return core.BadRequest("钱包余额不足，请先充值")
-			}
-			return err
-		}
-		res := tx.Model(&Wallet{}).Where("id = ? AND balance >= ?", wallet.ID, amount).Updates(map[string]any{
-			"balance":     gorm.Expr("balance - ?", amount),
-			"total_spend": gorm.Expr("total_spend + ?", amount),
-			"updated_at":  now,
-		})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return core.BadRequest("钱包余额不足，请先充值")
-		}
-		var fresh Wallet
-		if err := tx.Where("id = ?", wallet.ID).First(&fresh).Error; err != nil {
-			return err
-		}
-		if err := tx.Create(&Ledger{
-			TenantBase: database.TenantBase{TenantID: tenantID}, ID: core.NewID(),
-			AccountScope: ScopeTenant, Type: LedgerConsume,
-			Amount: -amount, BalanceAfter: fresh.Balance, RefType: refType, RefID: refID,
-			Remark: remark, CreatedAt: now,
-		}).Error; err != nil {
+	err := s.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := s.debitWalletTx(tx, tenantID, amount, refType, refID, remark, now); err != nil {
 			return err
 		}
 		return tx.Create(&Ledger{
 			TenantBase: database.TenantBase{TenantID: tenantID}, ID: core.NewID(),
-			AccountScope: ScopePlatform, Type: LedgerConsume,
+			AccountScope: ScopePlatform, Type: LedgerAppSale,
 			Amount: amount, RefType: refType, RefID: refID, Remark: "应用销售收入", CreatedAt: now,
 		}).Error
 	})
 	if err != nil {
-		var appErr *core.AppError
-		if errors.As(err, &appErr) {
-			return appErr
-		}
-		return core.Internal(err)
+		return txError(err)
 	}
 	return nil
 }
 
 // PaymentIntentForExternal 为外部业务订单（如应用购买）生成支付意图。
-func (s *Service) PaymentIntentForExternal(ctx context.Context, orderID, orderNo string, amount float64, channel string) (*PaymentIntent, error) {
+func (s *Service) PaymentIntentForExternal(ctx context.Context, orderID, orderNo string, amount float64, channel, notifyBase string) (*PaymentIntent, error) {
 	if s.externalPayment == nil {
 		return &PaymentIntent{
 			OrderID: orderID, OrderNo: orderNo, Amount: amount, Channel: channel, Enabled: false,
 			Remark: "在线支付未开启，请线下打款后联系平台确认到账",
 		}, nil
 	}
-	order := &Order{
-		ID: orderID, OrderNo: orderNo, Amount: amount, Channel: channel, Status: OrderPending,
+	tenantID := ""
+	if tc := core.TenantFrom(ctx); tc != nil {
+		tenantID = tc.ID
 	}
-	return s.externalPayment.Create(ctx, PaymentRequest{Order: order})
+	settingID, version, err := s.resolvePaymentSetting(ctx, tenantID, channel)
+	if err != nil {
+		return nil, err
+	}
+	order := &Order{
+		TenantBase: database.TenantBase{TenantID: tenantID},
+		ID:         orderID, OrderNo: orderNo, Amount: amount, Channel: channel, Status: OrderPending,
+	}
+	return s.externalPayment.Create(ctx, PaymentRequest{
+		Order: order, SettingID: settingID, ConfigVer: version, Scene: "app_order", NotifyBaseURL: notifyBase,
+	})
 }
 
 func orderNo(prefix string) string {

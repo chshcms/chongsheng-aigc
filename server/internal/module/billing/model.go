@@ -49,6 +49,7 @@ const (
 	LedgerConsume      = "consume"
 	LedgerRefund       = "refund"
 	LedgerSubscription = "subscription"
+	LedgerAppSale      = "app_sale"
 )
 
 // 计费用量状态：held 为提交前的预扣占用，成功后转 charged，失败/超时转 expired。
@@ -217,6 +218,9 @@ type PaymentTxn struct {
 	TenantID  string     `gorm:"column:tenant_id;size:26;not null;index" json:"tenantId"`
 	Channel   string     `gorm:"column:channel;size:16;not null" json:"channel"`
 	Provider  string     `gorm:"column:provider;size:16;not null;default:''" json:"provider"`
+	SettingID string     `gorm:"column:setting_id;size:80;not null;default:''" json:"settingId"`
+	ConfigVer string     `gorm:"column:config_ver;size:32;not null;default:''" json:"configVer"`
+	Scene     string     `gorm:"column:scene;size:32;not null;default:''" json:"scene"`
 	TradeNo   string     `gorm:"column:trade_no;size:64" json:"tradeNo"`
 	Amount    float64    `gorm:"column:amount;not null;default:0" json:"amount"`
 	Status    string     `gorm:"column:status;size:16;not null;default:pending" json:"status"`

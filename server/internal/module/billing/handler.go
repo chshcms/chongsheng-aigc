@@ -160,7 +160,11 @@ func (h *Handler) PlatformOrders(c *gin.Context) {
 }
 
 func (h *Handler) PayOrder(c *gin.Context) {
-	order, err := h.svc.PayOrder(c.Request.Context(), c.Param("id"))
+	var req struct {
+		Remark string `json:"remark"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	order, err := h.svc.PayOrderWithRemark(c.Request.Context(), c.Param("id"), req.Remark)
 	if err != nil {
 		core.Fail(c, err)
 		return
@@ -314,7 +318,11 @@ func (h *Handler) CancelOwnOrder(c *gin.Context) {
 }
 
 func (h *Handler) ConfirmOrder(c *gin.Context) {
-	order, err := h.svc.ConfirmOrder(c.Request.Context(), c.Param("id"))
+	var req struct {
+		Remark string `json:"remark"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	order, err := h.svc.ConfirmOrder(c.Request.Context(), c.Param("id"), req.Remark)
 	if err != nil {
 		core.Fail(c, err)
 		return

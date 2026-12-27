@@ -11,15 +11,23 @@ import (
 // AlipayNotify 支付宝异步通知：验签通过后确认订单到账。
 func (h *Handler) AlipayNotify(c *gin.Context) {
 	ctx := c.Request.Context()
-	cfg, err := h.svc.loadPaymentConfig(ctx, paymentSettingID)
-	if err != nil {
-		c.String(http.StatusOK, "failure")
-		return
-	}
 	_ = c.Request.ParseForm()
 	form := c.Request.PostForm
 	orderNo := form.Get("out_trade_no")
 	if orderNo == "" {
+		c.String(http.StatusOK, "failure")
+		return
+	}
+	settingID := c.Query("sid")
+	if settingID == "" {
+		// 兼容旧通知地址：按交易记录绑定的收款配置读取。
+		var txn PaymentTxn
+		if err := h.svc.db.WithContext(ctx).Where("order_no = ?", orderNo).First(&txn).Error; err == nil && txn.SettingID != "" {
+			settingID = txn.SettingID
+		}
+	}
+	cfg, err := h.svc.loadPaymentConfig(ctx, settingID)
+	if err != nil {
 		c.String(http.StatusOK, "failure")
 		return
 	}
@@ -52,7 +60,8 @@ func (h *Handler) AlipayNotify(c *gin.Context) {
 // WechatNotify 微信支付 APIv3 回调：验签、解密后确认订单到账。
 func (h *Handler) WechatNotify(c *gin.Context) {
 	ctx := c.Request.Context()
-	cfg, err := h.svc.loadPaymentConfig(ctx, paymentSettingID)
+	settingID := c.Query("sid")
+	cfg, err := h.svc.loadPaymentConfig(ctx, settingID)
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"code": "FAIL", "message": "配置读取失败"})
 		return

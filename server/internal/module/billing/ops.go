@@ -208,8 +208,9 @@ func (s *Service) Reconcile(ctx context.Context) (*ReconcileView, error) {
 	}
 	out.WalletIssues = len(out.WalletRows)
 
+	// 平台 AI 对账只统计 AI 消耗产生的流水，排除套餐、应用销售等非 AI 交易。
 	if err := db.Model(&Ledger{}).
-		Where("account_scope = ? AND type IN ?", ScopePlatform, []string{LedgerConsume, LedgerRefund}).
+		Where("account_scope = ? AND type IN ? AND ref_type = ?", ScopePlatform, []string{LedgerConsume, LedgerRefund}, "usage").
 		Select("COALESCE(SUM(amount),0)").Scan(&out.PlatformLedger).Error; err != nil {
 		return nil, core.Internal(err)
 	}
@@ -267,6 +268,9 @@ type PaymentRequest struct {
 	NotifyBaseURL string
 	ClientIP      string
 	ClientType    string // pc / mobile
+	SettingID     string // 收款配置 ID：平台 default 或 tenant:<tenantID>
+	ConfigVer     string // 下单时绑定的收款配置版本
+	Scene         string // billing_order / client_order / app_order
 }
 
 // PaymentProvider 在线支付适配器；默认按后台收款配置选择渠道，未配置时返回未开启。
@@ -337,7 +341,19 @@ func (s *Service) PaymentIntentFor(ctx context.Context, orderID string, tenantSc
 			Remark: "在线支付未开启，请线下打款后联系管理员确认到账",
 		}, nil
 	}
+	tenantID := ""
+	if tenantScoped {
+		tenantID = order.TenantID
+		if tc := core.TenantFrom(ctx); tc != nil {
+			tenantID = tc.ID
+		}
+	}
+	settingID, version, err := s.resolvePaymentSetting(ctx, tenantID, order.Channel)
+	if err != nil {
+		return nil, err
+	}
 	return s.payment.Create(ctx, PaymentRequest{
 		Order: &order, NotifyBaseURL: opts.NotifyBaseURL, ClientIP: opts.ClientIP, ClientType: opts.ClientType,
+		SettingID: settingID, ConfigVer: version, Scene: "billing_order",
 	})
 }

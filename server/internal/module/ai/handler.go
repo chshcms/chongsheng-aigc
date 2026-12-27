@@ -312,6 +312,9 @@ func (h *Handler) streamChatSession(c *gin.Context, sess *ChatSession, auth *cor
 	var content, reasoning strings.Builder
 	var usage *Usage
 	finishReason := "stop"
+	sawFinish := false
+	sawDone := false
+	var streamErr error
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 
@@ -320,6 +323,10 @@ loop:
 		select {
 		case chunk, ok := <-sess.Chunks:
 			if !ok {
+				break loop
+			}
+			if chunk.Err != nil {
+				streamErr = chunk.Err
 				break loop
 			}
 			if chunk.Reasoning != "" {
@@ -335,6 +342,10 @@ loop:
 			}
 			if chunk.FinishReason != "" {
 				finishReason = chunk.FinishReason
+				sawFinish = true
+			}
+			if chunk.Done {
+				sawDone = true
 			}
 			flush()
 		case <-ticker.C:
@@ -343,9 +354,27 @@ loop:
 		case <-c.Request.Context().Done():
 			// 客户端断开：上游已随 ctx 取消，保存已生成内容后退出。
 			ctx := contextWithoutCancel(c)
-			_ = h.svc.CompleteChat(ctx, sess, auth, content.String(), reasoning.String(), usage)
+			_ = h.svc.CompleteChatInterrupted(ctx, sess, auth, content.String(), reasoning.String(), usage, "客户端断开连接")
 			return
 		}
+	}
+
+	ctx := contextWithoutCancel(c)
+	if streamErr == nil && !sawDone && !sawFinish {
+		streamErr = errors.New("上游流未正常结束")
+	}
+	if streamErr != nil {
+		message := streamErr.Error()
+		partial := content.Len() > 0 || reasoning.Len() > 0
+		sseWrite(c, "error", gin.H{"message": message, "partial": partial})
+		flush()
+		if partial {
+			// 保留已生成文本并明确标记中断，同时按已确认/估算用量计费。
+			_ = h.svc.CompleteChatInterrupted(ctx, sess, auth, content.String(), reasoning.String(), usage, message)
+		} else {
+			h.svc.FailChat(ctx, sess, auth, message)
+		}
+		return
 	}
 
 	if usage != nil {
@@ -358,7 +387,6 @@ loop:
 	sseWrite(c, "done", gin.H{"finishReason": finishReason, "messageId": sess.AssistantID})
 	flush()
 
-	ctx := contextWithoutCancel(c)
 	if err := h.svc.CompleteChat(ctx, sess, auth, content.String(), reasoning.String(), usage); err != nil {
 		return
 	}

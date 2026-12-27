@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/chongsheng-aigc/server/internal/core"
+	"github.com/chongsheng-aigc/server/internal/infra/database"
 	"gorm.io/gorm"
 )
 
@@ -21,6 +22,7 @@ func NewModule(db *gorm.DB) *Module {
 	svc := NewService(db)
 	// 默认使用后台收款配置对接支付宝/微信；本地联调可用 BILLING_PAYMENT_PROVIDER=mock 打开模拟收银台。
 	svc.SetPayment(NewOnlinePaymentProvider(svc))
+	svc.SetExternalPayment(NewOnlinePaymentProvider(svc))
 	if os.Getenv("BILLING_PAYMENT_PROVIDER") == "mock" {
 		svc.SetPayment(MockPaymentProvider{})
 		svc.SetExternalPayment(MockPaymentProvider{})
@@ -190,6 +192,18 @@ func (m *Module) Migrations() []core.Migration {
 				return db.AutoMigrate(&TenantModelPrice{})
 			},
 		},
+		{
+			Module:  "billing",
+			Version: 15,
+			Name:    "payment_txn_setting_and_usage_unique",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 支付交易绑定收款配置与业务场景；用量按租户+能力+请求号保证结算幂等。
+				if err := db.AutoMigrate(&PaymentTxn{}, &Usage{}); err != nil {
+					return err
+				}
+				return database.CreateIndexIfNotExists(db, "billing_usage", "uk_billing_usage_tenant_cap_req", "tenant_id, capability, request_id", true)
+			},
+		},
 	}
 }
 
@@ -210,6 +224,7 @@ func (m *Module) Permissions() []core.Permission {
 
 		{Code: "admin:billing:plan:view", Name: "进件套餐", Module: "billing", Type: "menu"},
 		{Code: "admin:billing:order:create", Name: "下单与充值", Module: "billing", Type: "button"},
+		{Code: "admin:billing:order:confirm", Name: "订单确认到账", Module: "billing", Type: "button"},
 		{Code: "admin:billing:wallet:view", Name: "钱包与账单", Module: "billing", Type: "menu"},
 		{Code: "admin:billing:usage:view", Name: "用量报表", Module: "billing", Type: "menu"},
 		{Code: "admin:billing:price:view", Name: "价目配置", Module: "billing", Type: "menu"},
@@ -401,7 +416,7 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudienceAdmin, http.MethodGet, "/billing/model-prices", h.TenantModelPrices, core.Perm("admin:billing:price:view"))
 	r.Add(core.AudienceAdmin, http.MethodPut, "/billing/model-prices", h.SaveTenantModelPrice, core.Perm("admin:billing:price:save"))
 	r.Add(core.AudienceAdmin, http.MethodPost, "/billing/orders/:id/cancel", h.CancelOwnOrder, core.Perm("admin:billing:order:create"))
-	r.Add(core.AudienceAdmin, http.MethodPost, "/billing/orders/:id/confirm", h.ConfirmOrder, core.Perm("admin:billing:order:create"))
+	r.Add(core.AudienceAdmin, http.MethodPost, "/billing/orders/:id/confirm", h.ConfirmOrder, core.Perm("admin:billing:order:confirm"))
 	r.Add(core.AudienceAdmin, http.MethodGet, "/billing/ledger", h.Ledger, core.Perm("admin:billing:wallet:view"))
 	r.Add(core.AudienceAdmin, http.MethodPost, "/billing/quote", h.TenantQuote, core.Perm("admin:billing:usage:view"))
 	r.Add(core.AudienceAdmin, http.MethodPost, "/billing/orders/:id/pay-intent", h.TenantPaymentIntent, core.Perm("admin:billing:order:create"))

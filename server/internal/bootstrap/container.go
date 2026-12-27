@@ -185,6 +185,7 @@ func NewContainer(_ context.Context, cfg *config.Config) (*Container, error) {
 	tenantMod.SetAppProvisioner(appMod.Service())
 	tenantMod.SetBillingProvider(billingMod.Service())
 	appMod.Service().SetPaymentGateway(appPaymentAdapter{svc: billingMod.Service()})
+	billingMod.Service().SetAppPaymentConfirmer(appMod.Service().ConfirmOrderByPayment)
 	middleware.SetTenantMismatchHook(iamMod.Service().RecordTenantMismatch)
 	aiMod.SetTenantLoader(tenantMod.Service())
 
@@ -266,17 +267,23 @@ func (a appPaymentAdapter) PayWithWallet(ctx context.Context, tenantID string, a
 	return a.svc.WalletPay(ctx, tenantID, amount, refType, refID, remark)
 }
 
+func (a appPaymentAdapter) RefundWallet(ctx context.Context, tenantID string, amount float64, refType, refID, remark string) error {
+	return a.svc.WalletRefund(ctx, tenantID, amount, refType, refID, remark)
+}
+
 func (a appPaymentAdapter) CreatePaymentIntent(ctx context.Context, req app.PaymentRequest) (*app.PaymentResult, error) {
-	intent, err := a.svc.PaymentIntentForExternal(ctx, req.OrderID, req.OrderNo, req.Amount, req.Channel)
+	intent, err := a.svc.PaymentIntentForExternal(ctx, req.OrderID, req.OrderNo, req.Amount, req.Channel, req.NotifyBaseURL)
 	if err != nil {
 		return nil, err
 	}
 	return &app.PaymentResult{
-		Provider: intent.Provider,
-		PayURL:   intent.PayURL,
-		Channel:  intent.Channel,
-		Remark:   intent.Remark,
-		Enabled:  intent.Enabled,
+		Provider:  intent.Provider,
+		PayURL:    intent.PayURL,
+		QRCode:    intent.QRCode,
+		QRContent: intent.QRContent,
+		Channel:   intent.Channel,
+		Remark:    intent.Remark,
+		Enabled:   intent.Enabled,
 	}, nil
 }
 

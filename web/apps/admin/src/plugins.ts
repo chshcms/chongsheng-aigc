@@ -53,9 +53,11 @@ export function ensureAdminPluginModule(code: string): Promise<void> {
     if (!app) return
     const { manifest } = parsePluginManifest(app.manifest || {})
     if (!manifest.entry) return
-    const entryUrl = new URL(manifest.entry, window.location.origin).href
+    const entryUrl = new URL(manifest.entry, window.location.origin)
+    // 开发态追加时间戳，避免浏览器缓存插件旧构建导致后台管理页改动刷新后不生效。
+    if (import.meta.env.DEV) entryUrl.searchParams.set('v', String(Date.now()))
     const ctx = contextOf(app)
-    const result = await loadPluginModule(entryUrl, ctx)
+    const result = await loadPluginModule(entryUrl.href, ctx)
     loaded.set(code, { module: result.module, context: ctx })
     pluginHost.registerModule(code, manifest, result.module)
   })().catch((err) => {

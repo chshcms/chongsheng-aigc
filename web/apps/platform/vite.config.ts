@@ -3,7 +3,9 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import UnoCSS from 'unocss/vite'
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  // 生产产物由 Nginx 挂载在 /platform/ 子目录；本地开发仍从根路径启动。
+  base: command === 'build' ? process.env.VITE_BASE || '/platform/' : '/',
   plugins: [vue(), UnoCSS()],
   resolve: {
     alias: {
@@ -34,4 +36,4 @@ export default defineConfig({
     emptyOutDir: true,
     chunkSizeWarningLimit: 1500,
   },
-})
+}))

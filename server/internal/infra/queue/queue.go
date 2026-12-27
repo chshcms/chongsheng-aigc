@@ -115,7 +115,9 @@ func (m *Manager) enqueue(ctx context.Context, queueName, taskType string, paylo
 	if err != nil {
 		return err
 	}
-	task := asynq.NewTask(taskType, raw, asynq.Queue(queueName), asynq.MaxRetry(3), asynq.Timeout(10*time.Minute))
+	opts := []asynq.Option{asynq.Queue(queueName), asynq.MaxRetry(3), asynq.Timeout(10 * time.Minute)}
+	opts = append(opts, extra...)
+	task := asynq.NewTask(taskType, raw, opts...)
 	_, err = m.client.EnqueueContext(ctx, task)
 	return err
 }
