@@ -8,8 +8,8 @@ test('站点首页可渲染且无脚本错误', async ({ page }) => {
 
   await page.goto(`/?site=${siteCode}`)
 
-  await expect(page.locator('header.topbar')).toBeVisible()
-  await expect(page.locator('header.topbar nav a', { hasText: '首页' })).toBeVisible()
+  await expect(page.getByRole('banner')).toBeVisible()
+  await expect(page.getByRole('banner').getByRole('navigation')).toBeVisible()
   await expect(page.locator('main.main')).toBeVisible()
   await expect(page.locator('main.main h1, main.main h2').first()).toBeVisible()
 

@@ -4,7 +4,7 @@ const tenantCode = process.env.E2E_TENANT_CODE || 'demo'
 const identifier = process.env.E2E_TENANT_PHONE || '13800000000'
 const password = process.env.E2E_TENANT_PASSWORD || 'Admin@123456'
 
-test('租户管理员登录并打开页面装修', async ({ page }) => {
+test('租户管理员登录并打开页面列表', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (err) => errors.push(err.message))
 
@@ -67,7 +67,7 @@ test('租户管理员登录并打开页面装修', async ({ page }) => {
   await page.keyboard.press('Escape')
 
   await page.goto('/decoration')
-  await expect(page.getByRole('heading', { name: '页面装修' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '页面列表' })).toBeVisible()
   await expect(page.getByRole('button', { name: '新建页面' })).toBeVisible()
 
   expect(errors, `页面脚本错误: ${errors.join(' | ')}`).toEqual([])
