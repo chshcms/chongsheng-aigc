@@ -1,0 +1,20 @@
+/*
+ * 插件通用阴影收敛：
+ * 安卓 WebView / 手机窄屏以及暗夜黑主题下，盒阴影容易被放大成明显光晕，
+ * 统一收敛为无阴影，仅保留边框层次，避免各插件重复出现同类问题。
+ */
+@media (max-width: 960px), (prefers-color-scheme: dark) {
+  [data-app-root] *,
+  [data-app-root] *::before,
+  [data-app-root] *::after {
+    box-shadow: none !important;
+  }
+}
+html.deco-dark [data-app-root] *,
+html.deco-dark [data-app-root] *::before,
+html.deco-dark [data-app-root] *::after,
+html.live-plugin-dark [data-app-root] *,
+html.live-plugin-dark [data-app-root] *::before,
+html.live-plugin-dark [data-app-root] *::after {
+  box-shadow: none !important;
+}

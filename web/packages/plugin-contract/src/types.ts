@@ -105,6 +105,12 @@ export interface PluginLiveStudioOptions {
   avatarMode?: string
   /** 页面标题 */
   title?: string
+  /** 原生后台播报模式：由宿主 APP 原生页承接播放、USB 声卡路由与悬浮窗 */
+  broadcast?: boolean
+  /** 后台播报对应的直播间 ID */
+  roomId?: string
+  /** 后台播报对应的直播场次 ID */
+  sessionId?: string
 }
 
 /** 插件挂载上下文：宿主注入的租户与应用信息。 */
@@ -132,6 +138,8 @@ export interface PluginContext {
   onAuthRequired?: () => void
   /** 打开宿主资产详情页：查看大图、任务详情必须走该入口，不要直接打开原文件。 */
   openAssetDetail?: (asset: PluginAssetDetail) => void
+  /** 宿主是否为原生 App（App 内 web-view）：原生后台播报、USB 声卡路由与悬浮窗仅此场景可用。 */
+  isAppHost?: boolean
   /** 通用能力：打开宿主 AI直推开播页，可传默认数据覆盖目标页默认值。 */
   openLiveStudio?: (options?: PluginLiveStudioOptions) => void
 }

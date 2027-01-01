@@ -42,6 +42,7 @@ func (v *volcTTS) StreamSpeech(ctx context.Context, req SpeechRequest, emit func
 		"enable_subtitle": false,
 		"output_format":   audioParams,
 	}
+	applyVolcVoiceOptions(body, req)
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return "", err
@@ -138,6 +139,9 @@ func (p *openAICompat) StreamSpeech(ctx context.Context, req SpeechRequest, emit
 		"input":           req.Input,
 		"voice":           voice,
 		"response_format": format,
+	}
+	if req.Speed > 0 {
+		body["speed"] = req.Speed
 	}
 	p.mergeParams(body)
 	raw, err := json.Marshal(body)

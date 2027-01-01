@@ -14,13 +14,17 @@ import (
 // 事件：start → audio（base64）* → done / error。
 func (h *Handler) StreamSpeech(c *gin.Context) {
 	var req struct {
-		Text        string `json:"text" binding:"required"`
-		Voice       string `json:"voice"`
-		Format      string `json:"format"`
-		ProviderKey string `json:"providerKey"`
-		Model       string `json:"model"`
-		Scene       string `json:"scene"`
-		RequestID   string `json:"requestId"`
+		Text         string   `json:"text" binding:"required"`
+		Voice        string   `json:"voice"`
+		Format       string   `json:"format"`
+		ProviderKey  string   `json:"providerKey"`
+		Model        string   `json:"model"`
+		Scene        string   `json:"scene"`
+		RequestID    string   `json:"requestId"`
+		Speed        float64  `json:"speed"`
+		Pitch        int      `json:"pitch"`
+		Instructions []string `json:"instructions"`
+		SessionID    string   `json:"sessionId"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		core.Fail(c, core.BadRequest("参数错误: "+err.Error()))
@@ -31,15 +35,19 @@ func (h *Handler) StreamSpeech(c *gin.Context) {
 	}
 	auth := core.AuthFrom(c.Request.Context())
 	in := SpeechInput{
-		Text:        req.Text,
-		Voice:       req.Voice,
-		Format:      req.Format,
-		ProviderKey: req.ProviderKey,
-		Model:       req.Model,
-		Scene:       req.Scene,
-		RequestID:   req.RequestID,
-		UserType:    userTypeOf(auth),
-		UserID:      userIDOf(auth),
+		Text:         req.Text,
+		Voice:        req.Voice,
+		Format:       req.Format,
+		ProviderKey:  req.ProviderKey,
+		Model:        req.Model,
+		Scene:        req.Scene,
+		RequestID:    req.RequestID,
+		UserType:     userTypeOf(auth),
+		UserID:       userIDOf(auth),
+		Speed:        req.Speed,
+		Pitch:        req.Pitch,
+		Instructions: req.Instructions,
+		SessionID:    req.SessionID,
 	}
 
 	ctx, cancel := context.WithCancel(c.Request.Context())

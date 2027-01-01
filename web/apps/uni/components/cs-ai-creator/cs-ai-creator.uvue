@@ -2319,9 +2319,11 @@ function normalizeProgress(value: number): number {
   return Math.min(100, Math.round(value <= 1 ? value * 100 : value))
 }
 
-async function pollTask(id: string, maxTries: number) {
-  for (var i = 0; i < maxTries; i++) {
+async function pollTask(id: string) {
+  // 只要后端任务仍在排队或生成中就持续轮询，直到任务进入终态或组件卸载。
+  while (busy.value) {
     const current = await taskDetail(id)
+    if (!busy.value) break
     progress.value = Math.max(progress.value, Math.min(99, normalizeProgress(current.progress)))
     if (current.status == 'succeeded') {
       const list = current.assets
@@ -2336,7 +2338,7 @@ async function pollTask(id: string, maxTries: number) {
       setTimeout(resolve, 1500)
     })
   }
-  throw new Error(translate('生成超时，请稍后在资产中心查看'))
+  throw new Error(translate('生成失败'))
 }
 
 async function runAuto(value: string, text: string, images: string[], videos: string[], audios: string[], requestId: string) {
@@ -2388,21 +2390,21 @@ async function runAuto(value: string, text: string, images: string[], videos: st
   if (result.kind == 'image' || result.kind == 'video') {
     if (result.task == null) throw new Error(translate('本次没有返回结果，请重试'))
     progress.value = Math.max(progress.value, Math.min(99, normalizeProgress(result.task.progress)))
-    await pollTask(result.task.id, result.kind == 'image' ? 60 : 80)
+    await pollTask(result.task.id)
   } else {
     asset.value = result.asset
     if (asset.value == null) throw new Error(translate('本次没有返回结果，请重试'))
   }
 }
 
-async function runTaskRequest(target: string, payload: any, maxTries: number) {
+async function runTaskRequest(target: string, payload: any) {
   var created: any = null
   if (target == 'image') created = await generateImage(payload)
   else if (target == 'video') created = await generateVideo(payload)
   else created = await generateDigitalHuman(payload)
   if (created == null) throw new Error(translate('本次没有返回结果，请重试'))
   progress.value = Math.max(progress.value, Math.min(99, normalizeProgress(created.progress)))
-  await pollTask(created.id, maxTries)
+  await pollTask(created.id)
 }
 
 function stopFakeProgress(success: boolean) {
@@ -2501,7 +2503,7 @@ async function submit() {
       if (mp['providerKey'] != null) payload['providerKey'] = mp['providerKey']
       if (mp['model'] != null) payload['model'] = mp['model']
       if (images.length > 0) payload['refImage'] = images[0]
-      await runTaskRequest('image', payload, 60)
+      await runTaskRequest('image', payload)
     } else if (kind.value == 'video') {
       const payload: any = { prompt: text, scene: 'site.deco', requestId: requestId }
       const size = composeVideoSize()
@@ -2515,7 +2517,7 @@ async function submit() {
       if (audios.length > 0) payload['refAudios'] = audios
       if (videoDurations.length > 0) payload['refVideoDurations'] = videoDurations
       if (audioDurations.length > 0) payload['refAudioDurations'] = audioDurations
-      await runTaskRequest('video', payload, 80)
+      await runTaskRequest('video', payload)
     } else if (kind.value == 'digital_human') {
       const payload: any = {
         image: dhImage != null ? '' + dhImage.dataUrl : '',
@@ -2534,7 +2536,7 @@ async function submit() {
       const mp = modelParams('digital_human')
       if (mp['providerKey'] != null) payload['providerKey'] = mp['providerKey']
       if (mp['model'] != null) payload['model'] = mp['model']
-      await runTaskRequest('digital_human', payload, 400)
+      await runTaskRequest('digital_human', payload)
     } else if (kind.value == 'music') {
       const payload: any = {
         prompt: text,
@@ -2820,6 +2822,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   // uni-app x（Vue3）卸载钩子：停止定时器与音频，并解除全局订阅。
+  busy.value = false
   stopFakeProgress(false)
   stopAudio()
   stopVoicePreview()

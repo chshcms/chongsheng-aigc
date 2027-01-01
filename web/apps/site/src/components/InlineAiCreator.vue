@@ -1092,9 +1092,11 @@ async function downloadAsset() {
   }
 }
 
-async function pollTask(id: string, maxTries: number) {
-  for (let i = 0; i < maxTries; i += 1) {
+async function pollTask(id: string) {
+  // 只要后端任务仍在排队或生成中就持续轮询，直到任务进入终态或组件卸载。
+  while (busy.value) {
     const current = await clientAiApi.getTask(id)
+    if (!busy.value) break
     progress.value = Math.max(progress.value, Math.min(99, normalizeProgress(current.progress)))
     if (current.status === 'succeeded') {
       asset.value = current.assets?.[0] || null
@@ -1106,13 +1108,13 @@ async function pollTask(id: string, maxTries: number) {
     }
     await new Promise((resolve) => setTimeout(resolve, 1500))
   }
-  throw new Error(t('ai.timeout'))
+  throw new Error(t('ai.failed'))
 }
 
-async function runTask(factory: () => Promise<AITask>, maxTries: number) {
+async function runTask(factory: () => Promise<AITask>) {
   const created = await factory()
   progress.value = Math.max(progress.value, Math.min(99, normalizeProgress(created.progress)))
-  await pollTask(created.id, maxTries)
+  await pollTask(created.id)
 }
 
 async function runChat(text: string, images: string[] = []) {
@@ -1260,7 +1262,7 @@ async function submit() {
           if (result.kind === 'image' || result.kind === 'video') {
             if (!result.task) throw new Error(t('ai.emptyResult'))
             progress.value = Math.max(progress.value, Math.min(99, normalizeProgress(result.task.progress)))
-            await pollTask(result.task.id, result.kind === 'image' ? 60 : 80)
+            await pollTask(result.task.id)
           } else {
             asset.value = result.asset || null
             if (!asset.value) throw new Error(t('ai.emptyResult'))
@@ -1279,7 +1281,6 @@ async function submit() {
             scene: 'site.deco',
             requestId,
           }),
-          60,
         )
         break
       case 'video':
@@ -1297,7 +1298,6 @@ async function submit() {
             scene: 'site.deco',
             requestId,
           }),
-          80,
         )
         break
       case 'digital_human':
@@ -1319,7 +1319,6 @@ async function submit() {
             scene: 'site.deco',
             requestId,
           }),
-          400,
         )
         break
       case 'music':
@@ -1363,6 +1362,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('click', closeParam)
+  busy.value = false
   stopFakeProgress(false)
   voicePreview.stop()
   controller?.abort()

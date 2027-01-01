@@ -1,4 +1,4 @@
-import { API_BASE, TERMINAL } from './config.uts'
+import { API_BASE, API_ORIGIN, TERMINAL } from './config.uts'
 import {
   getToken,
   getRefreshToken,
@@ -86,6 +86,19 @@ function authValue(): string {
   const token = getToken()
   if (token == '') return ''
   return 'Bearer ' + token
+}
+
+// 供 uni.downloadFile 等原生下载接口复用鉴权头和接口根地址。
+export function apiBaseUrl(): string {
+  return API_BASE
+}
+
+export function apiOriginUrl(): string {
+  return API_ORIGIN
+}
+
+export function authBaseHeader(): any {
+  return baseHeader()
 }
 
 function baseHeader(): any {
@@ -203,8 +216,13 @@ function doRequest(method: string, path: string, data: any, timeout: number, can
           reject(new Error(msg))
           return
         }
-        const code: number = body.code
+        const code: any = body.code
         if (code == 0) {
+          resolve(body.data)
+          return
+        }
+        // 插件代理接口直接返回 { data } 包裹，没有业务 code 字段。
+        if (code == null && body.data != null) {
           resolve(body.data)
           return
         }

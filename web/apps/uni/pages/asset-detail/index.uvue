@@ -111,7 +111,9 @@
       <!-- 创作内容 -->
       <view v-if="content != ''" class="card">
         <text class="card-title">{{ tr('创作内容') }}</text>
-        <text class="content-text">{{ content }}</text>
+        <scroll-view scroll-y class="content-scroll">
+          <text class="content-text">{{ content }}</text>
+        </scroll-view>
       </view>
 
       <!-- 下载原文件 / 删除 / 举报入口 -->
@@ -582,7 +584,8 @@ onUnload(() => {
 
 <style>
 .page {
-  flex: 1;
+  width: 100%;
+  background-color: var(--cs-bg, #f6f8fc);
 }
 
 .detail {
@@ -772,8 +775,12 @@ onUnload(() => {
   text-align: right;
 }
 
-.content-text {
+.content-scroll {
+  max-height: 360rpx;
   margin-top: 12rpx;
+}
+
+.content-text {
   font-size: 28rpx;
   line-height: 44rpx;
   color: var(--cs-muted, #334155);

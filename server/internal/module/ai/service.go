@@ -3697,15 +3697,19 @@ func (s *Service) AutoCreate(ctx context.Context, in AutoCreateInput) (*AutoCrea
 
 // SpeechInput 语音合成入参。
 type SpeechInput struct {
-	Text        string
-	Voice       string
-	Format      string
-	ProviderKey string
-	Model       string
-	Scene       string
-	RequestID   string
-	UserType    string
-	UserID      string
+	Text         string
+	Voice        string
+	Format       string
+	ProviderKey  string
+	Model        string
+	Scene        string
+	RequestID    string
+	UserType     string
+	UserID       string
+	Speed        float64
+	Pitch        int
+	Instructions []string
+	SessionID    string
 }
 
 // GenerateSpeech 同步合成语音并落地为音频资产。
@@ -3765,7 +3769,7 @@ func (s *Service) GenerateSpeech(ctx context.Context, in SpeechInput) (*AssetVie
 		defer s.releaseHold(ctx, requestID)
 	}
 
-	result, err := provider.Speech(ctx, SpeechRequest{Model: rp.Model, Input: text, Voice: voice, Format: format})
+	result, err := provider.Speech(ctx, SpeechRequest{Model: rp.Model, Input: text, Voice: voice, Format: format, Speed: in.Speed, Pitch: in.Pitch, Instructions: in.Instructions, SessionID: in.SessionID})
 	if err != nil {
 		s.recordFailure(ctx, UsageLog{
 			Capability: CapTTS, Scene: scene, Provider: rp.ProviderKey, Model: rp.Model,
@@ -3890,7 +3894,8 @@ func (s *Service) PreviewSpeech(ctx context.Context, in SpeechInput) (string, er
 	}
 	// 试听统一输出 mp3，保证缓存文件扩展名与内容稳定。
 	const format = "mp3"
-	sum := sha256.Sum256([]byte(rp.ProviderKey + "|" + rp.Model + "|" + voice + "|" + text))
+	optKey := fmt.Sprintf("|%v|%v|%v", in.Speed, in.Pitch, strings.Join(in.Instructions, ","))
+	sum := sha256.Sum256([]byte(rp.ProviderKey + "|" + rp.Model + "|" + voice + "|" + text + optKey))
 	prefix := "platform"
 	if tc := core.TenantFrom(ctx); tc != nil && tc.ID != "" {
 		prefix = "tenants/" + tc.ID
@@ -3898,10 +3903,15 @@ func (s *Service) PreviewSpeech(ctx context.Context, in SpeechInput) (string, er
 	// 缓存路径不按月分目录，保证同一音色的试听文件长期复用。
 	path := prefix + "/ai/tts-preview/" + hex.EncodeToString(sum[:16]) + ".mp3"
 	if rc, err := s.st.Get(ctx, path); err == nil {
+		// 对象存储 Get 返回惰性读取器，必须实际读取探测一次，避免缺失的对象被误判为缓存命中。
+		var probe [1]byte
+		_, rerr := rc.Read(probe[:])
 		_ = rc.Close()
-		return storage.MediaURL(path), nil
+		if rerr == nil || errors.Is(rerr, io.EOF) {
+			return storage.MediaURL(path), nil
+		}
 	}
-	result, err := provider.Speech(ctx, SpeechRequest{Model: rp.Model, Input: text, Voice: voice, Format: format})
+	result, err := provider.Speech(ctx, SpeechRequest{Model: rp.Model, Input: text, Voice: voice, Format: format, Speed: in.Speed, Pitch: in.Pitch, Instructions: in.Instructions, SessionID: in.SessionID})
 	if err != nil {
 		return "", core.AIUnavailable(err.Error())
 	}

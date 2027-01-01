@@ -84,7 +84,7 @@ func (s *Service) StreamSpeech(ctx context.Context, in SpeechInput, onStart func
 		}
 	}
 
-	req := SpeechRequest{Model: rp.Model, Input: text, Voice: voice, Format: format}
+	req := SpeechRequest{Model: rp.Model, Input: text, Voice: voice, Format: format, Speed: in.Speed, Pitch: in.Pitch, Instructions: in.Instructions, SessionID: in.SessionID}
 	audioBytes := 0
 	firstChunkMs := 0
 	emitChunk := func(chunk []byte) error {

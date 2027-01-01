@@ -135,10 +135,14 @@ type ImageProvider interface {
 
 // SpeechRequest 语音合成请求。
 type SpeechRequest struct {
-	Model  string
-	Input  string
-	Voice  string
-	Format string
+	Model        string
+	Input        string
+	Voice        string
+	Format       string
+	Speed        float64
+	Pitch        int
+	Instructions []string
+	SessionID    string
 }
 
 // SpeechResult 语音合成结果。
@@ -1203,6 +1207,9 @@ func (p *openAICompat) Speech(ctx context.Context, req SpeechRequest) (*SpeechRe
 		"input":           req.Input,
 		"voice":           voice,
 		"response_format": format,
+	}
+	if req.Speed > 0 {
+		body["speed"] = req.Speed
 	}
 	p.mergeParams(body)
 	raw, err := json.Marshal(body)

@@ -152,6 +152,8 @@ export function applyAccentCss(): void {
   if (root == null || root.style == null) return
   const palette: ThemePalette = currentPalette()
   const accent: string = palette.accent
+  // 暗色主题（含暗夜黑）同步到根节点类名，供 H5 插件应用统一收敛阴影等样式。
+  root.classList?.toggle('deco-dark', isDarkColor(palette.bg))
   root.style.setProperty('--cs-accent', accent)
   root.style.setProperty('--cs-accent-soft', accentAlpha(0.10, accent))
   root.style.setProperty('--cs-accent-line', accentAlpha(0.24, accent))

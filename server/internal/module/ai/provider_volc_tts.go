@@ -59,6 +59,26 @@ func (v *volcTTS) resolveURL(voice string) string {
 	return v.host() + ep
 }
 
+// applyVolcVoiceOptions 写入豆包语音合成 3.0 的表达参数，让朗读语气更接近真人。
+func applyVolcVoiceOptions(body map[string]any, req SpeechRequest) {
+	settings := map[string]any{}
+	if req.Speed >= 0.5 && req.Speed <= 2.0 && req.Speed != 1.0 {
+		settings["speed"] = req.Speed
+	}
+	if req.Pitch >= -12 && req.Pitch <= 12 && req.Pitch != 0 {
+		settings["pitch"] = req.Pitch
+	}
+	if len(req.Instructions) > 0 {
+		settings["instructions"] = req.Instructions
+	}
+	if len(settings) > 0 {
+		body["voice_settings"] = settings
+	}
+	if strings.TrimSpace(req.SessionID) != "" {
+		body["session_id"] = strings.TrimSpace(req.SessionID)
+	}
+}
+
 // normalizeVolcVoice 未指定音色或传入通用音色名时回落到中文默认音色。
 func normalizeVolcVoice(voice string) string {
 	voice = strings.TrimSpace(voice)
@@ -109,6 +129,7 @@ func (v *volcTTS) Speech(ctx context.Context, req SpeechRequest) (*SpeechResult,
 		"enable_subtitle": false,
 		"output_format":   audioParams,
 	}
+	applyVolcVoiceOptions(body, req)
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, err

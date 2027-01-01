@@ -318,6 +318,15 @@ onBeforeUnmount(() => {
   border-style: solid;
   border-color: #d9deea;
   border-top-color: #2f6bff;
+  animation-name: deco-tab-spin;
+  animation-duration: 0.8s;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes deco-tab-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 .deco-loading-text {

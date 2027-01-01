@@ -82,7 +82,7 @@ import { localizedText, onContentTranslated, offContentTranslated } from '../../
 import { setEmbedPreview } from '../../utils/preview.uts'
 import { getToken, getSiteCode, saveUser, setToken, setSiteCode } from '../../utils/storage.uts'
 import { WEB_BASE, WAP_BASE } from '../../utils/config.uts'
-import { ensureHostBridge, isHostBridgeReady, isHostLoginDelivered, isHostWebview, notifyHostLoginRequired, notifyHostOpenLiveStudio, setHostWebview } from '../../utils/host.uts'
+import { ensureHostBridge, isHostBridgeReady, isHostLoginDelivered, isHostWebview, isWechatWebview, notifyHostLoginRequired, notifyHostOpenLiveStudio, setHostWebview } from '../../utils/host.uts'
 import { liveStudioUrl } from '../../utils/util.uts'
 import { getSafeAreaBottom, getStatusBarHeight, hasStickyNavbar } from '../../utils/safe-area.uts'
 import { readPageCache, writePageCache } from '../../utils/page-cache.uts'
@@ -614,6 +614,7 @@ function webviewUrl(): string {
   // #ifndef H5
   url = url + '&nav=0'
   // #endif
+  console.log(url)
   return url
 }
 
@@ -820,6 +821,8 @@ function mountModule() {
     locale: getLocale(),
     // 宿主是否已有原生标题栏：插件据此隐藏自带返回按钮，避免双重导航。
     hostNav: hostNav.value,
+    // 仅在原生 App 的 web-view 内为 true：插件据此决定是否启用原生后台播报 / USB 声卡 / 悬浮窗。
+    isAppHost: isHostWebview() && !isWechatWebview(),
     // 插件接口鉴权失败时回调宿主：web-view 里由宿主跳登录，普通浏览器仍走 H5 登录页。
     onAuthRequired: function () {
       handleAuthRequired()

@@ -3,6 +3,87 @@
     <cs-navbar :title="pageTitle != '' ? pageTitle : tr('AI直推开播')" />
 
     <view class="body">
+      <!-- 原生后台播报模式：复用 APP 原生页，负责播报播放、USB 声卡强制路由与原生悬浮窗 -->
+      <view v-if="broadcastMode" class="broadcast-page">
+        <view class="broadcast-hero">
+          <view class="row-between">
+            <text class="broadcast-hero-title">{{ tr('AI 后台播报') }}</text>
+            <text :class="['badge', broadcastActive ? 'badge-live' : 'badge-error']">{{ broadcastStatusText() }}</text>
+          </view>
+          <text class="broadcast-room">{{ broadcastTitle }}</text>
+          <view class="broadcast-now-box">
+            <text class="broadcast-now-role">{{ broadcastNowRole != '' ? broadcastNowRole : tr('当前播报') }}</text>
+            <text class="broadcast-now-text">{{ broadcastNowText }}</text>
+          </view>
+          <view class="btn-row broadcast-actions">
+            <view :class="['btn', broadcastPaused ? 'btn-primary' : 'btn-ghost']" @click="toggleBroadcastPause">
+              <text :class="['btn-text', broadcastPaused ? 'btn-text-primary' : 'btn-text-ghost']">{{ broadcastPaused ? tr('继续播报') : tr('暂停播报') }}</text>
+            </view>
+            <view class="btn btn-ghost btn-gap" @click="openDouyinAppAction">
+              <text class="btn-text btn-text-ghost">{{ tr('打开抖音') }}</text>
+            </view>
+            <view class="btn btn-ghost btn-gap" @click="toggleBroadcastOverlay">
+              <text class="btn-text btn-text-ghost">{{ overlayShown ? tr('关闭悬浮窗') : tr('开启悬浮窗') }}</text>
+            </view>
+          </view>
+        </view>
+
+        <view class="card">
+          <view class="row-between">
+            <text class="section-title">{{ tr('USB 声卡输出') }}</text>
+            <text :class="['badge', usbRouteOn && usbRouteActive ? 'badge-live' : '']">{{ usbStatusText() }}</text>
+          </view>
+          <view class="usb-toggle-row" @click="toggleUsbRoute">
+            <view class="usb-toggle-info">
+              <text class="usb-toggle-title">{{ tr('强制播报音频路由到 USB 声卡') }}</text>
+              <text class="usb-toggle-sub">{{ usbDetailText() }}</text>
+            </view>
+            <view :class="['switch-box', usbRouteOn ? 'switch-box-on' : '']">
+              <view :class="['switch-dot', usbRouteOn ? 'switch-dot-on' : '']"></view>
+            </view>
+          </view>
+          <text class="hint">{{ tr('手机实景直播：Type-C 内录头或直播声卡插到手机后开启此开关，再切到抖音开实景直播，麦选择外接 USB 声卡，播报声就会进入直播间。') }}</text>
+          <text v-if="usbRouteOn && !usbRouteActive" class="warn-text">{{ tr('未检测到 USB 声卡输出设备，请插好 Type-C 声卡后点击上方开关重试；插上后也会自动重试。') }}</text>
+          <view class="btn-row">
+            <view class="btn btn-ghost" @click="retryUsbRoute">
+              <text class="btn-text btn-text-ghost">{{ tr('刷新声卡状态') }}</text>
+            </view>
+          </view>
+        </view>
+
+        <view class="card">
+          <view class="row-between">
+            <text class="section-title">{{ tr('直播间评论') }}</text>
+            <text class="hint-inline">{{ broadcastCommentsView.length }} {{ tr('条') }}</text>
+          </view>
+          <view v-if="broadcastCommentsView.length == 0" class="comment-empty">
+            <text class="hint">{{ tr('暂无评论，切到抖音直播间后悬浮窗会同步滚动评论。') }}</text>
+          </view>
+          <view v-for="(line, idx) in broadcastCommentsView" :key="idx" class="comment-item">
+            <text class="comment-line">{{ line }}</text>
+          </view>
+        </view>
+
+        <view class="card">
+          <view class="row-between">
+            <text class="section-title">{{ tr('播报控制') }}</text>
+            <text :class="['badge', broadcastPlaying ? 'badge-live' : '']">{{ broadcastPlaying ? tr('播报中') : tr('空闲') }}</text>
+          </view>
+          <text class="hint">{{ tr('本页由 APP 原生能力播放主播与助播语音，切到抖音或其他直播间后可在系统悬浮窗查看当前播报和评论，并控制暂停/继续。离开本页会自动停止播报并恢复系统音频路由。') }}</text>
+          <text v-if="broadcastError != ''" class="warn-text">{{ broadcastError }}</text>
+          <view class="btn-row">
+            <view :class="['btn', broadcastEndingSession ? 'btn-ghost' : 'btn-danger']" @click="stopLiveSessionPage">
+              <text :class="['btn-text', broadcastEndingSession ? 'btn-text-ghost' : 'btn-text-primary']">{{ broadcastEndingSession ? tr('下播中…') : tr('下播') }}</text>
+            </view>
+            <view class="btn btn-ghost btn-gap" @click="stopBroadcastPage">
+              <text class="btn-text btn-text-ghost">{{ tr('结束播报') }}</text>
+            </view>
+          </view>
+          <text class="hint">{{ tr('「下播」会结束当前直播场次；「结束播报」只关闭本机后台播报，不结束直播场次。') }}</text>
+        </view>
+      </view>
+
+      <view v-if="!broadcastMode">
       <!-- 直播画面与直推控制 -->
       <view class="card">
         <view class="row-between">
@@ -186,6 +267,7 @@
         </view>
         <text class="hint">{{ tr('实时数字人为分段流式会话：每段复用数字人任务链路（内容审核、点数预授权、按秒计费、资产入库），按 seq 顺序播放衔接；离开页面会自动关闭会话。') }}</text>
       </view>
+      </view>
     </view>
   </view>
 </template>
@@ -199,10 +281,27 @@ import {
   avatarSessionEvents,
 } from '../../utils/api.uts'
 import { requireLogin, toast, fileUrl, intOf } from '../../utils/util.uts'
+import { get, post, apiBaseUrl, apiOriginUrl, authBaseHeader } from '../../utils/request.uts'
 import { withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 import { chooseLocalMedia, toDataUrl } from '../../utils/attach-picker.uts'
 import { readString, writeString } from '../../utils/storage.uts'
+// #ifdef APP-ANDROID
+import {
+  canDrawLiveOverlay,
+  requestLiveOverlayPermission,
+  setLiveOverlayActionHandler,
+  showLiveOverlay,
+  updateLiveOverlay,
+  hideLiveOverlay,
+  openDouyinApp,
+  setUsbAudioRoute,
+  getUsbAudioStatus,
+  playLiveAudio,
+  isLiveAudioPlaying,
+  stopLiveAudio,
+} from '@/uni_modules/cs-live-overlay'
+// #endif
 
 const inst: any = getCurrentInstance()
 const pageProxy: any = inst != null ? inst.proxy : null
@@ -250,6 +349,51 @@ let speechStartAt: number = 0
 let innerAudio: any = null
 let h5Audio: any = null
 
+// 原生后台播报状态：由 APP 内崇胜智播「开播/开启播报」进入，复用原生页承接播报、USB 声卡路由与悬浮窗。
+const broadcastMode = ref(false)
+const broadcastActive = ref(false)
+const broadcastPaused = ref(false)
+const broadcastPlaying = ref(false)
+const broadcastTitle = ref('崇胜智播 · 后台播报')
+const broadcastRoomName = ref('')
+const broadcastNowText = ref('等待下发话术…')
+const broadcastNowRole = ref('')
+const broadcastStatusLine = ref('')
+const broadcastError = ref('')
+const broadcastCommentsView = ref<string[]>([])
+const overlayShown = ref(false)
+const usbRouteOn = ref(true)
+const usbRouteActive = ref(false)
+const usbHasOutput = ref(false)
+const usbHasInput = ref(false)
+const usbOutputName = ref('')
+const usbInputName = ref('')
+let broadcastRoomId = ''
+let broadcastSessionId = ''
+let broadcastPollTimer: any = null
+let broadcastHeartbeatTimer: any = null
+let broadcastPolling = false
+let broadcastUtterances: any[] = []
+let broadcastPlayedIds: string[] = []
+let broadcastFailedIds: string[] = []
+let broadcastLastHostId = ''
+let broadcastCohostTriggeredHostId = ''
+let broadcastCurrent: any = null
+let broadcastPlayingId = ''
+let broadcastDownloadedPath = ''
+let broadcastPlayToken = 0
+let broadcastPlaybackTimer: any = null
+let broadcastNextTimer: any = null
+let broadcastUniPlayer: any = null
+let broadcastUniDone = false
+let broadcastUniError = ''
+let broadcastUniMode = false
+let broadcastInterruptPolicy = 'old_audio'
+let broadcastOverlayRequested = false
+const broadcastEnded = ref(false)
+const broadcastEndingSession = ref(false)
+let broadcastStopping = false
+
 // AI 实时数字人状态
 const avatarImage = ref('')
 const avatarMode = ref('standard')
@@ -282,7 +426,7 @@ function decodeParam(raw: string): string {
     return raw
   }
 }
-function onLoad(options: any) {
+onLoad((options: any) => {
   // #ifdef H5
   try {
     if (uni.getWindowInfo().windowWidth > 480) narrow.value = true
@@ -299,6 +443,16 @@ function onLoad(options: any) {
   if (options.title != null) {
     const v = decodeParam('' + options.title).trim()
     if (v != '') pageTitle.value = v
+  }
+  const isBroadcast = options.broadcast != null && ('' + options.broadcast == '1' || '' + options.broadcast == 'true')
+  if (isBroadcast) {
+    broadcastMode.value = true
+    broadcastRoomId = options.roomId != null ? decodeParam('' + options.roomId).trim() : ''
+    broadcastSessionId = options.sessionId != null ? decodeParam('' + options.sessionId).trim() : ''
+    if (pageTitle.value == '') pageTitle.value = tr('AI 后台播报')
+    broadcastTitle.value = pageTitle.value
+    startBroadcastMode()
+    return
   }
   if (options.rtmp != null) {
     const v = decodeParam('' + options.rtmp).trim()
@@ -325,11 +479,18 @@ function onLoad(options: any) {
   const qHuman = options.humanText != null ? decodeParam('' + options.humanText) : ''
   if (qSpeech != '' || qText != '') speechText.value = qSpeech != '' ? qSpeech : qText
   if (qHuman != '' || qText != '') humanText.value = qHuman != '' ? qHuman : qText
-}
+})
 onUnload(() => {
+  stopBroadcastMode(true)
   releaseSpeech()
   releaseAvatarSession()
   stopPush(true)
+})
+onShow(() => {
+  if (broadcastMode.value && broadcastActive.value) {
+    refreshUsbStatus(false)
+    ensureBroadcastOverlay()
+  }
 })
 
 // ------------------------------ 推流 ------------------------------
@@ -1000,6 +1161,869 @@ function releaseAvatarSession() {
     closeAvatarSession(id).catch(function () {})
   }
 }
+
+// ------------------------------ 原生后台播报 ------------------------------
+
+function broadcastProxyRoot(): string {
+  return '/client/plugins/ai-live-saas/proxy'
+}
+
+function broadcastStatusText(): string {
+  if (broadcastEndingSession.value) return tr('下播中…')
+  if (broadcastEnded.value) return tr('直播已结束')
+  if (!broadcastActive.value) return tr('准备中')
+  if (broadcastPaused.value) return tr('已暂停')
+  return tr('播报中')
+}
+
+function usbStatusText(): string {
+  if (usbRouteOn.value && usbRouteActive.value) return tr('已路由到 USB 声卡')
+  if (usbHasOutput.value) return usbRouteOn.value ? tr('检测到声卡，未启用') : tr('已关闭路由')
+  return tr('未检测到 USB 声卡')
+}
+
+function usbDetailText(): string {
+  if (usbHasOutput.value) {
+    const outName = usbOutputName.value != '' ? usbOutputName.value : tr('USB 输出设备')
+    const inPart = usbHasInput.value ? (tr('输入：') + (usbInputName.value != '' ? usbInputName.value : tr('USB 输入设备'))) : tr('输入：未检测到')
+    return tr('输出：') + outName + ' · ' + inPart
+  }
+  return tr('请将 Type-C 内录头或直播声卡插入手机')
+}
+
+function refreshUsbStatus(notify: boolean) {
+  // #ifdef APP-ANDROID
+  const st: any = getUsbAudioStatus()
+  if (st != null) {
+    usbHasOutput.value = st.usbOutput == true
+    usbHasInput.value = st.usbInput == true
+    usbOutputName.value = st.usbOutputName != null ? '' + st.usbOutputName : ''
+    usbInputName.value = st.usbInputName != null ? '' + st.usbInputName : ''
+    usbRouteActive.value = st.routed == true
+  }
+  // #endif
+  if (notify) updateBroadcastOverlay()
+}
+
+function applyUsbRoute(enable: boolean) {
+  // #ifdef APP-ANDROID
+  if (enable) {
+    const wasActive = usbRouteActive.value
+    const ok = setUsbAudioRoute(true)
+    refreshUsbStatus(false)
+    usbRouteActive.value = ok
+    if (ok && !wasActive) toast(tr('播报输出已切换到 USB 声卡'))
+    if (!ok) toast(tr('未检测到 USB 声卡，请插好 Type-C 声卡后重试'))
+  } else {
+    setUsbAudioRoute(false)
+    refreshUsbStatus(false)
+    usbRouteActive.value = false
+  }
+  // #endif
+  updateBroadcastOverlay()
+}
+
+function toggleUsbRoute() {
+  usbRouteOn.value = !usbRouteOn.value
+  applyUsbRoute(usbRouteOn.value)
+}
+
+function retryUsbRoute() {
+  if (usbRouteOn.value) {
+    applyUsbRoute(true)
+  } else {
+    refreshUsbStatus(true)
+    toast(tr('已刷新声卡状态'))
+  }
+}
+
+function buildOverlayOptions(): any {
+  const nowText = (broadcastNowRole.value != '' ? broadcastNowRole.value + '：' : '') + broadcastNowText.value
+  const comments = broadcastCommentsView.value.length > 0 ? broadcastCommentsView.value.join('\n') : tr('暂无评论')
+  return {
+    title: broadcastTitle.value,
+    status: broadcastStatusText() + ' · ' + usbStatusText(),
+    nowText: nowText,
+    commentsText: comments,
+    openLabel: tr('进入抖音'),
+    toggleLabel: broadcastPaused.value ? tr('继续播报') : tr('暂停播报'),
+  }
+}
+
+function updateBroadcastOverlay() {
+  if (!overlayShown.value) return
+  // #ifdef APP-ANDROID
+  updateLiveOverlay(buildOverlayOptions())
+  // #endif
+}
+
+function hideBroadcastOverlay() {
+  // #ifdef APP-ANDROID
+  hideLiveOverlay()
+  // #endif
+  overlayShown.value = false
+  updateBroadcastOverlay()
+}
+
+function setupBroadcastOverlayHandler() {
+  // #ifdef APP-ANDROID
+  setLiveOverlayActionHandler((action: string) => {
+    if (action == 'open_douyin') {
+      openDouyinAppAction()
+    } else if (action == 'toggle_pause') {
+      toggleBroadcastPause()
+    } else if (action == 'hide_overlay') {
+      hideBroadcastOverlay()
+    }
+  })
+  // #endif
+}
+
+function ensureBroadcastOverlay() {
+  if (!broadcastActive.value || broadcastEnded.value) return
+  // #ifdef APP-ANDROID
+  if (!canDrawLiveOverlay()) {
+    if (!broadcastOverlayRequested) {
+      broadcastOverlayRequested = true
+      toast(tr('请授予悬浮窗权限，授权返回后自动显示'))
+      requestLiveOverlayPermission()
+    }
+    overlayShown.value = false
+    return
+  }
+  const ok = showLiveOverlay(buildOverlayOptions())
+  overlayShown.value = ok
+  if (ok) updateBroadcastOverlay()
+  // #endif
+}
+
+function toggleBroadcastOverlay() {
+  if (overlayShown.value) {
+    hideBroadcastOverlay()
+    return
+  }
+  broadcastOverlayRequested = false
+  ensureBroadcastOverlay()
+  if (!overlayShown.value) {
+    // #ifndef APP-ANDROID
+    toast(tr('悬浮窗仅支持 Android App'))
+    // #endif
+  }
+}
+
+function openDouyinAppAction() {
+  // #ifdef APP-ANDROID
+  const ok = openDouyinApp()
+  if (!ok) toast(tr('未检测到抖音客户端'))
+  // #endif
+  // #ifndef APP-ANDROID
+  toast(tr('请在 App 内使用'))
+  // #endif
+}
+
+function broadcastAudioUrl(raw: string): string {
+  if (raw == '') return ''
+  if (raw.startsWith('http://') || raw.startsWith('https://')) return raw
+  if (raw.startsWith('/api/') || raw.startsWith('/storage/')) return apiOriginUrl() + raw
+  const base = apiBaseUrl() + broadcastProxyRoot()
+  return base + (raw.startsWith('/') ? raw : '/' + raw)
+}
+
+function downloadBroadcastAudio(url: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const headers: any = authBaseHeader()
+    uni.downloadFile({
+      url: url,
+      header: headers,
+      success: (res: any) => {
+        const status = res != null && res.statusCode != null ? intOf(res.statusCode) : 0
+        const path = res != null && res.tempFilePath != null ? '' + res.tempFilePath : ''
+        if (status == 200 && path != '') {
+          resolve(path)
+          return
+        }
+        reject(new Error(tr('音频下载失败') + '（' + status + '）'))
+      },
+      fail: (err: any) => {
+        const msg = err != null && err.errMsg != null ? '' + err.errMsg : tr('网络异常')
+        reject(new Error(tr('音频下载失败') + '：' + msg))
+      },
+    })
+  })
+}
+
+function broadcastUtteranceTime(u: any): number {
+  if (u == null || u.createdAt == null) return 0
+  if (typeof u.createdAt == 'number') return u.createdAt
+  const raw = '' + u.createdAt
+  const t = Date.parse(raw)
+  return isNaN(t) ? 0 : t
+}
+
+function isBroadcastUtteranceReady(u: any): boolean {
+  if (u == null) return false
+  if (('' + u.status) != 'ready') return false
+  if (u.audioUrl == null || ('' + u.audioUrl) == '') return false
+  const uid = '' + u.id
+  if (uid == '' || uid == broadcastPlayingId) return false
+  if (broadcastPlayedIds.indexOf(uid) >= 0) return false
+  if (broadcastFailedIds.indexOf(uid) >= 0) return false
+  return true
+}
+
+function isBroadcastDanmakuReply(u: any): boolean {
+  if (u == null) return false
+  if (('' + u.playType) == 'interrupt_resume') return true
+  const src = u.source != null ? '' + u.source : ''
+  return src == 'danmaku' || src == 'rule' || src == 'control' || src == 'guide'
+}
+
+function shouldInterruptBroadcast(current: any, next: any): boolean {
+  if (current == null || next == null || ('' + current.id) == ('' + next.id)) return false
+  if (('' + next.role) == 'cohost') return false
+  const policy = broadcastInterruptPolicy
+  if (('' + next.playType) == 'interrupt') return true
+  if (isBroadcastDanmakuReply(next)) return !isBroadcastDanmakuReply(current)
+  if (isBroadcastDanmakuReply(current)) return false
+  if (policy == 'no_interrupt') return false
+  if (policy != 'new_audio') return false
+  const curPriority = current.priority != null ? intOf(current.priority) : 0
+  const nextPriority = next.priority != null ? intOf(next.priority) : 0
+  if (nextPriority > curPriority) return true
+  const scriptLike = function (src: string): boolean {
+    return src == 'script' || src == 'proactive' || src == 'auto_insert'
+  }
+  const curSrc = current.source != null ? '' + current.source : ''
+  const nextSrc = next.source != null ? '' + next.source : ''
+  if (scriptLike(nextSrc) && scriptLike(curSrc)) return false
+  return broadcastUtteranceTime(next) > broadcastUtteranceTime(current)
+}
+
+function pickBroadcastDanmakuReply(excludeId: string): any {
+  let best: any = null
+  for (let i = 0; i < broadcastUtterances.length; i++) {
+    const u: any = broadcastUtterances[i]
+    if (!isBroadcastUtteranceReady(u) || ('' + u.id) == excludeId) continue
+    if (!isBroadcastDanmakuReply(u)) continue
+    if (best == null || broadcastUtteranceTime(u) < broadcastUtteranceTime(best)) best = u
+  }
+  return best
+}
+
+function pickBroadcastNext(): any {
+  // 主播刚播完时优先接上绑定本句的助播捧哏短句
+  if (broadcastLastHostId != '') {
+    let bestCohost: any = null
+    for (let i = 0; i < broadcastUtterances.length; i++) {
+      const u: any = broadcastUtterances[i]
+      if (!isBroadcastUtteranceReady(u)) continue
+      if (('' + u.role) != 'cohost') continue
+      if (('' + u.replyTo) != broadcastLastHostId) continue
+      if (bestCohost == null || broadcastUtteranceTime(u) < broadcastUtteranceTime(bestCohost)) bestCohost = u
+    }
+    if (bestCohost != null) return bestCohost
+  }
+  let best: any = null
+  let bestRank = 0
+  let bestPriority = 0
+  let bestTime = 0
+  for (let i = 0; i < broadcastUtterances.length; i++) {
+    const u: any = broadcastUtterances[i]
+    if (!isBroadcastUtteranceReady(u)) continue
+    const role = '' + u.role
+    const replyTo = u.replyTo != null ? '' + u.replyTo : ''
+    // 绑定到主播句的助播只跟随该主播句播放，避免抢在主播前面；
+    // 但如果它绑定的主播句已经播完（晚到的助播），允许在队列空闲时兜底补播，不能一直卡在待播队列里。
+    if (role == 'cohost' && replyTo != '' && replyTo != broadcastLastHostId) {
+      let hostPending = false
+      for (let j = 0; j < broadcastUtterances.length; j++) {
+        const h: any = broadcastUtterances[j]
+        if (h == null || ('' + h.id) != replyTo) continue
+        const hs = '' + h.status
+        if ((hs == 'ready' || hs == 'generating') && broadcastPlayedIds.indexOf('' + h.id) < 0) {
+          hostPending = true
+        }
+        break
+      }
+      if (hostPending) continue
+    }
+    const rank = ('' + u.playType) == 'interrupt' ? 2 : (isBroadcastDanmakuReply(u) ? 1 : 0)
+    const priority = u.priority != null ? intOf(u.priority) : 0
+    const time = broadcastUtteranceTime(u)
+    if (best == null) {
+      best = u
+      bestRank = rank
+      bestPriority = priority
+      bestTime = time
+      continue
+    }
+    let better = false
+    if (rank != bestRank) {
+      better = rank > bestRank
+    } else if (priority != bestPriority) {
+      better = priority > bestPriority
+    } else if (broadcastInterruptPolicy == 'new_audio') {
+      better = time > bestTime
+    } else {
+      better = time < bestTime
+    }
+    if (better) {
+      best = u
+      bestRank = rank
+      bestPriority = priority
+      bestTime = time
+    }
+  }
+  return best
+}
+
+function triggerBroadcastCohostReact(u: any) {
+  if (broadcastSessionId == '' || u == null || u.text == null) return
+  if (('' + u.role) != 'host') return
+  const src = u.source != null ? '' + u.source : ''
+  if (src != 'script' && src != 'play_script') return
+  const uid = '' + u.id
+  if (broadcastCohostTriggeredHostId == uid) return
+  broadcastCohostTriggeredHostId = uid
+  post(
+    broadcastProxyRoot() + '/sessions/' + encodeURIComponent(broadcastSessionId) + '/cohost/react',
+    { text: '' + u.text, utteranceId: uid },
+  ).catch(function () {})
+}
+
+function startUniBroadcastAudio(filePath: string, rate: number): boolean {
+  try {
+    if (broadcastUniPlayer == null) {
+      broadcastUniPlayer = uni.createInnerAudioContext()
+      broadcastUniPlayer.onEnded(function () {
+        broadcastUniDone = true
+      })
+      broadcastUniPlayer.onError(function () {
+        broadcastUniDone = true
+        broadcastUniError = tr('音频播放失败')
+      })
+    }
+    broadcastUniMode = true
+    broadcastUniDone = false
+    broadcastUniError = ''
+    broadcastUniPlayer.stop()
+    broadcastUniPlayer.src = filePath
+    const safeRate = rate > 0.5 && rate < 2.5 ? rate : 1
+    if (Math.abs(safeRate - 1) > 0.01) {
+      try {
+        broadcastUniPlayer.playbackRate = safeRate
+      } catch (e) {}
+    }
+    broadcastUniPlayer.play()
+    return true
+  } catch (e) {
+    broadcastUniMode = false
+    return false
+  }
+}
+
+function startBroadcastAudioPlayback(filePath: string, rate: number): boolean {
+  // #ifdef APP-ANDROID
+  const forceUsb = usbRouteOn.value && usbRouteActive.value
+  if (playLiveAudio(filePath, forceUsb, rate)) {
+    broadcastUniMode = false
+    return true
+  }
+  // #endif
+  return startUniBroadcastAudio(filePath, rate)
+}
+
+function clearBroadcastNextTimer() {
+  if (broadcastNextTimer != null) {
+    clearTimeout(broadcastNextTimer)
+    broadcastNextTimer = null
+  }
+}
+
+function stopBroadcastAudioOnly() {
+  if (broadcastPlaybackTimer != null) {
+    clearTimeout(broadcastPlaybackTimer)
+    broadcastPlaybackTimer = null
+  }
+  // #ifdef APP-ANDROID
+  if (!broadcastUniMode) stopLiveAudio()
+  // #endif
+  if (broadcastUniPlayer != null) {
+    try {
+      broadcastUniPlayer.stop()
+    } catch (e) {}
+  }
+  broadcastUniMode = false
+  broadcastUniDone = false
+}
+
+function scheduleBroadcastNext(delay: number) {
+  clearBroadcastNextTimer()
+  broadcastNextTimer = setTimeout(function () {
+    broadcastNextTimer = null
+    tryPlayNextBroadcast()
+  }, delay)
+}
+
+function interruptBroadcastCurrent(cur: any) {
+  if (cur == null) return
+  const uid = '' + cur.id
+  broadcastPlayToken += 1
+  clearBroadcastNextTimer()
+  stopBroadcastAudioOnly()
+  broadcastPlaying.value = false
+  broadcastPlayingId = ''
+  broadcastCurrent = null
+  broadcastDownloadedPath = ''
+  if (uid != '' && broadcastPlayedIds.indexOf(uid) < 0) broadcastPlayedIds.push(uid)
+  markBroadcastPlayed(uid)
+}
+
+function tryPlayNextBroadcast() {
+  if (broadcastStopping) return
+  if (!broadcastActive.value || broadcastPaused.value || broadcastEnded.value) return
+  if (broadcastNextTimer != null) return
+  if (broadcastPlaying.value) {
+    const cur = broadcastCurrent
+    if (cur == null) return
+    const reply = isBroadcastDanmakuReply(cur) ? null : pickBroadcastDanmakuReply('' + cur.id)
+    if (reply != null) {
+      interruptBroadcastCurrent(cur)
+      playBroadcastUtterance(reply)
+      return
+    }
+    const next = pickBroadcastNext()
+    if (next != null && shouldInterruptBroadcast(cur, next)) {
+      interruptBroadcastCurrent(cur)
+      playBroadcastUtterance(next)
+    }
+    return
+  }
+  const next = pickBroadcastNext()
+  if (next == null) return
+  playBroadcastUtterance(next)
+}
+
+function pollBroadcastPlayback(uid: string, token: number) {
+  if (token != broadcastPlayToken || broadcastPlayingId != uid || !broadcastPlaying.value) return
+  let playing = false
+  if (broadcastUniMode) {
+    playing = !broadcastUniDone
+  } else {
+    // #ifdef APP-ANDROID
+    playing = isLiveAudioPlaying()
+    // #endif
+  }
+  if (playing) {
+    broadcastPlaybackTimer = setTimeout(function () {
+      broadcastPlaybackTimer = null
+      pollBroadcastPlayback(uid, token)
+    }, 180)
+    return
+  }
+  if (broadcastUniMode && broadcastUniError != '') {
+    failBroadcastUtterance(uid, broadcastUniError)
+    return
+  }
+  finishBroadcastUtterance(uid)
+}
+
+function markBroadcastPlayed(uid: string) {
+  if (broadcastSessionId == '' || uid == '') return
+  post(
+    broadcastProxyRoot() + '/sessions/' + encodeURIComponent(broadcastSessionId) + '/utterances/' + encodeURIComponent(uid) + '/played',
+    {},
+  ).catch(function () {})
+}
+
+function finishBroadcastUtterance(uid: string) {
+  const cur = broadcastCurrent
+  const role = cur != null && cur.role != null ? '' + cur.role : ''
+  stopBroadcastAudioOnly()
+  broadcastPlaying.value = false
+  broadcastPlayingId = ''
+  broadcastCurrent = null
+  broadcastDownloadedPath = ''
+  if (broadcastPlayedIds.indexOf(uid) < 0) broadcastPlayedIds.push(uid)
+  markBroadcastPlayed(uid)
+  if (role == 'host') broadcastLastHostId = uid
+  updateBroadcastOverlay()
+  if (broadcastStopping && !broadcastEndingSession.value) {
+    finishStopBroadcastPage()
+    return
+  }
+  if (broadcastEndingSession.value) return
+  // 主播句播完后立即接对应助播短句；没有则继续下一句主播
+  scheduleBroadcastNext(role == 'host' ? 100 : 180)
+}
+
+function failBroadcastUtterance(uid: string, message: string) {
+  stopBroadcastAudioOnly()
+  broadcastPlaying.value = false
+  broadcastPlayingId = ''
+  broadcastCurrent = null
+  broadcastDownloadedPath = ''
+  if (uid != '' && broadcastFailedIds.indexOf(uid) < 0) broadcastFailedIds.push(uid)
+  broadcastError.value = message
+  broadcastNowText.value = tr('播报异常') + '：' + message
+  toast(message)
+  updateBroadcastOverlay()
+  if (broadcastStopping && !broadcastEndingSession.value) {
+    finishStopBroadcastPage()
+    return
+  }
+  if (broadcastEndingSession.value) return
+  scheduleBroadcastNext(500)
+}
+
+async function playBroadcastUtterance(u: any) {
+  const uid = '' + u.id
+  const token = ++broadcastPlayToken
+  broadcastPlaying.value = true
+  broadcastPlayingId = uid
+  broadcastCurrent = u
+  broadcastDownloadedPath = ''
+  broadcastUniMode = false
+  broadcastUniDone = false
+  broadcastUniError = ''
+  broadcastError.value = ''
+  broadcastNowText.value = u.text != null ? '' + u.text : ''
+  broadcastNowRole.value = ('' + u.role) == 'cohost' ? tr('助播捧哏') : tr('主播')
+  updateBroadcastOverlay()
+  if (('' + u.role) == 'host') triggerBroadcastCohostReact(u)
+  try {
+    const filePath = await downloadBroadcastAudio(broadcastAudioUrl('' + u.audioUrl))
+    if (token != broadcastPlayToken || broadcastPlayingId != uid || !broadcastActive.value || broadcastPaused.value) return
+    broadcastDownloadedPath = filePath
+    const rawRate = u.playRate != null ? Number(u.playRate) : 1
+    const playRate = !isNaN(rawRate) && rawRate > 0.5 && rawRate < 2.5 ? rawRate : 1
+    if (!startBroadcastAudioPlayback(filePath, playRate)) {
+      failBroadcastUtterance(uid, tr('音频播放失败'))
+      return
+    }
+    broadcastPlaybackTimer = setTimeout(function () {
+      broadcastPlaybackTimer = null
+      pollBroadcastPlayback(uid, token)
+    }, 180)
+  } catch (e) {
+    if (token != broadcastPlayToken || broadcastPlayingId != uid) return
+    const msg = e != null && e.message != null ? '' + e.message : tr('音频下载失败')
+    failBroadcastUtterance(uid, msg)
+  }
+}
+
+function cancelCurrentBroadcastPlayback() {
+  broadcastPlayToken += 1
+  clearBroadcastNextTimer()
+  stopBroadcastAudioOnly()
+  broadcastPlaying.value = false
+  broadcastPlayingId = ''
+  broadcastCurrent = null
+  broadcastDownloadedPath = ''
+}
+
+function toggleBroadcastPause() {
+  if (broadcastStopping) return
+  if (!broadcastActive.value || broadcastEnded.value) return
+  if (broadcastPaused.value) {
+    broadcastPaused.value = false
+    if (broadcastNowText.value == tr('播报已暂停')) {
+      broadcastNowText.value = tr('等待下发话术…')
+      broadcastNowRole.value = ''
+    }
+    updateBroadcastOverlay()
+    tryPlayNextBroadcast()
+  } else {
+    broadcastPaused.value = true
+    cancelCurrentBroadcastPlayback()
+    broadcastNowText.value = tr('播报已暂停')
+    broadcastNowRole.value = ''
+    updateBroadcastOverlay()
+  }
+}
+
+function updateBroadcastComments(evs: any[]) {
+  if (evs == null || evs.length == 0) {
+    broadcastCommentsView.value = []
+    return
+  }
+  const list: any[] = []
+  for (let i = 0; i < evs.length; i++) {
+    const e: any = evs[i]
+    if (e == null) continue
+    const kind = e.kind != null ? '' + e.kind : ''
+    if (kind != 'danmaku' && kind != 'comment_in') continue
+    list.push(e)
+  }
+  list.sort(function (a: any, b: any) {
+    const ta = a.createdAt != null ? Date.parse('' + a.createdAt) : 0
+    const tb = b.createdAt != null ? Date.parse('' + b.createdAt) : 0
+    const va = isNaN(ta) ? 0 : ta
+    const vb = isNaN(tb) ? 0 : tb
+    return va - vb
+  })
+  const start = list.length > 8 ? list.length - 8 : 0
+  const lines: string[] = []
+  for (let i = start; i < list.length; i++) {
+    const e: any = list[i]
+    const name = e.userName != null && '' + e.userName != '' ? '' + e.userName : (e.user != null ? '' + e.user : tr('观众'))
+    const content = e.content != null ? ('' + e.content).trim() : ''
+    if (content == '') continue
+    lines.push(name + '：' + content)
+  }
+  broadcastCommentsView.value = lines
+}
+
+function sendBroadcastSpeaker(active: boolean) {
+  if (broadcastSessionId == '') return
+  post(
+    broadcastProxyRoot() + '/sessions/' + encodeURIComponent(broadcastSessionId) + '/speaker',
+    { active: active },
+  ).catch(function () {})
+}
+
+function startBroadcastPoll() {
+  if (broadcastPollTimer != null) clearInterval(broadcastPollTimer)
+  broadcastPollTimer = setInterval(function () {
+    pollBroadcast()
+  }, 1000)
+}
+
+function startBroadcastHeartbeat() {
+  if (broadcastHeartbeatTimer != null) clearInterval(broadcastHeartbeatTimer)
+  broadcastHeartbeatTimer = setInterval(function () {
+    if (broadcastActive.value && !broadcastEnded.value && broadcastSessionId != '') sendBroadcastSpeaker(true)
+  }, 5000)
+}
+
+async function pollBroadcast() {
+  if (!broadcastActive.value || broadcastPolling || broadcastRoomId == '') return
+  broadcastPolling = true
+  try {
+    const snap: any = await get(broadcastProxyRoot() + '/rooms/' + encodeURIComponent(broadcastRoomId) + '/monitor')
+    if (!broadcastActive.value) return
+    const sessions: any[] = snap != null && snap.sessions != null ? snap.sessions as any[] : []
+    let live: any = snap != null && snap.active != null && ('' + snap.active.status) == 'live' ? snap.active : null
+    // 场次列表里包含历史场次，只认 status=live 的场次，已下播的场次不能继续当作进行中。
+    if (live == null && broadcastSessionId != '') {
+      for (let i = 0; i < sessions.length; i++) {
+        if (sessions[i] != null && '' + sessions[i].id == broadcastSessionId) {
+          if (('' + sessions[i].status) == 'live') live = sessions[i]
+          break
+        }
+      }
+    }
+    if (live == null) {
+      for (let i = 0; i < sessions.length; i++) {
+        if (sessions[i] != null && ('' + sessions[i].status) == 'live') {
+          live = sessions[i]
+          break
+        }
+      }
+    }
+    if (live == null) {
+      handleBroadcastEnded()
+      return
+    }
+    if (broadcastSessionId == '') {
+      broadcastSessionId = live.id != null ? '' + live.id : ''
+      sendBroadcastSpeaker(true)
+    }
+    if (snap.room != null && snap.room.name != null && '' + snap.room.name != '') {
+      broadcastRoomName.value = '' + snap.room.name
+    } else if (live.title != null && '' + live.title != '') {
+      broadcastRoomName.value = '' + live.title
+    }
+    broadcastUtterances = snap.utterances != null ? snap.utterances as any[] : []
+    const stats: any = snap.stats != null ? snap.stats : null
+    const liveCfg: any = stats != null && stats.liveConfig != null ? stats.liveConfig : null
+    if (liveCfg != null && liveCfg.interruptPolicy != null && ('' + liveCfg.interruptPolicy) != '') {
+      broadcastInterruptPolicy = '' + liveCfg.interruptPolicy
+    }
+    const evs: any[] = snap.events != null ? snap.events as any[] : []
+    updateBroadcastComments(evs)
+    // #ifdef APP-ANDROID
+    if (usbRouteOn.value && !usbRouteActive.value) {
+      if (setUsbAudioRoute(true)) {
+        usbRouteActive.value = true
+        refreshUsbStatus(false)
+        toast(tr('检测到 USB 声卡，播报输出已切换'))
+      } else {
+        refreshUsbStatus(false)
+      }
+    }
+    // #endif
+    updateBroadcastOverlay()
+    tryPlayNextBroadcast()
+  } catch (e) {
+    // 轮询网络波动不打断当前播报，下个周期自动恢复
+  } finally {
+    broadcastPolling = false
+  }
+}
+
+function handleBroadcastEnded() {
+  if (broadcastEnded.value) return
+  broadcastEnded.value = true
+  broadcastActive.value = false
+  cancelCurrentBroadcastPlayback()
+  if (broadcastPollTimer != null) {
+    clearInterval(broadcastPollTimer)
+    broadcastPollTimer = null
+  }
+  if (broadcastHeartbeatTimer != null) {
+    clearInterval(broadcastHeartbeatTimer)
+    broadcastHeartbeatTimer = null
+  }
+  // #ifdef APP-ANDROID
+  setUsbAudioRoute(false)
+  hideLiveOverlay()
+  // #endif
+  overlayShown.value = false
+  usbRouteActive.value = false
+  broadcastNowText.value = tr('直播场次已结束')
+  broadcastNowRole.value = ''
+  broadcastError.value = ''
+  uni.setKeepScreenOn({ keepScreenOn: false })
+  toast(tr('直播已结束，已停止后台播报'))
+}
+
+function startBroadcastMode() {
+  if (broadcastRoomId == '') {
+    broadcastError.value = tr('缺少直播间参数，无法开始后台播报')
+    broadcastNowText.value = tr('无法开始播报')
+    toast(broadcastError.value)
+    return
+  }
+  broadcastActive.value = true
+  broadcastEnded.value = false
+  broadcastPaused.value = false
+  broadcastInterruptPolicy = 'old_audio'
+  broadcastNowText.value = tr('等待下发话术…')
+  broadcastNowRole.value = ''
+  broadcastError.value = ''
+  try {
+    uni.setKeepScreenOn({ keepScreenOn: true })
+  } catch (e) {}
+  setupBroadcastOverlayHandler()
+  usbRouteOn.value = true
+  applyUsbRoute(true)
+  ensureBroadcastOverlay()
+  startBroadcastPoll()
+  startBroadcastHeartbeat()
+  pollBroadcast()
+}
+
+function stopBroadcastMode(silent: boolean) {
+  const wasActive = broadcastActive.value
+  broadcastStopping = false
+  broadcastActive.value = false
+  broadcastPlayToken += 1
+  if (broadcastPollTimer != null) {
+    clearInterval(broadcastPollTimer)
+    broadcastPollTimer = null
+  }
+  if (broadcastHeartbeatTimer != null) {
+    clearInterval(broadcastHeartbeatTimer)
+    broadcastHeartbeatTimer = null
+  }
+  clearBroadcastNextTimer()
+  stopBroadcastAudioOnly()
+  if (wasActive && broadcastSessionId != '') sendBroadcastSpeaker(false)
+  // #ifdef APP-ANDROID
+  setUsbAudioRoute(false)
+  setLiveOverlayActionHandler(null)
+  hideLiveOverlay()
+  // #endif
+  overlayShown.value = false
+  usbRouteActive.value = false
+  broadcastPlaying.value = false
+  broadcastPlayingId = ''
+  broadcastCurrent = null
+  broadcastDownloadedPath = ''
+  try {
+    uni.setKeepScreenOn({ keepScreenOn: false })
+  } catch (e) {}
+  if (!silent) toast(tr('已结束后台播报'))
+}
+
+function finishStopBroadcastPage() {
+  broadcastStopping = false
+  stopBroadcastMode(false)
+  uni.navigateBack({
+    fail: function () {
+      uni.redirectTo({ url: '/pages/index/index' })
+    },
+  })
+}
+
+function stopBroadcastPage() {
+  if (broadcastStopping || broadcastEndingSession.value) return
+  clearBroadcastNextTimer()
+  // 关闭播报端时如果当前句正在播放，先让这句说完再停止并退出，不直接掐断。
+  if (broadcastPlaying.value) {
+    broadcastStopping = true
+    updateBroadcastOverlay()
+    return
+  }
+  finishStopBroadcastPage()
+}
+
+function stopLiveSessionPage() {
+  if (broadcastEndingSession.value) return
+  if (broadcastSessionId == '') {
+    toast(tr('缺少场次参数，无法下播'))
+    return
+  }
+  uni.showModal({
+    title: tr('确认下播'),
+    content: tr('下播后会结束当前直播场次，并停止本机后台播报。'),
+    success: (res: any) => {
+      if (!res.confirm) return
+      doStopLiveSession()
+    },
+  })
+}
+
+function doStopLiveSession() {
+  if (broadcastEndingSession.value) return
+  broadcastEndingSession.value = true
+  broadcastStopping = true
+  broadcastError.value = ''
+  clearBroadcastNextTimer()
+  if (broadcastPollTimer != null) {
+    clearInterval(broadcastPollTimer)
+    broadcastPollTimer = null
+  }
+  if (broadcastHeartbeatTimer != null) {
+    clearInterval(broadcastHeartbeatTimer)
+    broadcastHeartbeatTimer = null
+  }
+  updateBroadcastOverlay()
+  post(
+    broadcastProxyRoot() + '/sessions/' + encodeURIComponent(broadcastSessionId) + '/stop',
+    {},
+  ).then(function () {
+    broadcastEndingSession.value = false
+    broadcastEnded.value = true
+    finishStopBroadcastPage()
+  }).catch(function (err: any) {
+    broadcastEndingSession.value = false
+    broadcastStopping = false
+    const msg = err != null && err.message != null ? '' + err.message : tr('下播失败，请重试')
+    // 场次已在别处结束，直接退出播报页。
+    if (msg.indexOf('已结束') >= 0) {
+      broadcastEnded.value = true
+      finishStopBroadcastPage()
+      return
+    }
+    broadcastError.value = msg
+    toast(msg)
+    startBroadcastPoll()
+    startBroadcastHeartbeat()
+    tryPlayNextBroadcast()
+  })
+}
 </script>
 
 <style>
@@ -1300,5 +2324,123 @@ function releaseAvatarSession() {
   margin-top: 8rpx;
   color: #e5484d;
   font-size: 22rpx;
+}
+
+/* 原生后台播报 */
+.broadcast-page {
+  padding-bottom: 20rpx;
+}
+.broadcast-hero {
+  margin-bottom: 24rpx;
+  padding: 28rpx;
+  border-radius: 28rpx;
+  background-color: #0b1220;
+}
+.broadcast-hero-title {
+  color: #ffffff;
+  font-size: 32rpx;
+  font-weight: bold;
+}
+.broadcast-room {
+  display: block;
+  margin-top: 4rpx;
+  color: #94a3b8;
+  font-size: 22rpx;
+}
+.broadcast-now-box {
+  margin-top: 20rpx;
+  padding: 22rpx;
+  border-radius: 20rpx;
+  background-color: rgba(34, 211, 238, 0.14);
+}
+.broadcast-now-role {
+  display: block;
+  color: #7dd3fc;
+  font-size: 22rpx;
+}
+.broadcast-now-text {
+  display: block;
+  margin-top: 8rpx;
+  color: #f8fafc;
+  font-size: 28rpx;
+  line-height: 40rpx;
+}
+.broadcast-actions .btn {
+  height: 76rpx;
+}
+.broadcast-actions .btn-text {
+  font-size: 24rpx;
+}
+.usb-toggle-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8rpx;
+  padding: 20rpx;
+  border-radius: 20rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+.usb-toggle-info {
+  flex: 1;
+  padding-right: 20rpx;
+}
+.usb-toggle-title {
+  display: block;
+  color: var(--cs-text, #1c2837);
+  font-size: 26rpx;
+  font-weight: bold;
+}
+.usb-toggle-sub {
+  display: block;
+  margin-top: 6rpx;
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+  line-height: 32rpx;
+}
+.switch-box {
+  flex-direction: row;
+  align-items: center;
+  width: 84rpx;
+  height: 46rpx;
+  padding: 4rpx;
+  border-radius: 999rpx;
+  background-color: #cbd5e1;
+}
+.switch-box-on {
+  background-color: #22c55e;
+}
+.switch-dot {
+  width: 38rpx;
+  height: 38rpx;
+  border-radius: 999rpx;
+  background-color: #ffffff;
+}
+.switch-dot-on {
+  margin-left: 38rpx;
+}
+.warn-text {
+  display: block;
+  margin-top: 14rpx;
+  color: #d97706;
+  font-size: 22rpx;
+  line-height: 34rpx;
+}
+.hint-inline {
+  color: var(--cs-muted, #7a8796);
+  font-size: 22rpx;
+}
+.comment-empty {
+  padding: 12rpx 0;
+}
+.comment-item {
+  margin-top: 12rpx;
+  padding: 14rpx 18rpx;
+  border-radius: 16rpx;
+  background-color: var(--cs-bg, #f6f8fc);
+}
+.comment-line {
+  color: var(--cs-text, #1c2837);
+  font-size: 24rpx;
+  line-height: 34rpx;
 }
 </style>

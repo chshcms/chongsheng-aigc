@@ -631,13 +631,17 @@ func (h *Handler) CreateDigitalHumanTask(c *gin.Context) {
 
 func (h *Handler) GenerateSpeech(c *gin.Context) {
 	var req struct {
-		Text        string `json:"text" binding:"required"`
-		Voice       string `json:"voice"`
-		Format      string `json:"format"`
-		ProviderKey string `json:"providerKey"`
-		Model       string `json:"model"`
-		Scene       string `json:"scene"`
-		RequestID   string `json:"requestId"`
+		Text         string   `json:"text" binding:"required"`
+		Voice        string   `json:"voice"`
+		Format       string   `json:"format"`
+		ProviderKey  string   `json:"providerKey"`
+		Model        string   `json:"model"`
+		Scene        string   `json:"scene"`
+		RequestID    string   `json:"requestId"`
+		Speed        float64  `json:"speed"`
+		Pitch        int      `json:"pitch"`
+		Instructions []string `json:"instructions"`
+		SessionID    string   `json:"sessionId"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		core.Fail(c, core.BadRequest("参数错误: "+err.Error()))
@@ -648,15 +652,19 @@ func (h *Handler) GenerateSpeech(c *gin.Context) {
 	}
 	auth := core.AuthFrom(c.Request.Context())
 	view, err := h.svc.GenerateSpeech(c.Request.Context(), SpeechInput{
-		Text:        req.Text,
-		Voice:       req.Voice,
-		Format:      req.Format,
-		ProviderKey: req.ProviderKey,
-		Model:       req.Model,
-		Scene:       req.Scene,
-		RequestID:   req.RequestID,
-		UserType:    userTypeOf(auth),
-		UserID:      userIDOf(auth),
+		Text:         req.Text,
+		Voice:        req.Voice,
+		Format:       req.Format,
+		ProviderKey:  req.ProviderKey,
+		Model:        req.Model,
+		Scene:        req.Scene,
+		RequestID:    req.RequestID,
+		UserType:     userTypeOf(auth),
+		UserID:       userIDOf(auth),
+		Speed:        req.Speed,
+		Pitch:        req.Pitch,
+		Instructions: req.Instructions,
+		SessionID:    req.SessionID,
 	})
 	if err != nil {
 		core.Fail(c, err)
@@ -668,20 +676,26 @@ func (h *Handler) GenerateSpeech(c *gin.Context) {
 // PreviewSpeech 音色试听：按租户全局缓存音频文件，不写入用户资产。
 func (h *Handler) PreviewSpeech(c *gin.Context) {
 	var req struct {
-		Text        string `json:"text"`
-		Voice       string `json:"voice"`
-		ProviderKey string `json:"providerKey"`
-		Model       string `json:"model"`
+		Text         string   `json:"text"`
+		Voice        string   `json:"voice"`
+		ProviderKey  string   `json:"providerKey"`
+		Model        string   `json:"model"`
+		Speed        float64  `json:"speed"`
+		Pitch        int      `json:"pitch"`
+		Instructions []string `json:"instructions"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		core.Fail(c, core.BadRequest("参数错误: "+err.Error()))
 		return
 	}
 	url, err := h.svc.PreviewSpeech(c.Request.Context(), SpeechInput{
-		Text:        req.Text,
-		Voice:       req.Voice,
-		ProviderKey: req.ProviderKey,
-		Model:       req.Model,
+		Text:         req.Text,
+		Voice:        req.Voice,
+		ProviderKey:  req.ProviderKey,
+		Model:        req.Model,
+		Speed:        req.Speed,
+		Pitch:        req.Pitch,
+		Instructions: req.Instructions,
 	})
 	if err != nil {
 		core.Fail(c, err)

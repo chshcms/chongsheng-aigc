@@ -54,7 +54,7 @@ export function go(url: string) {
   uni.navigateTo({ url: url })
 }
 
-const LIVE_STUDIO_KEYS: string[] = ['rtmp', 'mode', 'voice', 'text', 'speechText', 'humanText', 'avatarImage', 'avatarMode', 'title']
+const LIVE_STUDIO_KEYS: string[] = ['rtmp', 'mode', 'voice', 'text', 'speechText', 'humanText', 'avatarImage', 'avatarMode', 'title', 'broadcast', 'roomId', 'sessionId']
 
 // AI直推开播页地址：任何应用/页面都可携带默认数据，覆盖目标页默认值（rtmp/mode/voice/text 等）。
 export function liveStudioUrl(params: any): string {

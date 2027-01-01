@@ -1,0 +1,17 @@
+// Web 占位实现：原生悬浮窗与 USB 路由在浏览器端不可用。
+export function canDrawLiveOverlay(): boolean { return false }
+export function requestLiveOverlayPermission(): void {}
+export function setLiveOverlayActionHandler(_handler: ((action: string) => void) | null): void {}
+export function hasLiveOverlay(): boolean { return false }
+export function showLiveOverlay(_options: any): boolean { return false }
+export function updateLiveOverlay(_options: any): void {}
+export function hideLiveOverlay(): void {}
+export function openDouyinApp(): boolean { return false }
+export function setUsbAudioRoute(_enable: boolean): boolean { return false }
+export function getUsbAudioStatus(): any {
+  return { usbOutput: false, usbInput: false, usbOutputName: '', usbInputName: '', routed: false, forced: false }
+}
+export function isUsbAudioRouted(): boolean { return false }
+export function playLiveAudio(_filePath: string, _forceUsb: boolean, _rate?: number): boolean { return false }
+export function isLiveAudioPlaying(): boolean { return false }
+export function stopLiveAudio(): void {}

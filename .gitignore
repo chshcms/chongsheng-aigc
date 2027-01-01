@@ -60,3 +60,8 @@ web/apps/uni/utils/config.local.uts
 
 # 本地草稿文档，禁止提交
 docs/drafts/
+
+# 本地构建产物与临时分享包
+.trae-html-share-packages/
+mobile/**/.gradle/
+mobile/**/build/

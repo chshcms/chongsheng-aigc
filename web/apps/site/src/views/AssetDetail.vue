@@ -598,7 +598,10 @@ async function submitReport() {
     flex: none;
   }
   .asset-detail__card--scroll .asset-detail__content {
-    overflow-y: visible;
+    max-height: 220px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
   }
   .asset-detail__title {
     font-size: 22px;
