@@ -142,6 +142,11 @@ type SpeechRequest struct {
 	Speed        float64
 	Pitch        int
 	Instructions []string
+	Instruction  string
+	Dialect      string
+	Emotion      string
+	Role         string
+	Tone         string
 	SessionID    string
 }
 
@@ -261,6 +266,8 @@ type MusicRequest struct {
 	Model        string
 	Prompt       string
 	Style        string
+	Lyrics       string
+	Title        string
 	Duration     int
 	Instrumental bool
 }
@@ -372,24 +379,51 @@ type AudioProvider interface {
 
 // VoiceCloneRequest 音色复刻请求：上传一段样音，注册为可复用音色。
 type VoiceCloneRequest struct {
-	Model    string
-	Name     string
-	Text     string
-	Audio    []byte
-	Mime     string
-	Filename string
+	Model       string
+	TargetModel string
+	Name        string
+	Text        string
+	Audio       []byte
+	Mime        string
+	Filename    string
 }
 
 // VoiceCloneResult 音色复刻结果。
 type VoiceCloneResult struct {
-	VoiceID  string
-	Provider string
+	VoiceID     string
+	Provider    string
+	TargetModel string
 }
 
 // VoiceCloneProvider 音色复刻能力。
 type VoiceCloneProvider interface {
 	Name() string
 	CloneVoice(ctx context.Context, req VoiceCloneRequest) (*VoiceCloneResult, error)
+}
+
+// VoiceDesignRequest 音色设计请求：通过自然语言描述生成定制音色。
+type VoiceDesignRequest struct {
+	Model       string
+	TargetModel string
+	Name        string
+	Prompt      string
+	PreviewText string
+	Language    string
+}
+
+// VoiceDesignResult 音色设计结果，附带试听音频。
+type VoiceDesignResult struct {
+	VoiceID      string
+	Provider     string
+	TargetModel  string
+	PreviewAudio []byte
+	PreviewMime  string
+}
+
+// VoiceDesignProvider 音色设计能力。
+type VoiceDesignProvider interface {
+	Name() string
+	DesignVoice(ctx context.Context, req VoiceDesignRequest) (*VoiceDesignResult, error)
 }
 
 // resolvedProvider 路由解析后的可执行配置。
@@ -484,8 +518,11 @@ func speechProviderFor(rp resolvedProvider) (SpeechProvider, error) {
 	}
 	switch rp.Adapter {
 	case "openai", "openai-compat":
-		// 百炼兼容模式不提供 /audio/speech，语音合成走 CosyVoice 原生接口。
+		// 百炼兼容模式不提供 /audio/speech，语音合成走原生接口。
 		if rp.ProviderKey == "dashscope" {
+			if isQwenAudioRealtimeTTSModel(rp.Model) {
+				return &dashscopeQwenTTS{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, model: rp.Model, params: rp.Params}, nil
+			}
 			return &dashscopeTTS{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 		}
 		// 火山方舟兼容模式不提供语音合成，改走豆包语音技术接口。
@@ -560,6 +597,13 @@ func digitalHumanProviderFor(rp resolvedProvider) (DigitalHumanProvider, error) 
 		return &imageHuman{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 	case "volc-visual":
 		return &volcVisual{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+	case "vidu":
+		return &vidu{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+	case "openai-compat":
+		if strings.EqualFold(rp.ProviderKey, "dashscope") || isAliyunMaasURL(rp.BaseURL) || strings.Contains(strings.ToLower(rp.Model), "liveportrait") {
+			return &dashscopeLivePortrait{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+		}
+		return nil, fmt.Errorf("厂商 %s 的数字人接口尚未接入，开发环境可使用 mock 厂商", rp.ProviderKey)
 	default:
 		return nil, fmt.Errorf("厂商 %s 的数字人接口尚未接入，开发环境可使用 mock 厂商", rp.ProviderKey)
 	}
@@ -608,6 +652,10 @@ func musicProviderFor(rp resolvedProvider) (MusicProvider, error) {
 		// 火山方舟 Seed-Music 走 /contents/generations/tasks 异步接口。
 		if rp.ProviderKey == "volcengine" {
 			return &arkMusic{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
+		}
+		// 阿里云百炼 HappyShrimp 走华北2业务空间专属域名的音乐异步接口。
+		if rp.ProviderKey == "dashscope" || strings.Contains(strings.ToLower(rp.BaseURL), "dashscope.aliyuncs.com") || strings.Contains(strings.ToLower(rp.BaseURL), "maas.aliyuncs.com") {
+			return &dashscopeMusic{baseURL: rp.BaseURL, apiKey: rp.APIKey, endpoint: rp.Endpoint, params: rp.Params}, nil
 		}
 		return nil, fmt.Errorf("厂商 %s 的音乐接口尚未接入，开发环境可使用 mock 厂商", rp.ProviderKey)
 	case "minimax":
@@ -1591,7 +1639,21 @@ func (m mockProvider) GenerateAudio(_ context.Context, req AudioRequest) (*Audio
 
 // CloneVoice 演示音色复刻：返回一个可复用的伪音色 ID。
 func (m mockProvider) CloneVoice(_ context.Context, req VoiceCloneRequest) (*VoiceCloneResult, error) {
-	return &VoiceCloneResult{VoiceID: fmt.Sprintf("mock-voice-%d", time.Now().UnixNano()), Provider: m.Name()}, nil
+	target := strings.TrimSpace(req.TargetModel)
+	if target == "" {
+		target = "mock-tts"
+	}
+	return &VoiceCloneResult{VoiceID: fmt.Sprintf("mock-voice-%d", time.Now().UnixNano()), Provider: m.Name(), TargetModel: target}, nil
+}
+
+func (m mockProvider) DesignVoice(_ context.Context, req VoiceDesignRequest) (*VoiceDesignResult, error) {
+	target := strings.TrimSpace(req.TargetModel)
+	if target == "" {
+		target = "mock-tts"
+	}
+	return &VoiceDesignResult{
+		VoiceID: fmt.Sprintf("mock-voice-design-%d", time.Now().UnixNano()), Provider: m.Name(), TargetModel: target,
+	}, nil
 }
 
 // mockMusic 生成一段带简单旋律的 WAV，用于无密钥环境演示音乐生成链路。

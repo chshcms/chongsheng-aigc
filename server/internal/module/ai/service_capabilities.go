@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"strings"
 	"time"
@@ -587,8 +588,9 @@ func (s *Service) CloneVoice(ctx context.Context, in VoiceCloneInput) (*VoiceClo
 		}
 		defer s.releaseHold(ctx, requestID)
 	}
+	targetModel := s.voiceDesignTargetModel(ctx, rp)
 	result, err := provider.CloneVoice(ctx, VoiceCloneRequest{
-		Model: rp.Model, Name: name, Text: strings.TrimSpace(in.Text),
+		Model: rp.Model, TargetModel: targetModel, Name: name, Text: strings.TrimSpace(in.Text),
 		Audio: in.Audio, Mime: in.Mime, Filename: filename,
 	})
 	if err != nil {
@@ -621,5 +623,160 @@ func (s *Service) CloneVoice(ctx context.Context, in VoiceCloneInput) (*VoiceClo
 		UserType: userType, UserID: in.UserID, Quantity: 1, Unit: "次",
 	})
 	_ = s.recordUsage(ctx, row)
-	return &VoiceCloneView{VoiceID: result.VoiceID, Provider: rp.ProviderKey, Model: rp.Model}, nil
+	boundModel := strings.TrimSpace(result.TargetModel)
+	if boundModel == "" {
+		boundModel = targetModel
+	}
+	if boundModel == "" {
+		boundModel = rp.Model
+	}
+	return &VoiceCloneView{VoiceID: result.VoiceID, Provider: rp.ProviderKey, Model: boundModel}, nil
+}
+
+// VoiceDesignInput 音色设计输入。
+type VoiceDesignInput struct {
+	Name        string
+	Prompt      string
+	PreviewText string
+	Language    string
+	ProviderKey string
+	Model       string
+	Scene       string
+	RequestID   string
+	UserType    string
+	UserID      string
+}
+
+// VoiceDesignView 音色设计结果视图。
+type VoiceDesignView struct {
+	VoiceID      string `json:"voiceId"`
+	Provider     string `json:"provider"`
+	Model        string `json:"model"`
+	PreviewAudio string `json:"previewAudio"`
+	PreviewMime  string `json:"previewMime"`
+}
+
+// DesignVoice 音色设计：根据文字描述生成定制音色并返回试听音频，计入音色复刻额度。
+func (s *Service) DesignVoice(ctx context.Context, in VoiceDesignInput) (*VoiceDesignView, error) {
+	ctx, _ = withUpstreamCapture(ctx)
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return nil, core.BadRequest("请输入音色名称")
+	}
+	prompt := strings.TrimSpace(in.Prompt)
+	if prompt == "" {
+		return nil, core.BadRequest("请输入音色描述")
+	}
+	if len([]rune(prompt)) > 500 {
+		return nil, core.BadRequest("音色描述不能超过 500 字")
+	}
+	preview := strings.TrimSpace(in.PreviewText)
+	if preview == "" {
+		preview = "大家好，欢迎收听今天的节目，这是一段为您定制音色的试听。"
+	}
+	if n := len([]rune(preview)); n < 15 || n > 200 {
+		return nil, core.BadRequest("试听文本需为 15~200 字")
+	}
+	rp, err := s.resolve(ctx, CapVoiceClone, in.ProviderKey, in.Model)
+	if err != nil {
+		return nil, err
+	}
+	provider, err := voiceCloneProviderFor(rp)
+	if err != nil {
+		return nil, core.AIUnavailable(err.Error())
+	}
+	designer, ok := provider.(VoiceDesignProvider)
+	if !ok {
+		return nil, core.AIUnavailable(fmt.Sprintf("厂商 %s 暂不支持音色设计", rp.ProviderKey))
+	}
+	targetModel := s.voiceDesignTargetModel(ctx, rp)
+	scene, userType := commonScene(in.Scene, "site.voice.design", in.UserType)
+	requestID := strings.TrimSpace(in.RequestID)
+	if requestID == "" {
+		requestID = core.NewID()
+	}
+	started := time.Now()
+	if s.meter != nil {
+		if err := s.meter.Authorize(ctx, MeterInput{
+			RequestID: requestID, Capability: CapVoiceClone, Scene: scene,
+			Provider: rp.ProviderKey, Model: rp.Model,
+			UserType: userType, UserID: in.UserID, Quantity: 1, Unit: "次",
+		}); err != nil {
+			return nil, err
+		}
+		defer s.releaseHold(ctx, requestID)
+	}
+	result, err := designer.DesignVoice(ctx, VoiceDesignRequest{
+		Model: rp.Model, TargetModel: targetModel, Name: name, Prompt: prompt,
+		PreviewText: preview, Language: strings.TrimSpace(in.Language),
+	})
+	if err != nil {
+		s.recordFailure(ctx, UsageLog{
+			Capability: CapVoiceClone, Scene: scene, Provider: rp.ProviderKey, Model: rp.Model,
+			UserType: userType, UserID: in.UserID, RequestID: requestID,
+			LatencyMs: int(time.Since(started).Milliseconds()),
+			RequestJSON: logPayload(map[string]any{
+				"providerKey": rp.ProviderKey, "model": rp.Model, "targetModel": targetModel,
+				"scene": scene, "name": name, "prompt": prompt, "design": true,
+			}),
+		}, err.Error())
+		return nil, core.AIUnavailable(err.Error())
+	}
+	if strings.TrimSpace(result.VoiceID) == "" {
+		return nil, core.AIUnavailable("厂商未返回音色 ID")
+	}
+	boundModel := strings.TrimSpace(result.TargetModel)
+	if boundModel == "" {
+		boundModel = targetModel
+	}
+	if boundModel == "" {
+		boundModel = rp.Model
+	}
+	view := &VoiceDesignView{
+		VoiceID: result.VoiceID, Provider: rp.ProviderKey, Model: boundModel,
+	}
+	if len(result.PreviewAudio) > 0 {
+		view.PreviewAudio = base64.StdEncoding.EncodeToString(result.PreviewAudio)
+		view.PreviewMime = strings.TrimSpace(result.PreviewMime)
+		if view.PreviewMime == "" {
+			view.PreviewMime = "audio/wav"
+		}
+	}
+	row := UsageLog{
+		Capability: CapVoiceClone, Scene: scene, Provider: rp.ProviderKey, Model: rp.Model,
+		UserType: userType, UserID: in.UserID, RequestID: requestID,
+		Quantity: 1, Unit: "次", LatencyMs: int(time.Since(started).Milliseconds()),
+		RequestJSON: logPayload(map[string]any{
+			"providerKey": rp.ProviderKey, "model": rp.Model, "targetModel": boundModel,
+			"scene": scene, "name": name, "design": true,
+		}),
+		ResponseJSON: logPayload(map[string]any{
+			"voiceId": result.VoiceID, "model": boundModel, "previewBytes": len(result.PreviewAudio),
+		}),
+	}
+	s.settleMeter(ctx, &row, MeterInput{
+		RequestID: requestID, Capability: CapVoiceClone, Scene: scene,
+		Provider: rp.ProviderKey, Model: rp.Model,
+		UserType: userType, UserID: in.UserID, Quantity: 1, Unit: "次",
+	})
+	_ = s.recordUsage(ctx, row)
+	return view, nil
+}
+
+// voiceDesignTargetModel 优先使用模型参数 target_model，其次使用同厂商当前生效的 TTS 模型，
+// 保证设计出的音色可直接绑定该模型播报。
+func (s *Service) voiceDesignTargetModel(ctx context.Context, rp resolvedProvider) string {
+	if v, ok := rp.Params["target_model"].(string); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	if trp, err := s.resolve(ctx, CapTTS, rp.ProviderKey, ""); err == nil && trp.ProviderKey == rp.ProviderKey && strings.TrimSpace(trp.Model) != "" {
+		return strings.TrimSpace(trp.Model)
+	}
+	switch rp.ProviderKey {
+	case "dashscope":
+		return "qwen-audio-4-tts"
+	case "minimax":
+		return "speech-2.8-turbo"
+	}
+	return ""
 }

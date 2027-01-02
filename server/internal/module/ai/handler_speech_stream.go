@@ -24,6 +24,11 @@ func (h *Handler) StreamSpeech(c *gin.Context) {
 		Speed        float64  `json:"speed"`
 		Pitch        int      `json:"pitch"`
 		Instructions []string `json:"instructions"`
+		Instruction  string   `json:"instruction"`
+		Dialect      string   `json:"dialect"`
+		Emotion      string   `json:"emotion"`
+		Role         string   `json:"role"`
+		Tone         string   `json:"tone"`
 		SessionID    string   `json:"sessionId"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -47,6 +52,11 @@ func (h *Handler) StreamSpeech(c *gin.Context) {
 		Speed:        req.Speed,
 		Pitch:        req.Pitch,
 		Instructions: req.Instructions,
+		Instruction:  req.Instruction,
+		Dialect:      req.Dialect,
+		Emotion:      req.Emotion,
+		Role:         req.Role,
+		Tone:         req.Tone,
 		SessionID:    req.SessionID,
 	}
 

@@ -136,9 +136,39 @@ function voiceTags(item: VoiceOption): string[] {
 function voiceMeta(item: VoiceOption): string {
   return [item.gender, item.age, item.language].filter(Boolean).join(' · ')
 }
-// 试听文案：短句即可，合成结果按音色缓存复用。
+type SpeechExpressionKey = 'dialect' | 'emotion' | 'role' | 'tone'
+
+function modelParamDef(key: string) {
+  return ttsSpec.value?.paramDefs?.find((item) => item.key === key)
+}
+function speechParamOptions(key: string): { value: string; label: string }[] {
+  const param = modelParamDef(key)
+  const items = (param?.items || []).map((item) => ({ value: item.value, label: item.label || item.value }))
+  if (items.length) return items
+  return (param?.options || []).map((value) => ({ value, label: value }))
+}
+const expressionFields = computed(() => {
+  const defs: { key: SpeechExpressionKey; label: string }[] = [
+    { key: 'dialect', label: t('speech.dialect') },
+    { key: 'emotion', label: t('speech.emotion') },
+    { key: 'role', label: t('speech.role') },
+    { key: 'tone', label: t('speech.tone') },
+  ]
+  return defs
+    .map((item) => ({ ...item, options: speechParamOptions(item.key) }))
+    .filter((item) => item.options.length > 0)
+})
+const expressionParams = computed<Partial<Record<SpeechExpressionKey, string>>>(() => {
+  const out: Partial<Record<SpeechExpressionKey, string>> = {}
+  for (const key of ['dialect', 'emotion', 'role', 'tone'] as SpeechExpressionKey[]) {
+    const value = form.value[key]
+    if (value && speechParamOptions(key).some((item) => item.value === value)) out[key] = value
+  }
+  return out
+})
+// 试听文案：短句即可，合成结果按音色与表达配置缓存复用。
 const previewVoice = (voice: string) => {
-  void voicePreview.play(voice, { ...modelParams(), text: t('speech.voicePreviewText') })
+  void voicePreview.play(voice, { ...modelParams(), ...expressionParams.value, text: t('speech.voicePreviewText') })
 }
 onBeforeUnmount(() => voicePreview.stop())
 
@@ -148,6 +178,10 @@ const form = ref({
   text: '',
   voice: 'alloy',
   format: 'mp3',
+  dialect: '',
+  emotion: '',
+  role: '',
+  tone: '',
 })
 const loading = ref(false)
 const asset = ref<AIAsset | null>(null)
@@ -208,6 +242,17 @@ watch(
       (preferred && list.some((item) => item.value === preferred) ? preferred : list[0].value)
   },
 )
+// 切换模型后清理新模型不支持的方言/情感/角色/语气选项。
+watch(
+  () => [model.value, catalog.value] as const,
+  () => {
+    for (const key of ['dialect', 'emotion', 'role', 'tone'] as SpeechExpressionKey[]) {
+      const value = form.value[key]
+      if (!value) continue
+      if (!speechParamOptions(key).some((item) => item.value === value)) form.value[key] = ''
+    }
+  },
+)
 // 以实际返回的 MIME 为准，避免上游未按请求格式输出时展示错误。
 const resultFormat = computed(() => {
   const mime = asset.value?.mime || ''
@@ -235,6 +280,7 @@ async function generate() {
       voice: form.value.voice,
       format: form.value.format,
       ...modelParams(),
+      ...expressionParams.value,
     })
     ElMessage.success(t('speech.msgTtsSuccess'))
   } catch (err) {
@@ -370,6 +416,12 @@ async function copyText() {
                 </div>
               </div>
             </el-popover>
+          </div>
+          <div v-for="field in expressionFields" :key="field.key" class="option">
+            <span>{{ field.label }}</span>
+            <el-select v-model="form[field.key]" clearable :placeholder="t('speech.auto')" size="default">
+              <el-option v-for="item in field.options" :key="item.value" :label="item.label" :value="item.value" />
+            </el-select>
           </div>
           <div class="option">
             <span>{{ t('speech.format') }}</span>

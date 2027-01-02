@@ -414,6 +414,15 @@ export interface SpeechPayload {
   model?: string
   scene?: string
   requestId?: string
+  speed?: number
+  pitch?: number
+  instructions?: string[]
+  instruction?: string
+  dialect?: string
+  emotion?: string
+  role?: string
+  tone?: string
+  sessionId?: string
 }
 
 export interface TranscriptionResult {
@@ -654,7 +663,7 @@ export const clientAiApi = {
     return request<AIAsset>({ url: '/client/ai/audio/speech', method: 'POST', data: payload })
   },
   // 音色试听：服务端按租户全局缓存音频文件，所有 C 端用户共用，不创建用户资产。
-  previewSpeech(payload: { text?: string; voice?: string; providerKey?: string; model?: string }) {
+  previewSpeech(payload: { text?: string; voice?: string; providerKey?: string; model?: string; speed?: number; pitch?: number; instructions?: string[]; instruction?: string; dialect?: string; emotion?: string; role?: string; tone?: string }) {
     return request<{ url: string }>({ url: '/client/ai/audio/speech/preview', method: 'POST', data: payload })
   },
   transcribe(file: File, options: { language?: string; providerKey?: string; model?: string; scene?: string } = {}) {

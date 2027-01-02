@@ -164,7 +164,7 @@ type catalogSeed struct {
 	Models       []ModelSpec
 }
 
-const catalogVersion = "2026-12"
+const catalogVersion = "2027-01"
 
 // builtinModelSpec 按厂商与模型标识查内置目录中的模型规格，用于补齐请求地址等默认配置。
 func builtinModelSpec(providerKey, modelKey string) (ModelSpec, bool) {
@@ -219,9 +219,9 @@ func builtinCatalog() []catalogSeed {
 		},
 		{
 			Key: "dashscope", Name: "阿里通义（百炼）", Adapter: "openai-compat", BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-			Capabilities: []string{CapChat, CapImage, CapVideo, CapTTS, CapASR, CapAudio, CapEmbedding, CapRerank, CapVoiceClone},
+			Capabilities: []string{CapChat, CapImage, CapVideo, CapTTS, CapASR, CapAudio, CapEmbedding, CapRerank, CapVoiceClone, CapDigitalHuman, CapRealtimeDigitalHuman, CapMusic},
 			BYOK:         true,
-			Notes:        "百炼 OpenAI 兼容端点，Qwen / 万相 / CosyVoice / Qwen-Audio。",
+			Notes:        "百炼 OpenAI 兼容端点，Qwen / 万相 / CosyVoice / Qwen-Audio / HappyShrimp 音乐生成。",
 			Models: []ModelSpec{
 				{
 					Key: "qwen3.8-flash", Name: "Qwen 3.8 Flash", Capability: CapChat, Unit: "1K tokens", Default: true, Badge: "超值", Weight: 100, InputTypes: []string{"text", "image", "video"}, OutputTypes: []string{"text"},
@@ -239,6 +239,45 @@ func builtinCatalog() []catalogSeed {
 					Key: "qwen3.8-omni-flash", Name: "Qwen Omni Flash", Capability: CapChat, Unit: "1K tokens", Weight: 100, InputTypes: []string{"text", "image", "video", "audio"}, OutputTypes: []string{"text"},
 					Prices: []ModelPrice{
 						ModelPrice{Unit: "1K tokens", CostPrice: 0.0027, InboundPrice: 0.0037, SuggestPrice: 0.005, InputText: &PriceTier{CostPrice: 0.0008, InboundPrice: 0.0009, SuggestPrice: 0.001}},
+					},
+				},
+				{
+					Key: "qwen3.7-plus", Name: "Qwen 3.7 Plus", Capability: CapChat, Unit: "1K tokens", Badge: "New", Weight: 100, InputTypes: []string{"text", "image", "video"}, OutputTypes: []string{"text"},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "1K tokens", CostPrice: 0.008, InboundPrice: 0.01, SuggestPrice: 0.014, InputText: &PriceTier{CostPrice: 0.002, InboundPrice: 0.0025, SuggestPrice: 0.003}},
+					},
+				},
+				{
+					Key: "qwen3.8-max", Name: "Qwen 3.8 Max", Capability: CapChat, Unit: "1K tokens", Weight: 100, InputTypes: []string{"text", "image", "video"}, OutputTypes: []string{"text"},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "1K tokens", CostPrice: 0.036, InboundPrice: 0.042, SuggestPrice: 0.055, InputText: &PriceTier{CostPrice: 0.012, InboundPrice: 0.015, SuggestPrice: 0.02}},
+					},
+				},
+				{
+					Key: "qwen4-35b-a3b", Name: "Qwen4 35B-A3B", Capability: CapChat, Unit: "1K tokens", Badge: "新开源", Weight: 100, InputTypes: []string{"text", "image"}, OutputTypes: []string{"text"},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "1K tokens", CostPrice: 0.0024, InboundPrice: 0.003, SuggestPrice: 0.004, InputText: &PriceTier{CostPrice: 0.0004, InboundPrice: 0.0006, SuggestPrice: 0.001}},
+					},
+				},
+				{
+					Key: "qwen-image-3.5", Name: "千问图像 3.5", Capability: CapImage, Unit: "张", Default: false, Badge: "New", Spec: "文生图、图生图与图像编辑，最多 10 张参考图", Endpoint: "/api/v1/services/aigc/multimodal-generation/generation", Weight: 100, InputTypes: []string{"text", "image"}, OutputTypes: []string{"image"},
+					ParamDefs: []ModelParam{
+						{Key: "size", Name: "清晰度", Type: "select", Options: []string{"1K", "2K"}, AutoSupported: true},
+						{Key: "ratio", Name: "比例", Type: "select", Options: []string{"1:1", "3:4", "4:3", "16:9", "9:16"}, AutoSupported: true},
+					},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "张", CostPrice: 0.08, InboundPrice: 0.1, SuggestPrice: 0.15, InputImage: &PriceTier{CostPrice: 0.05, InboundPrice: 0.06, SuggestPrice: 0.08}},
+						ModelPrice{Match: map[string]string{"size": "2K"}, Unit: "张", CostPrice: 0.16, InboundPrice: 0.2, SuggestPrice: 0.28, InputImage: &PriceTier{CostPrice: 0.05, InboundPrice: 0.06, SuggestPrice: 0.08}},
+					},
+				},
+				{
+					Key: "qwen-image-2.1-turbo", Name: "千问图像 2.1 Turbo", Capability: CapImage, Unit: "张", Endpoint: "/api/v1/services/aigc/text2image/image-synthesis", Weight: 100, InputTypes: []string{"text", "image"}, OutputTypes: []string{"image"},
+					ParamDefs: []ModelParam{
+						{Key: "size", Name: "清晰度", Type: "select", Options: []string{"1K", "2K"}, AutoSupported: true},
+						{Key: "ratio", Name: "比例", Type: "select", Options: []string{"1:1", "3:4", "4:3", "16:9", "9:16"}, AutoSupported: true},
+					},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "张", CostPrice: 0.1, InboundPrice: 0.12, SuggestPrice: 0.2, InputImage: &PriceTier{CostPrice: 0.02, InboundPrice: 0.03, SuggestPrice: 0.05}},
 					},
 				},
 				{
@@ -298,6 +337,46 @@ func builtinCatalog() []catalogSeed {
 					},
 				},
 				{
+					Key: "happywan", Name: "HappyWan 全能视频", Capability: CapVideo, Unit: "秒", Spec: "最长 45 秒，支持有声对白/配乐，480P~1080P", Default: false, Badge: "New", Endpoint: "/api/v1/services/aigc/video-generation/video-synthesis", Weight: 100, InputTypes: []string{"text", "image", "video", "audio"}, OutputTypes: []string{"video"},
+					ParamDefs: []ModelParam{
+						{Key: "resolution", Name: "清晰度", Type: "select", Options: []string{"480P", "720P", "1080P"}, AutoSupported: false},
+						{Key: "ratio", Name: "比例", Type: "select", Options: []string{"16:9", "9:16", "1:1"}, AutoSupported: false},
+						{Key: "duration", Name: "时长", Type: "select", Options: []string{"5", "10", "15", "30", "45"}, Unit: "秒", AutoSupported: true},
+					},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "秒", CostPrice: 0.3, InboundPrice: 0.36, SuggestPrice: 0.5},
+						ModelPrice{Match: map[string]string{"resolution": "720P"}, Unit: "秒", CostPrice: 0.6, InboundPrice: 0.7, SuggestPrice: 0.9},
+						ModelPrice{Match: map[string]string{"resolution": "1080P"}, Unit: "秒", CostPrice: 1.2, InboundPrice: 1.4, SuggestPrice: 1.8},
+					},
+				},
+				{
+					Key: "happywan-prime", Name: "HappyWan Prime 优速版", Capability: CapVideo, Unit: "秒", Spec: "最快生成，支持 4K 与 HDR，最长 45 秒", Default: false, Badge: "New", Endpoint: "/api/v1/services/aigc/video-generation/video-synthesis", Weight: 100, InputTypes: []string{"text", "image", "video", "audio"}, OutputTypes: []string{"video"},
+					ParamDefs: []ModelParam{
+						{Key: "resolution", Name: "清晰度", Type: "select", Options: []string{"480P", "720P", "1080P", "4K"}, AutoSupported: false},
+						{Key: "ratio", Name: "比例", Type: "select", Options: []string{"16:9", "9:16", "1:1"}, AutoSupported: false},
+						{Key: "duration", Name: "时长", Type: "select", Options: []string{"5", "10", "15", "30", "45"}, Unit: "秒", AutoSupported: true},
+					},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "秒", CostPrice: 0.45, InboundPrice: 0.55, SuggestPrice: 0.75},
+						ModelPrice{Match: map[string]string{"resolution": "720P"}, Unit: "秒", CostPrice: 0.9, InboundPrice: 1.05, SuggestPrice: 1.35},
+						ModelPrice{Match: map[string]string{"resolution": "1080P"}, Unit: "秒", CostPrice: 1.8, InboundPrice: 2.1, SuggestPrice: 2.7},
+						ModelPrice{Match: map[string]string{"resolution": "4K"}, Unit: "秒", CostPrice: 3.3, InboundPrice: 3.8, SuggestPrice: 4.8},
+					},
+				},
+				{
+					Key: "wan3.0-video-prime", Name: "万相 3.0 优速版", Capability: CapVideo, Unit: "秒", Spec: "全能参考视频优速版，支持多模态参考输入", Default: false, Badge: "New", Endpoint: "/api/v1/services/aigc/video-generation/video-synthesis", Weight: 100, InputTypes: []string{"text", "image", "video", "audio"}, OutputTypes: []string{"video"},
+					ParamDefs: []ModelParam{
+						{Key: "resolution", Name: "清晰度", Type: "select", Options: []string{"480P", "720P", "1080P"}, AutoSupported: false},
+						{Key: "ratio", Name: "比例", Type: "select", Options: []string{"16:9", "9:16", "1:1"}, AutoSupported: false},
+						{Key: "duration", Name: "时长", Type: "select", Options: []string{"5", "10", "15", "20", "25", "30"}, Unit: "秒", AutoSupported: true},
+					},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "秒", CostPrice: 0.3, InboundPrice: 0.36, SuggestPrice: 0.5},
+						ModelPrice{Match: map[string]string{"resolution": "720P"}, Unit: "秒", CostPrice: 0.6, InboundPrice: 0.7, SuggestPrice: 0.9},
+						ModelPrice{Match: map[string]string{"resolution": "1080P"}, Unit: "秒", CostPrice: 1.2, InboundPrice: 1.4, SuggestPrice: 1.8},
+					},
+				},
+				{
 					Key: "cosyvoice-v3-flash", Name: "CosyVoice V3 Flash", Capability: CapTTS, Unit: "千字符", Default: true, Badge: "热门", Endpoint: "/api/v1/services/audio/tts/SpeechSynthesizer", Weight: 100, InputTypes: []string{"text"}, OutputTypes: []string{"audio"},
 					ParamDefs: []ModelParam{
 						{
@@ -319,6 +398,152 @@ func builtinCatalog() []catalogSeed {
 					},
 				},
 				{
+					Key: "qwen-audio-4-tts", Name: "Qwen Audio 4 TTS 实时语音", Capability: CapTTS, Unit: "千字符", Spec: "WebSocket 双向流式，支持方言、情感、角色与语气控制", Badge: "New", Endpoint: "/api-ws/v1/inference", Weight: 95, InputTypes: []string{"text"}, OutputTypes: []string{"audio"},
+					ParamDefs: []ModelParam{
+						{
+							Key: "voice", Name: "音色", Type: "select", Default: "longanhuan_v4", AutoSupported: true,
+							Options: []string{"longanlingxin_v4", "longanlingxi_v4", "longanfengyue_v4", "tangxiaoning_v4", "longanhuan_v4", "xunanchuan_v4", "fangqingyue_v4", "hanjinzhou_v4", "heyaochen_v4", "zhouzhiheng_v4", "chenganhe_v4", "linyujia_v4", "qiaoqingyou_v4", "suyuan_v4", "fangtinglan_v4", "chenzhaoyang_v4", "liangmoheng_v4", "suhuaining_v4", "chengshuyan_v4", "Ethan_v4", "Claire_v4", "Beth_v4", "Cally_v4", "Abby_v4", "xuyanchu_v4", "wenhuaizhi_v4", "huozhuoshi_v4", "longxiaoxia_v4", "yuxiaoyun_v4", "anmingyuan_v4", "longling_v4", "longniuniu_v4", "longxiu_v4"},
+							Items: []ParamOption{
+								ParamOption{Value: "longanlingxin_v4", Label: "龙安灵心", Description: "社交陪伴（旗舰音色）", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"社交陪伴"}},
+								ParamOption{Value: "longanlingxi_v4", Label: "龙安灵犀", Description: "社交陪伴（精品中文）", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"社交陪伴"}},
+								ParamOption{Value: "longanfengyue_v4", Label: "龙安风月", Description: "社交陪伴（精品中文）", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"社交陪伴"}},
+								ParamOption{Value: "tangxiaoning_v4", Label: "糖小宁", Description: "小女孩", Age: "儿童", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"故事", "童声"}},
+								ParamOption{Value: "longanhuan_v4", Label: "龙安欢", Description: "社交陪伴", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"社交陪伴"}},
+								ParamOption{Value: "xunanchuan_v4", Label: "徐安川", Description: "社交陪伴", Age: "青年", Gender: "男", Language: "多语言、方言与口音", Tags: []string{"社交陪伴"}},
+								ParamOption{Value: "fangqingyue_v4", Label: "方清悦", Description: "体育解说", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"体育解说"}},
+								ParamOption{Value: "hanjinzhou_v4", Label: "韩锦州", Description: "体育解说", Age: "青年", Gender: "男", Language: "多语言、方言与口音", Tags: []string{"体育解说"}},
+								ParamOption{Value: "heyaochen_v4", Label: "何耀辰", Description: "体育解说", Age: "青年", Gender: "男", Language: "多语言、方言与口音", Tags: []string{"体育解说"}},
+								ParamOption{Value: "zhouzhiheng_v4", Label: "周志恒", Description: "体育解说", Age: "青年", Gender: "男", Language: "多语言、方言与口音", Tags: []string{"体育解说"}},
+								ParamOption{Value: "chenganhe_v4", Label: "陈安禾", Description: "客服", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"客服"}},
+								ParamOption{Value: "linyujia_v4", Label: "林语佳", Description: "客服", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"客服"}},
+								ParamOption{Value: "qiaoqingyou_v4", Label: "乔清优", Description: "客服", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"客服"}},
+								ParamOption{Value: "suyuan_v4", Label: "苏媛", Description: "客服", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"客服"}},
+								ParamOption{Value: "fangtinglan_v4", Label: "方听澜", Description: "客服", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"客服"}},
+								ParamOption{Value: "chenzhaoyang_v4", Label: "陈朝阳", Description: "客服", Age: "青年", Gender: "男", Language: "多语言、方言与口音", Tags: []string{"客服"}},
+								ParamOption{Value: "liangmoheng_v4", Label: "梁墨衡", Description: "说书人", Age: "中年", Gender: "男", Language: "多语言、方言与口音", Tags: []string{"说书人"}},
+								ParamOption{Value: "suhuaining_v4", Label: "苏怀宁", Description: "有声书", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"有声书"}},
+								ParamOption{Value: "chengshuyan_v4", Label: "程书言", Description: "有声书", Age: "青年", Gender: "男", Language: "多语言、方言与口音", Tags: []string{"有声书"}},
+								ParamOption{Value: "Ethan_v4", Label: "Ethan", Description: "英文男声", Age: "青年", Gender: "男", Language: "英语", Tags: []string{"社交陪伴"}},
+								ParamOption{Value: "Claire_v4", Label: "Claire", Description: "英文女声", Age: "青年", Gender: "女", Language: "英语", Tags: []string{"社交陪伴"}},
+								ParamOption{Value: "Beth_v4", Label: "Beth", Description: "美式女声", Age: "青年", Gender: "女", Language: "英语（美式）", Tags: []string{"社交陪伴"}},
+								ParamOption{Value: "Cally_v4", Label: "Cally", Description: "美式女声", Age: "青年", Gender: "女", Language: "英语（美式）", Tags: []string{"社交陪伴"}},
+								ParamOption{Value: "Abby_v4", Label: "Abby", Description: "美式女声", Age: "青年", Gender: "女", Language: "英语（美式）", Tags: []string{"社交陪伴"}},
+								ParamOption{Value: "xuyanchu_v4", Label: "许言初", Description: "新闻播报、有声书", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"新闻播报", "有声书"}},
+								ParamOption{Value: "wenhuaizhi_v4", Label: "温怀知", Description: "新闻播报、有声书、广告营销、客服助手、旁白", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"新闻播报", "有声书", "广告营销", "客服助手", "旁白"}},
+								ParamOption{Value: "huozhuoshi_v4", Label: "霍灼石", Description: "有声书、广告营销、旁白", Age: "青年", Gender: "男", Language: "多语言、方言与口音", Tags: []string{"有声书", "广告营销", "旁白"}},
+								ParamOption{Value: "longxiaoxia_v4", Label: "龙小夏", Description: "语音助手", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"语音助手"}},
+								ParamOption{Value: "yuxiaoyun_v4", Label: "余晓云", Description: "广告营销、广播、客服助手、旁白", Age: "青年", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"广告营销", "广播", "客服助手", "旁白"}},
+								ParamOption{Value: "anmingyuan_v4", Label: "安明远", Description: "广告营销、有声书、旁白", Age: "青年", Gender: "男", Language: "多语言、方言与口音", Tags: []string{"广告营销", "有声书", "旁白"}},
+								ParamOption{Value: "longling_v4", Label: "龙灵", Description: "童声", Age: "儿童", Gender: "女", Language: "多语言、方言与口音", Tags: []string{"童声"}},
+								ParamOption{Value: "longniuniu_v4", Label: "龙牛牛", Description: "消费电子-儿童有声书", Age: "儿童", Gender: "男", Language: "多语言、方言与口音", Tags: []string{"儿童有声书"}},
+								ParamOption{Value: "longxiu_v4", Label: "龙秀", Description: "有声书", Age: "青年", Gender: "男", Language: "多语言、方言与口音", Tags: []string{"有声书"}},
+							},
+						},
+						{
+							Key: "dialect", Name: "方言/口音", Type: "select", AutoSupported: true,
+							Options: []string{"zh", "zh-sh", "zh-yue", "zh-yue-hk", "zh-sc", "zh-cq", "zh-ha", "zh-ne", "zh-nj", "zh-nan", "zh-wz", "zh-jn", "zh-ah", "zh-hz", "zh-hb", "zh-sx", "zh-gs", "zh-qd", "zh-tj", "zh-hn", "zh-sz", "zh-shan", "zh-yn", "zh-jx", "zh-he", "zh-nx", "zh-cmn-tw", "zh-cmn-hk", "zh-cmn-abc", "zh-cmn-gx", "en", "en-us", "en-gb"},
+							Items: []ParamOption{
+								ParamOption{Value: "zh", Label: "普通话"},
+								ParamOption{Value: "zh-sh", Label: "上海话"},
+								ParamOption{Value: "zh-yue", Label: "广东话（粤语）"},
+								ParamOption{Value: "zh-yue-hk", Label: "香港粤语"},
+								ParamOption{Value: "zh-sc", Label: "四川话"},
+								ParamOption{Value: "zh-cq", Label: "重庆话"},
+								ParamOption{Value: "zh-ha", Label: "河南话"},
+								ParamOption{Value: "zh-ne", Label: "东北话"},
+								ParamOption{Value: "zh-nj", Label: "南京话"},
+								ParamOption{Value: "zh-nan", Label: "闽南语"},
+								ParamOption{Value: "zh-wz", Label: "温州话"},
+								ParamOption{Value: "zh-jn", Label: "济南话"},
+								ParamOption{Value: "zh-ah", Label: "安徽话"},
+								ParamOption{Value: "zh-hz", Label: "杭州话"},
+								ParamOption{Value: "zh-hb", Label: "湖北话"},
+								ParamOption{Value: "zh-sx", Label: "陕西话"},
+								ParamOption{Value: "zh-gs", Label: "甘肃话"},
+								ParamOption{Value: "zh-qd", Label: "青岛话"},
+								ParamOption{Value: "zh-tj", Label: "天津话"},
+								ParamOption{Value: "zh-hn", Label: "湖南话"},
+								ParamOption{Value: "zh-sz", Label: "苏州话"},
+								ParamOption{Value: "zh-shan", Label: "山西话"},
+								ParamOption{Value: "zh-yn", Label: "云南话"},
+								ParamOption{Value: "zh-jx", Label: "江西话"},
+								ParamOption{Value: "zh-he", Label: "河北话"},
+								ParamOption{Value: "zh-nx", Label: "宁夏话"},
+								ParamOption{Value: "zh-cmn-tw", Label: "台湾口音"},
+								ParamOption{Value: "zh-cmn-hk", Label: "香港普通话"},
+								ParamOption{Value: "zh-cmn-abc", Label: "中英双语"},
+								ParamOption{Value: "zh-cmn-gx", Label: "广西普通话"},
+								ParamOption{Value: "en", Label: "英语"},
+								ParamOption{Value: "en-us", Label: "美式英语"},
+								ParamOption{Value: "en-gb", Label: "英式英语"},
+							},
+						},
+						{
+							Key: "emotion", Name: "情感", Type: "select", AutoSupported: true,
+							Options: []string{"excited", "sad", "angry", "amazed", "curious", "bored", "tired", "scornful", "shouting", "asmr", "panicked", "mischievously", "empathetic", "whispers", "reluctantly", "crying", "serious", "sarcastic", "very slowly", "very fast"},
+							Items: []ParamOption{
+								ParamOption{Value: "excited", Label: "兴奋"},
+								ParamOption{Value: "sad", Label: "悲伤"},
+								ParamOption{Value: "angry", Label: "愤怒"},
+								ParamOption{Value: "amazed", Label: "惊叹"},
+								ParamOption{Value: "curious", Label: "好奇"},
+								ParamOption{Value: "bored", Label: "无聊"},
+								ParamOption{Value: "tired", Label: "疲倦"},
+								ParamOption{Value: "scornful", Label: "轻蔑"},
+								ParamOption{Value: "shouting", Label: "大喊"},
+								ParamOption{Value: "asmr", Label: "轻声/ASMR"},
+								ParamOption{Value: "panicked", Label: "惊慌"},
+								ParamOption{Value: "mischievously", Label: "调皮"},
+								ParamOption{Value: "empathetic", Label: "共情"},
+								ParamOption{Value: "whispers", Label: "耳语"},
+								ParamOption{Value: "reluctantly", Label: "不情愿"},
+								ParamOption{Value: "crying", Label: "哭泣"},
+								ParamOption{Value: "serious", Label: "严肃"},
+								ParamOption{Value: "sarcastic", Label: "讽刺"},
+								ParamOption{Value: "very slowly", Label: "非常缓慢"},
+								ParamOption{Value: "very fast", Label: "非常快速"},
+							},
+						},
+						{
+							Key: "role", Name: "角色", Type: "select", AutoSupported: true,
+							Options: []string{"社交陪伴助手", "新闻主播", "体育解说员", "说书人", "有声书旁白", "客服助手", "广告营销主播", "带货主播", "专业主持人", "故事姐姐", "知心朋友", "温柔老师"},
+							Items: []ParamOption{
+								ParamOption{Value: "社交陪伴助手", Label: "社交陪伴助手"},
+								ParamOption{Value: "新闻主播", Label: "新闻主播"},
+								ParamOption{Value: "体育解说员", Label: "体育解说员"},
+								ParamOption{Value: "说书人", Label: "说书人"},
+								ParamOption{Value: "有声书旁白", Label: "有声书旁白"},
+								ParamOption{Value: "客服助手", Label: "客服助手"},
+								ParamOption{Value: "广告营销主播", Label: "广告营销主播"},
+								ParamOption{Value: "带货主播", Label: "带货主播"},
+								ParamOption{Value: "专业主持人", Label: "专业主持人"},
+								ParamOption{Value: "故事姐姐", Label: "故事姐姐"},
+								ParamOption{Value: "知心朋友", Label: "知心朋友"},
+								ParamOption{Value: "温柔老师", Label: "温柔老师"},
+							},
+						},
+						{
+							Key: "tone", Name: "语气", Type: "select", AutoSupported: true,
+							Options: []string{"自然亲切", "温柔治愈", "热情活力", "沉稳专业", "严肃正式", "轻松幽默", "兴奋激动", "低声细语", "慵懒松弛", "真诚共情"},
+							Items: []ParamOption{
+								ParamOption{Value: "自然亲切", Label: "自然亲切"},
+								ParamOption{Value: "温柔治愈", Label: "温柔治愈"},
+								ParamOption{Value: "热情活力", Label: "热情活力"},
+								ParamOption{Value: "沉稳专业", Label: "沉稳专业"},
+								ParamOption{Value: "严肃正式", Label: "严肃正式"},
+								ParamOption{Value: "轻松幽默", Label: "轻松幽默"},
+								ParamOption{Value: "兴奋激动", Label: "兴奋激动"},
+								ParamOption{Value: "低声细语", Label: "低声细语"},
+								ParamOption{Value: "慵懒松弛", Label: "慵懒松弛"},
+								ParamOption{Value: "真诚共情", Label: "真诚共情"},
+							},
+						},
+					},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "千字符", CostPrice: 0.14, InboundPrice: 0.18, SuggestPrice: 0.3},
+					},
+				},
+				{
 					Key: "qwen-audio-3.1-tts-next", Name: "Qwen Audio 3.1 TTS Next", Capability: CapAudio, Unit: "秒", Spec: "音频生成", Default: true, Badge: "New", Weight: 100, InputTypes: []string{"text", "audio"}, OutputTypes: []string{"audio"},
 					Prices: []ModelPrice{
 						ModelPrice{Unit: "秒", CostPrice: 0.0004, InboundPrice: 0.0005, SuggestPrice: 0.0008},
@@ -331,9 +556,33 @@ func builtinCatalog() []catalogSeed {
 					},
 				},
 				{
+					Key: "qwen-audio-4-asr", Name: "Qwen Audio 4 ASR", Capability: CapASR, Unit: "秒", Spec: "同步语音识别，5 分钟内音频，支持句级/词级时间戳", Default: false, Badge: "New", Weight: 100, InputTypes: []string{"audio"}, OutputTypes: []string{"text"},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "秒", CostPrice: 0.0002, InboundPrice: 0.0003, SuggestPrice: 0.0005},
+					},
+				},
+				{
+					Key: "qwen-audio-3.1-asr-flash", Name: "Qwen Audio 3.1 ASR Flash", Capability: CapASR, Unit: "1K tokens", Spec: "同步语音识别，支持上下文与热词", Default: false, Weight: 100, InputTypes: []string{"audio"}, OutputTypes: []string{"text"},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "1K tokens", CostPrice: 0.0027, InboundPrice: 0.0037, SuggestPrice: 0.005, InputText: &PriceTier{CostPrice: 0.0008, InboundPrice: 0.0009, SuggestPrice: 0.001}},
+					},
+				},
+				{
 					Key: "tongyi-embedding-vision-flash", Name: "Embedding Flash", Capability: CapEmbedding, Unit: "1K tokens", Default: true, Weight: 100, InputTypes: []string{"text", "image", "video"},
 					Prices: []ModelPrice{
 						ModelPrice{Unit: "1K tokens", InputText: &PriceTier{CostPrice: 0.0002, InboundPrice: 0.0003, SuggestPrice: 0.0005}},
+					},
+				},
+				{
+					Key: "qwen3.7-text-embedding-flash", Name: "Qwen 3.7 Embedding Flash", Capability: CapEmbedding, Unit: "1K tokens", Badge: "New", Weight: 100, InputTypes: []string{"text"}, OutputTypes: []string{"text"},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "1K tokens", InputText: &PriceTier{CostPrice: 0.000125, InboundPrice: 0.00016, SuggestPrice: 0.00025}},
+					},
+				},
+				{
+					Key: "qwen3.7-text-embedding", Name: "Qwen 3.7 Embedding", Capability: CapEmbedding, Unit: "1K tokens", Weight: 100, InputTypes: []string{"text"}, OutputTypes: []string{"text"},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "1K tokens", InputText: &PriceTier{CostPrice: 0.0005, InboundPrice: 0.0006, SuggestPrice: 0.0008}},
 					},
 				},
 				{
@@ -356,6 +605,39 @@ func builtinCatalog() []catalogSeed {
 					Key: "qwen-voice-enrollment", Name: "千问 Enrollment", Capability: CapVoiceClone, Unit: "次", Default: true, Weight: 100, InputTypes: []string{"audio"}, OutputTypes: []string{"audio"},
 					Prices: []ModelPrice{
 						ModelPrice{Unit: "次", CostPrice: 0.01, InboundPrice: 0.02, SuggestPrice: 0.05},
+					},
+				},
+				{
+					Key: "liveportrait", Name: "灵动人像 LivePortrait", Capability: CapDigitalHuman, Unit: "秒", Spec: "单图 + 音频驱动口播视频，单次 1~180 秒", Default: false, Badge: "阿里",
+					Endpoint: "/api/v1/services/aigc/image2video/video-synthesis", Weight: 100, InputTypes: []string{"image", "audio", "text"}, OutputTypes: []string{"video"},
+					Params: map[string]any{"model": "liveportrait", "template_id": "normal"},
+					ParamDefs: []ModelParam{
+						{Key: "template_id", Name: "动作模板", Type: "select", Options: []string{"normal", "calm", "active"}, Default: "normal", AutoSupported: false},
+					},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "秒", CostPrice: 0.02, InboundPrice: 0.03, SuggestPrice: 0.06},
+					},
+				},
+				{
+					Key: "liveportrait-realtime", Name: "LivePortrait 实时", Capability: CapRealtimeDigitalHuman, Unit: "秒", Spec: "实时数字人分段口播，复用灵动人像 LivePortrait，单图 + 音频驱动，单次 1~180 秒", Default: false, Badge: "实时",
+					Endpoint: "/api/v1/services/aigc/image2video/video-synthesis", Weight: 100, InputTypes: []string{"image", "audio", "text"}, OutputTypes: []string{"video"},
+					Params: map[string]any{"model": "liveportrait", "template_id": "calm"},
+					ParamDefs: []ModelParam{
+						{Key: "template_id", Name: "动作模板", Type: "select", Options: []string{"normal", "calm", "active"}, Default: "calm", AutoSupported: false},
+					},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "秒", CostPrice: 0.02, InboundPrice: 0.03, SuggestPrice: 0.06},
+					},
+				},
+				{
+					Key: "happyshrimp-2.0", Name: "快乐虾米 2.0 (HappyShrimp)", Capability: CapMusic, Unit: "首", Spec: "文生音乐，支持自定义歌词与纯音乐，10 秒~10 分钟，输出 MP3", Default: false, Badge: "阿里",
+					Endpoint: "/api/v1/services/aigc/music-generation/music-synthesis", Weight: 100, InputTypes: []string{"text"}, OutputTypes: []string{"audio"},
+					ParamDefs: []ModelParam{
+						{Key: "style", Name: "风格", Type: "select", Options: []string{"流行", "轻音乐", "摇滚", "电子", "民谣", "古风", "说唱", "爵士"}, AutoSupported: true},
+						{Key: "duration", Name: "时长", Type: "select", Options: []string{"10", "30", "60", "120", "180", "300", "600"}, Unit: "秒", AutoSupported: true},
+					},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "首", CostPrice: 0.2, InboundPrice: 0.3, SuggestPrice: 0.6},
 					},
 				},
 			},
@@ -997,6 +1279,42 @@ func builtinCatalog() []catalogSeed {
 						ModelPrice{Match: map[string]string{"mode": "standard"}, Unit: "秒", CostPrice: 0.03, InboundPrice: 0.04, SuggestPrice: 0.05},
 						ModelPrice{Match: map[string]string{"mode": "2k"}, Unit: "秒", CostPrice: 0.06, InboundPrice: 0.07, SuggestPrice: 0.08},
 						ModelPrice{Match: map[string]string{"mode": "4k"}, Unit: "秒", CostPrice: 0.12, InboundPrice: 0.2, SuggestPrice: 0.3},
+					},
+				},
+			},
+		},
+		{
+			Key: "vidu", Name: "生数 Vidu", Adapter: "vidu", BaseURL: viduDefaultBaseURL,
+			Capabilities: []string{CapDigitalHuman, CapRealtimeDigitalHuman},
+			BYOK:         true,
+			Notes:        "Vidu S3 Avatar：数字人模型走异步生成；实时模型走组件版实时流（WS 推送文本与 24kHz PCM，阿里云 ARTC 播放实时数字人）。使用开放平台 API Key（Authorization: Token vda_xxx）。",
+			Models: []ModelSpec{
+				{
+					Key: "vidu-s3", Name: "Vidu S3 数字人", Capability: CapDigitalHuman, Unit: "秒", Spec: "单图 + 音频/文本驱动，输出 720P/1080P/2K", Default: true, Badge: "Vidu S3",
+					Weight: 100, InputTypes: []string{"image", "audio", "text"}, OutputTypes: []string{"video"},
+					Params: map[string]any{"model": "vidu-s3"},
+					ParamDefs: []ModelParam{
+						{Key: "mode", Name: "清晰度", Type: "select", Options: []string{"fast", "standard", "2k", "4k"}, Default: "standard", AutoSupported: false},
+					},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "秒", CostPrice: 0.06, InboundPrice: 0.08, SuggestPrice: 0.15},
+						ModelPrice{Match: map[string]string{"mode": "standard"}, Unit: "秒", CostPrice: 0.08, InboundPrice: 0.10, SuggestPrice: 0.20},
+						ModelPrice{Match: map[string]string{"mode": "2k"}, Unit: "秒", CostPrice: 0.10, InboundPrice: 0.12, SuggestPrice: 0.25},
+						ModelPrice{Match: map[string]string{"mode": "4k"}, Unit: "秒", CostPrice: 0.10, InboundPrice: 0.12, SuggestPrice: 0.25},
+					},
+				},
+				{
+					Key: "vidu-s3-realtime", Name: "Vidu S3 实时", Capability: CapRealtimeDigitalHuman, Unit: "秒", Spec: "Vidu S3-Avatar 组件版实时流：单图创建实时数字人，WS 推送文本与 24kHz PCM，阿里云 ARTC 实时音视频，720P/1080P/2K", Default: true, Badge: "实时",
+					Weight: 100, InputTypes: []string{"image", "audio", "text"}, OutputTypes: []string{"video"},
+					Params: map[string]any{"model": "vidu-s3"},
+					ParamDefs: []ModelParam{
+						{Key: "mode", Name: "清晰度", Type: "select", Options: []string{"fast", "standard", "2k", "4k"}, Default: "standard", AutoSupported: false},
+					},
+					Prices: []ModelPrice{
+						ModelPrice{Unit: "秒", CostPrice: 0.06, InboundPrice: 0.08, SuggestPrice: 0.15},
+						ModelPrice{Match: map[string]string{"mode": "standard"}, Unit: "秒", CostPrice: 0.08, InboundPrice: 0.10, SuggestPrice: 0.20},
+						ModelPrice{Match: map[string]string{"mode": "2k"}, Unit: "秒", CostPrice: 0.10, InboundPrice: 0.12, SuggestPrice: 0.25},
+						ModelPrice{Match: map[string]string{"mode": "4k"}, Unit: "秒", CostPrice: 0.10, InboundPrice: 0.12, SuggestPrice: 0.25},
 					},
 				},
 			},

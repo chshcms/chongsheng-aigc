@@ -162,7 +162,7 @@
     {
       "path": "pages/live/studio",
       "style": {
-        "navigationBarTitleText": "AI直推开播"
+        "navigationBarTitleText": "AI助播"
       }
     }
   ],

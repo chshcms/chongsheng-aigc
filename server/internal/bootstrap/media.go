@@ -1,8 +1,11 @@
 package bootstrap
 
 import (
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
+	pathpkg "path"
 	"strings"
 	"time"
 
@@ -31,6 +34,24 @@ func (c *Container) serveMedia(ctx *gin.Context) {
 	st, err := c.StorageManager.ForConfig(cfg)
 	if err != nil {
 		ctx.Status(http.StatusBadGateway)
+		return
+	}
+	// inline=1 时由服务端直接中转对象内容，供浏览器 fetch/XHR 读取（避免云存储跳转后缺少 CORS 头）。
+	if strings.TrimSpace(ctx.Query("inline")) == "1" {
+		rc, err := st.Get(reqCtx, path)
+		if err != nil {
+			ctx.Status(http.StatusBadGateway)
+			return
+		}
+		defer rc.Close()
+		contentType := mime.TypeByExtension(strings.ToLower(pathpkg.Ext(path)))
+		if contentType == "" {
+			contentType = "application/octet-stream"
+		}
+		ctx.Header("Content-Type", contentType)
+		ctx.Header("Cache-Control", "private, max-age=300")
+		ctx.Status(http.StatusOK)
+		_, _ = io.Copy(ctx.Writer, rc)
 		return
 	}
 	target, err := st.URL(reqCtx, path, 10*time.Minute)

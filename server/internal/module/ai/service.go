@@ -3709,6 +3709,11 @@ type SpeechInput struct {
 	Speed        float64
 	Pitch        int
 	Instructions []string
+	Instruction  string
+	Dialect      string
+	Emotion      string
+	Role         string
+	Tone         string
 	SessionID    string
 }
 
@@ -3769,7 +3774,12 @@ func (s *Service) GenerateSpeech(ctx context.Context, in SpeechInput) (*AssetVie
 		defer s.releaseHold(ctx, requestID)
 	}
 
-	result, err := provider.Speech(ctx, SpeechRequest{Model: rp.Model, Input: text, Voice: voice, Format: format, Speed: in.Speed, Pitch: in.Pitch, Instructions: in.Instructions, SessionID: in.SessionID})
+	result, err := provider.Speech(ctx, SpeechRequest{
+		Model: rp.Model, Input: text, Voice: voice, Format: format,
+		Speed: in.Speed, Pitch: in.Pitch, Instructions: in.Instructions, Instruction: in.Instruction,
+		Dialect: in.Dialect, Emotion: in.Emotion, Role: in.Role, Tone: in.Tone,
+		SessionID: in.SessionID,
+	})
 	if err != nil {
 		s.recordFailure(ctx, UsageLog{
 			Capability: CapTTS, Scene: scene, Provider: rp.ProviderKey, Model: rp.Model,
@@ -3894,7 +3904,7 @@ func (s *Service) PreviewSpeech(ctx context.Context, in SpeechInput) (string, er
 	}
 	// 试听统一输出 mp3，保证缓存文件扩展名与内容稳定。
 	const format = "mp3"
-	optKey := fmt.Sprintf("|%v|%v|%v", in.Speed, in.Pitch, strings.Join(in.Instructions, ","))
+	optKey := fmt.Sprintf("|%v|%v|%v|%s|%s|%s|%s|%s|%s", in.Speed, in.Pitch, strings.Join(in.Instructions, ","), in.Instruction, in.Dialect, in.Emotion, in.Role, in.Tone, in.SessionID)
 	sum := sha256.Sum256([]byte(rp.ProviderKey + "|" + rp.Model + "|" + voice + "|" + text + optKey))
 	prefix := "platform"
 	if tc := core.TenantFrom(ctx); tc != nil && tc.ID != "" {
@@ -3911,7 +3921,12 @@ func (s *Service) PreviewSpeech(ctx context.Context, in SpeechInput) (string, er
 			return storage.MediaURL(path), nil
 		}
 	}
-	result, err := provider.Speech(ctx, SpeechRequest{Model: rp.Model, Input: text, Voice: voice, Format: format, Speed: in.Speed, Pitch: in.Pitch, Instructions: in.Instructions, SessionID: in.SessionID})
+	result, err := provider.Speech(ctx, SpeechRequest{
+		Model: rp.Model, Input: text, Voice: voice, Format: format,
+		Speed: in.Speed, Pitch: in.Pitch, Instructions: in.Instructions, Instruction: in.Instruction,
+		Dialect: in.Dialect, Emotion: in.Emotion, Role: in.Role, Tone: in.Tone,
+		SessionID: in.SessionID,
+	})
 	if err != nil {
 		return "", core.AIUnavailable(err.Error())
 	}
@@ -4076,6 +4091,8 @@ func (s *Service) Transcribe(ctx context.Context, in TranscribeInput) (*Transcri
 type MusicInput struct {
 	Prompt       string
 	Style        string
+	Lyrics       string
+	Title        string
 	Duration     int
 	Instrumental bool
 	ProviderKey  string
@@ -4097,8 +4114,8 @@ func (s *Service) GenerateMusic(ctx context.Context, in MusicInput) (*AssetView,
 	if duration <= 0 {
 		duration = 10
 	}
-	if duration > 30 {
-		return nil, core.BadRequest("音乐时长不能超过 30 秒")
+	if duration > 600 {
+		return nil, core.BadRequest("音乐时长不能超过 10 分钟")
 	}
 	scene := in.Scene
 	if scene == "" {
@@ -4115,6 +4132,9 @@ func (s *Service) GenerateMusic(ctx context.Context, in MusicInput) (*AssetView,
 	rp, err := s.resolve(ctx, CapMusic, in.ProviderKey, in.Model)
 	if err != nil {
 		return nil, err
+	}
+	if duration > 30 && !strings.Contains(strings.ToLower(rp.Model), "happyshrimp") {
+		return nil, core.BadRequest("音乐时长不能超过 30 秒")
 	}
 	provider, err := musicProviderFor(rp)
 	if err != nil {
@@ -4135,7 +4155,7 @@ func (s *Service) GenerateMusic(ctx context.Context, in MusicInput) (*AssetView,
 	}
 
 	musicReq := MusicRequest{
-		Model: rp.Model, Prompt: prompt, Style: in.Style, Duration: duration,
+		Model: rp.Model, Prompt: prompt, Style: in.Style, Lyrics: in.Lyrics, Title: in.Title, Duration: duration,
 		Instrumental: in.Instrumental,
 	}
 	var upstreamJobID string

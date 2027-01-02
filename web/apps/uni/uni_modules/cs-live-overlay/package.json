@@ -1,8 +1,8 @@
 {
   "id": "cs-live-overlay",
   "displayName": "崇胜直播悬浮窗与USB声卡路由",
-  "version": "1.0.0",
-  "description": "原生直播悬浮窗、USB 声卡音频输出强制路由、USB 输入输出检测及语音播报播放能力",
+  "version": "1.1.0",
+  "description": "原生直播悬浮窗、USB 声卡音频路由、USB 输入输出检测及语音播报播放能力（Android 支持跨应用悬浮窗；iOS 支持原生播报、USB 音频会话、抖音跳转与 App 内浮层）",
   "keywords": ["悬浮窗", "USB声卡", "直播播报"],
   "uni_modules": {
     "dependencies": [],

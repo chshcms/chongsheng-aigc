@@ -59,6 +59,49 @@ func (v *volcTTS) resolveURL(voice string) string {
 	return v.host() + ep
 }
 
+// volcDialectLanguages 将前端方言选项映射为豆包语音合成 3.0 的 language_code。
+var volcDialectLanguages = map[string]struct {
+	Code string
+	Name string
+}{
+	"zh":        {Code: "zh", Name: "普通话"},
+	"zh-yue":    {Code: "yue", Name: "粤语"},
+	"zh-sh":     {Code: "zh-CN-x-shanghai", Name: "上海话"},
+	"zh-sc":     {Code: "zh-CN-x-sichuan", Name: "四川话"},
+	"zh-ne":     {Code: "zh-CN-x-dongbei", Name: "东北话"},
+	"zh-ha":     {Code: "zh-CN-x-henan", Name: "河南话"},
+	"zh-hn":     {Code: "zh-CN-x-changsha", Name: "湖南话"},
+	"zh-nan":    {Code: "zh-CN-x-minnan", Name: "闽南语"},
+	"zh-tj":     {Code: "zh-CN-x-tianjin", Name: "天津话"},
+	"zh-sx":     {Code: "zh-CN-x-shaanxi", Name: "陕西话"},
+	"zh-cmn-tw": {Code: "zh-CN-x-taiwan", Name: "台湾口音"},
+	"en-us":     {Code: "en", Name: "美式英语"},
+	"en-gb":     {Code: "en-GB", Name: "英式英语"},
+}
+
+var volcEmotionNames = map[string]string{
+	"excited":      "兴奋",
+	"sad":          "悲伤",
+	"angry":        "愤怒",
+	"amazed":       "惊叹",
+	"curious":      "好奇",
+	"bored":        "无聊",
+	"tired":        "疲倦",
+	"scornful":     "轻蔑",
+	"shouting":     "大喊",
+	"asmr":         "轻声/ASMR",
+	"panicked":     "惊慌",
+	"mischievously": "调皮",
+	"empathetic":   "共情",
+	"whispers":     "耳语",
+	"reluctantly":  "不情愿",
+	"crying":       "哭泣",
+	"serious":      "严肃",
+	"sarcastic":    "讽刺",
+	"very slowly":  "非常缓慢",
+	"very fast":    "非常快速",
+}
+
 // applyVolcVoiceOptions 写入豆包语音合成 3.0 的表达参数，让朗读语气更接近真人。
 func applyVolcVoiceOptions(body map[string]any, req SpeechRequest) {
 	settings := map[string]any{}
@@ -68,8 +111,39 @@ func applyVolcVoiceOptions(body map[string]any, req SpeechRequest) {
 	if req.Pitch >= -12 && req.Pitch <= 12 && req.Pitch != 0 {
 		settings["pitch"] = req.Pitch
 	}
-	if len(req.Instructions) > 0 {
-		settings["instructions"] = req.Instructions
+	instructions := make([]string, 0, len(req.Instructions)+1)
+	dialectName := ""
+	if d, ok := volcDialectLanguages[strings.ToLower(strings.TrimSpace(req.Dialect))]; ok {
+		body["language_code"] = d.Code
+		dialectName = d.Name
+		if strings.HasPrefix(d.Code, "zh-CN-x-") || d.Code == "yue" {
+			settings["dialect_boost"] = true
+		}
+	}
+	parts := make([]string, 0, 4)
+	if dialectName != "" {
+		parts = append(parts, "使用"+dialectName+"表达")
+	}
+	if role := strings.TrimSpace(req.Role); role != "" {
+		parts = append(parts, "以"+role+"的角色和口吻播报")
+	}
+	if emotion := strings.TrimSpace(req.Emotion); emotion != "" {
+		label := volcEmotionNames[strings.ToLower(emotion)]
+		if label == "" {
+			label = emotion
+		}
+		parts = append(parts, "带着"+label+"的情感")
+	}
+	if tone := strings.TrimSpace(req.Tone); tone != "" {
+		parts = append(parts, "语气"+strings.TrimPrefix(tone, "语气"))
+	}
+	if len(parts) > 0 {
+		// 放在首位，便于 dialect_boost 依据 instructions[0] 增强方言表现。
+		instructions = append(instructions, strings.Join(parts, "，"))
+	}
+	instructions = append(instructions, req.Instructions...)
+	if len(instructions) > 0 {
+		settings["instructions"] = instructions
 	}
 	if len(settings) > 0 {
 		body["voice_settings"] = settings

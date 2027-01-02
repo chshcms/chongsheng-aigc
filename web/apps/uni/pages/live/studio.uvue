@@ -16,14 +16,14 @@
             <text class="broadcast-now-text">{{ broadcastNowText }}</text>
           </view>
           <view class="btn-row broadcast-actions">
-            <view :class="['btn', broadcastPaused ? 'btn-primary' : 'btn-ghost']" @click="toggleBroadcastPause">
-              <text :class="['btn-text', broadcastPaused ? 'btn-text-primary' : 'btn-text-ghost']">{{ broadcastPaused ? tr('继续播报') : tr('暂停播报') }}</text>
+            <view :class="['btn', 'broadcast-action-btn', broadcastPaused ? 'btn-primary' : 'btn-ghost']" @click="toggleBroadcastPause">
+              <text :class="['btn-text', 'broadcast-action-btn-text', broadcastPaused ? 'btn-text-primary' : 'btn-text-ghost']">{{ broadcastPaused ? tr('继续播报') : tr('暂停播报') }}</text>
             </view>
-            <view class="btn btn-ghost btn-gap" @click="openDouyinAppAction">
-              <text class="btn-text btn-text-ghost">{{ tr('打开抖音') }}</text>
+            <view class="btn btn-ghost btn-gap broadcast-action-btn" @click="openDouyinAppAction">
+              <text class="btn-text btn-text-ghost broadcast-action-btn-text">{{ tr('打开抖音') }}</text>
             </view>
-            <view class="btn btn-ghost btn-gap" @click="toggleBroadcastOverlay">
-              <text class="btn-text btn-text-ghost">{{ overlayShown ? tr('关闭悬浮窗') : tr('开启悬浮窗') }}</text>
+            <view class="btn btn-ghost btn-gap broadcast-action-btn" @click="toggleBroadcastOverlay">
+              <text class="btn-text btn-text-ghost broadcast-action-btn-text">{{ overlayShown ? tr('关闭悬浮窗') : tr('开启悬浮窗') }}</text>
             </view>
           </view>
         </view>
@@ -69,7 +69,7 @@
             <text class="section-title">{{ tr('播报控制') }}</text>
             <text :class="['badge', broadcastPlaying ? 'badge-live' : '']">{{ broadcastPlaying ? tr('播报中') : tr('空闲') }}</text>
           </view>
-          <text class="hint">{{ tr('本页由 APP 原生能力播放主播与助播语音，切到抖音或其他直播间后可在系统悬浮窗查看当前播报和评论，并控制暂停/继续。离开本页会自动停止播报并恢复系统音频路由。') }}</text>
+          <text class="hint">{{ tr('本页由 APP 原生能力播放主播与助播语音。Android 切到抖音后可在系统悬浮窗查看当前播报和评论并控制暂停/继续；iOS 切到抖音后播报会继续，悬浮信息层在崇胜智播 App 内显示。离开本页会自动停止播报并恢复系统音频路由。') }}</text>
           <text v-if="broadcastError != ''" class="warn-text">{{ broadcastError }}</text>
           <view class="btn-row">
             <view :class="['btn', broadcastEndingSession ? 'btn-ghost' : 'btn-danger']" @click="stopLiveSessionPage">
@@ -286,7 +286,7 @@ import { withThemeVars } from '../../utils/theme.uts'
 import { tr as translate } from '../../utils/i18n.uts'
 import { chooseLocalMedia, toDataUrl } from '../../utils/attach-picker.uts'
 import { readString, writeString } from '../../utils/storage.uts'
-// #ifdef APP-ANDROID
+// #ifdef APP
 import {
   canDrawLiveOverlay,
   requestLiveOverlayPermission,
@@ -1192,7 +1192,7 @@ function usbDetailText(): string {
 }
 
 function refreshUsbStatus(notify: boolean) {
-  // #ifdef APP-ANDROID
+  // #ifdef APP
   const st: any = getUsbAudioStatus()
   if (st != null) {
     usbHasOutput.value = st.usbOutput == true
@@ -1206,7 +1206,7 @@ function refreshUsbStatus(notify: boolean) {
 }
 
 function applyUsbRoute(enable: boolean) {
-  // #ifdef APP-ANDROID
+  // #ifdef APP
   if (enable) {
     const wasActive = usbRouteActive.value
     const ok = setUsbAudioRoute(true)
@@ -1241,24 +1241,25 @@ function buildOverlayOptions(): any {
   const nowText = (broadcastNowRole.value != '' ? broadcastNowRole.value + '：' : '') + broadcastNowText.value
   const comments = broadcastCommentsView.value.length > 0 ? broadcastCommentsView.value.join('\n') : tr('暂无评论')
   return {
-    title: broadcastTitle.value,
+    title: broadcastTitle.value != '' ? broadcastTitle.value : tr('崇胜智播 · 直播助理'),
     status: broadcastStatusText() + ' · ' + usbStatusText(),
-    nowText: nowText,
+    nowText: nowText != '' ? nowText : tr('等待播报…'),
     commentsText: comments,
     openLabel: tr('进入抖音'),
     toggleLabel: broadcastPaused.value ? tr('继续播报') : tr('暂停播报'),
+    hideLabel: tr('收起'),
   }
 }
 
 function updateBroadcastOverlay() {
   if (!overlayShown.value) return
-  // #ifdef APP-ANDROID
+  // #ifdef APP
   updateLiveOverlay(buildOverlayOptions())
   // #endif
 }
 
 function hideBroadcastOverlay() {
-  // #ifdef APP-ANDROID
+  // #ifdef APP
   hideLiveOverlay()
   // #endif
   overlayShown.value = false
@@ -1266,7 +1267,7 @@ function hideBroadcastOverlay() {
 }
 
 function setupBroadcastOverlayHandler() {
-  // #ifdef APP-ANDROID
+  // #ifdef APP
   setLiveOverlayActionHandler((action: string) => {
     if (action == 'open_douyin') {
       openDouyinAppAction()
@@ -1281,7 +1282,7 @@ function setupBroadcastOverlayHandler() {
 
 function ensureBroadcastOverlay() {
   if (!broadcastActive.value || broadcastEnded.value) return
-  // #ifdef APP-ANDROID
+  // #ifdef APP
   if (!canDrawLiveOverlay()) {
     if (!broadcastOverlayRequested) {
       broadcastOverlayRequested = true
@@ -1305,18 +1306,18 @@ function toggleBroadcastOverlay() {
   broadcastOverlayRequested = false
   ensureBroadcastOverlay()
   if (!overlayShown.value) {
-    // #ifndef APP-ANDROID
-    toast(tr('悬浮窗仅支持 Android App'))
+    // #ifndef APP
+    toast(tr('悬浮窗请在 App 内使用'))
     // #endif
   }
 }
 
 function openDouyinAppAction() {
-  // #ifdef APP-ANDROID
+  // #ifdef APP
   const ok = openDouyinApp()
   if (!ok) toast(tr('未检测到抖音客户端'))
   // #endif
-  // #ifndef APP-ANDROID
+  // #ifndef APP
   toast(tr('请在 App 内使用'))
   // #endif
 }
@@ -1523,7 +1524,7 @@ function startUniBroadcastAudio(filePath: string, rate: number): boolean {
 }
 
 function startBroadcastAudioPlayback(filePath: string, rate: number): boolean {
-  // #ifdef APP-ANDROID
+  // #ifdef APP
   const forceUsb = usbRouteOn.value && usbRouteActive.value
   if (playLiveAudio(filePath, forceUsb, rate)) {
     broadcastUniMode = false
@@ -1545,7 +1546,7 @@ function stopBroadcastAudioOnly() {
     clearTimeout(broadcastPlaybackTimer)
     broadcastPlaybackTimer = null
   }
-  // #ifdef APP-ANDROID
+  // #ifdef APP
   if (!broadcastUniMode) stopLiveAudio()
   // #endif
   if (broadcastUniPlayer != null) {
@@ -1610,7 +1611,7 @@ function pollBroadcastPlayback(uid: string, token: number) {
   if (broadcastUniMode) {
     playing = !broadcastUniDone
   } else {
-    // #ifdef APP-ANDROID
+    // #ifdef APP
     playing = isLiveAudioPlaying()
     // #endif
   }
@@ -1842,7 +1843,7 @@ async function pollBroadcast() {
     }
     const evs: any[] = snap.events != null ? snap.events as any[] : []
     updateBroadcastComments(evs)
-    // #ifdef APP-ANDROID
+    // #ifdef APP
     if (usbRouteOn.value && !usbRouteActive.value) {
       if (setUsbAudioRoute(true)) {
         usbRouteActive.value = true
@@ -1875,7 +1876,7 @@ function handleBroadcastEnded() {
     clearInterval(broadcastHeartbeatTimer)
     broadcastHeartbeatTimer = null
   }
-  // #ifdef APP-ANDROID
+  // #ifdef APP
   setUsbAudioRoute(false)
   hideLiveOverlay()
   // #endif
@@ -1930,7 +1931,7 @@ function stopBroadcastMode(silent: boolean) {
   clearBroadcastNextTimer()
   stopBroadcastAudioOnly()
   if (wasActive && broadcastSessionId != '') sendBroadcastSpeaker(false)
-  // #ifdef APP-ANDROID
+  // #ifdef APP
   setUsbAudioRoute(false)
   setLiveOverlayActionHandler(null)
   hideLiveOverlay()
@@ -2342,7 +2343,6 @@ function doStopLiveSession() {
   font-weight: bold;
 }
 .broadcast-room {
-  display: block;
   margin-top: 4rpx;
   color: #94a3b8;
   font-size: 22rpx;
@@ -2354,21 +2354,19 @@ function doStopLiveSession() {
   background-color: rgba(34, 211, 238, 0.14);
 }
 .broadcast-now-role {
-  display: block;
   color: #7dd3fc;
   font-size: 22rpx;
 }
 .broadcast-now-text {
-  display: block;
   margin-top: 8rpx;
   color: #f8fafc;
   font-size: 28rpx;
   line-height: 40rpx;
 }
-.broadcast-actions .btn {
+.broadcast-action-btn {
   height: 76rpx;
 }
-.broadcast-actions .btn-text {
+.broadcast-action-btn-text {
   font-size: 24rpx;
 }
 .usb-toggle-row {
@@ -2385,13 +2383,11 @@ function doStopLiveSession() {
   padding-right: 20rpx;
 }
 .usb-toggle-title {
-  display: block;
   color: var(--cs-text, #1c2837);
   font-size: 26rpx;
   font-weight: bold;
 }
 .usb-toggle-sub {
-  display: block;
   margin-top: 6rpx;
   color: var(--cs-muted, #7a8796);
   font-size: 22rpx;
@@ -2419,7 +2415,6 @@ function doStopLiveSession() {
   margin-left: 38rpx;
 }
 .warn-text {
-  display: block;
   margin-top: 14rpx;
   color: #d97706;
   font-size: 22rpx;

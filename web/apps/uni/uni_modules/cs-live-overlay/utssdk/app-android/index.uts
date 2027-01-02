@@ -31,16 +31,17 @@ let overlayNowView: TextView | null = null
 let overlayCommentsView: TextView | null = null
 let overlayOpenButton: Button | null = null
 let overlayToggleButton: Button | null = null
+let overlayHideButton: Button | null = null
 let overlayActionHandler: ((action: string) => void) | null = null
 
 let usbRouteForced: boolean = false
-let previousAudioMode: number = AudioManager.MODE_NORMAL
+let previousAudioMode: Int = AudioManager.MODE_NORMAL
 let livePlayer: MediaPlayer | null = null
 
-function dp(value: number): number {
+function dp(value: number): Int {
   const ctx = UTSAndroid.getAppContext()
-  if (ctx == null) return Math.round(value)
-  return Math.round(value * ctx.getResources().getDisplayMetrics().density)
+  if (ctx == null) return Math.round(value).toInt()
+  return Math.round(value * ctx.getResources().getDisplayMetrics().density).toInt()
 }
 
 function optString(options: UTSJSONObject | null, key: string, fallback: string): string {
@@ -57,15 +58,17 @@ function emitOverlayAction(action: string) {
   }
 }
 
-function isUsbAudioType(type: number): boolean {
+function isUsbAudioType(type: Int): boolean {
   return type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_HEADSET || type == AudioDeviceInfo.TYPE_USB_ACCESSORY
 }
 
-function findUsbDevice(am: AudioManager, direction: number): AudioDeviceInfo | null {
+function findUsbDevice(am: AudioManager, direction: Int): AudioDeviceInfo | null {
   const devices = am.getDevices(direction)
-  for (let i = 0; i < devices.length; i++) {
+  var i: Int = 0
+  while (i < devices.size) {
     const device = devices[i]
     if (isUsbAudioType(device.getType())) return device
+    i++
   }
   return null
 }
@@ -185,7 +188,7 @@ export function showLiveOverlay(options: UTSJSONObject): boolean {
     buttonRow.addView(toggleButton)
 
     const hideButton = new Button(ctx)
-    hideButton.setText('收起')
+    hideButton.setText(optString(options, 'hideLabel', '收起'))
     hideButton.setAllCaps(false)
     hideButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.0.toFloat())
     hideButton.setTextColor(Color.parseColor('#94A3B8'))
@@ -222,6 +225,7 @@ export function showLiveOverlay(options: UTSJSONObject): boolean {
     overlayCommentsView = commentsView
     overlayOpenButton = openButton
     overlayToggleButton = toggleButton
+    overlayHideButton = hideButton
     return true
   } catch (_e) {
     return false
@@ -242,6 +246,8 @@ export function updateLiveOverlay(options: UTSJSONObject): void {
   if (openButton != null) openButton.setText(optString(options, 'openLabel', '进入抖音'))
   const toggleButton = overlayToggleButton
   if (toggleButton != null) toggleButton.setText(optString(options, 'toggleLabel', '暂停播报'))
+  const hideButton = overlayHideButton
+  if (hideButton != null) hideButton.setText(optString(options, 'hideLabel', '收起'))
 }
 
 export function hideLiveOverlay(): void {
@@ -262,6 +268,7 @@ export function hideLiveOverlay(): void {
   overlayCommentsView = null
   overlayOpenButton = null
   overlayToggleButton = null
+  overlayHideButton = null
 }
 
 // 启动抖音客户端，悬浮窗按钮和播报页按钮共用。

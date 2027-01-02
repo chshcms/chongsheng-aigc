@@ -152,11 +152,11 @@ func (d *dashscopeImage) PollImageTask(ctx context.Context, taskID string) (*Ima
 	return d.pollTask(ctx, taskID)
 }
 
-// editModel 参考图编辑模型：请求显式指定编辑/千问图像 2.0 模型时沿用，
+// editModel 参考图编辑模型：请求显式指定千问图像/编辑模型时沿用，
 // 其次取模型级 editModel 参数，最后使用默认编辑模型。
 func (d *dashscopeImage) editModel(reqModel string) string {
 	lower := strings.ToLower(reqModel)
-	if strings.Contains(lower, "edit") || strings.Contains(lower, "qwen-image-2") || strings.Contains(lower, "wan2.7-image") {
+	if strings.Contains(lower, "edit") || strings.Contains(lower, "qwen-image") || strings.Contains(lower, "wan2.7-image") {
 		return reqModel
 	}
 	if v, ok := d.params["editModel"].(string); ok && strings.TrimSpace(v) != "" {

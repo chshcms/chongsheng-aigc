@@ -415,8 +415,12 @@ func (p *minimaxVoiceClone) CloneVoice(ctx context.Context, req VoiceCloneReques
 	voiceID := "csvoice" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	body := map[string]any{"file_id": fileID, "voice_id": voiceID}
 	// 复刻接口的 model 需为语音合成模型；目录里的「音色复刻」是能力模型，不能透传。
-	if model := strings.TrimSpace(req.Model); strings.HasPrefix(strings.ToLower(model), "speech") {
-		body["model"] = model
+	targetModel := strings.TrimSpace(req.TargetModel)
+	if !strings.HasPrefix(strings.ToLower(targetModel), "speech") {
+		targetModel = strings.TrimSpace(req.Model)
+	}
+	if strings.HasPrefix(strings.ToLower(targetModel), "speech") {
+		body["model"] = targetModel
 	}
 	if text := strings.TrimSpace(req.Text); text != "" {
 		body["text"] = text
@@ -435,7 +439,48 @@ func (p *minimaxVoiceClone) CloneVoice(ctx context.Context, req VoiceCloneReques
 	if strings.TrimSpace(out.VoiceID) != "" {
 		voiceID = out.VoiceID
 	}
-	return &VoiceCloneResult{VoiceID: voiceID, Provider: "minimax"}, nil
+	return &VoiceCloneResult{VoiceID: voiceID, Provider: "minimax", TargetModel: strings.TrimSpace(req.TargetModel)}, nil
+}
+
+// DesignVoice MiniMax 音色设计：根据文字描述生成音色并返回试听音频。
+func (p *minimaxVoiceClone) DesignVoice(ctx context.Context, req VoiceDesignRequest) (*VoiceDesignResult, error) {
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		return nil, fmt.Errorf("请输入音色描述")
+	}
+	body := map[string]any{"prompt": prompt}
+	if preview := strings.TrimSpace(req.PreviewText); preview != "" {
+		body["preview_text"] = preview
+	}
+	payload, err := p.post(ctx, "/voice_design", body)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBaseResp(payload); err != nil {
+		return nil, err
+	}
+	var out struct {
+		VoiceID    string `json:"voice_id"`
+		TrialAudio string `json:"trial_audio"`
+	}
+	if err := json.Unmarshal(payload, &out); err != nil {
+		return nil, fmt.Errorf("音色设计响应解析失败：%w", err)
+	}
+	if strings.TrimSpace(out.VoiceID) == "" {
+		return nil, fmt.Errorf("音色设计失败：未返回 voice_id")
+	}
+	var audio []byte
+	if raw, err := hex.DecodeString(strings.TrimSpace(out.TrialAudio)); err == nil && len(raw) > 0 {
+		audio = raw
+	}
+	mime := "audio/mpeg"
+	if len(audio) >= 12 && string(audio[:4]) == "RIFF" && string(audio[8:12]) == "WAVE" {
+		mime = "audio/wav"
+	}
+	return &VoiceDesignResult{
+		VoiceID: out.VoiceID, Provider: "minimax", TargetModel: strings.TrimSpace(req.TargetModel),
+		PreviewAudio: audio, PreviewMime: mime,
+	}, nil
 }
 
 // upload 上传样音，返回 MiniMax file_id。

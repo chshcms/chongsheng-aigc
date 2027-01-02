@@ -641,6 +641,11 @@ func (h *Handler) GenerateSpeech(c *gin.Context) {
 		Speed        float64  `json:"speed"`
 		Pitch        int      `json:"pitch"`
 		Instructions []string `json:"instructions"`
+		Instruction  string   `json:"instruction"`
+		Dialect      string   `json:"dialect"`
+		Emotion      string   `json:"emotion"`
+		Role         string   `json:"role"`
+		Tone         string   `json:"tone"`
 		SessionID    string   `json:"sessionId"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -664,6 +669,11 @@ func (h *Handler) GenerateSpeech(c *gin.Context) {
 		Speed:        req.Speed,
 		Pitch:        req.Pitch,
 		Instructions: req.Instructions,
+		Instruction:  req.Instruction,
+		Dialect:      req.Dialect,
+		Emotion:      req.Emotion,
+		Role:         req.Role,
+		Tone:         req.Tone,
 		SessionID:    req.SessionID,
 	})
 	if err != nil {
@@ -683,6 +693,11 @@ func (h *Handler) PreviewSpeech(c *gin.Context) {
 		Speed        float64  `json:"speed"`
 		Pitch        int      `json:"pitch"`
 		Instructions []string `json:"instructions"`
+		Instruction  string   `json:"instruction"`
+		Dialect      string   `json:"dialect"`
+		Emotion      string   `json:"emotion"`
+		Role         string   `json:"role"`
+		Tone         string   `json:"tone"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		core.Fail(c, core.BadRequest("参数错误: "+err.Error()))
@@ -696,6 +711,11 @@ func (h *Handler) PreviewSpeech(c *gin.Context) {
 		Speed:        req.Speed,
 		Pitch:        req.Pitch,
 		Instructions: req.Instructions,
+		Instruction:  req.Instruction,
+		Dialect:      req.Dialect,
+		Emotion:      req.Emotion,
+		Role:         req.Role,
+		Tone:         req.Tone,
 	})
 	if err != nil {
 		core.Fail(c, err)
@@ -753,6 +773,8 @@ func (h *Handler) GenerateMusic(c *gin.Context) {
 	var req struct {
 		Prompt       string `json:"prompt" binding:"required"`
 		Style        string `json:"style"`
+		Lyrics       string `json:"lyrics"`
+		Title        string `json:"title"`
 		Duration     int    `json:"duration"`
 		Instrumental bool   `json:"instrumental"`
 		ProviderKey  string `json:"providerKey"`
@@ -771,6 +793,8 @@ func (h *Handler) GenerateMusic(c *gin.Context) {
 	view, err := h.svc.GenerateMusic(c.Request.Context(), MusicInput{
 		Prompt:       req.Prompt,
 		Style:        req.Style,
+		Lyrics:       req.Lyrics,
+		Title:        req.Title,
 		Duration:     req.Duration,
 		Instrumental: req.Instrumental,
 		ProviderKey:  req.ProviderKey,
@@ -1412,6 +1436,38 @@ func (h *Handler) CloneVoice(c *gin.Context) {
 		RequestID:   reqID,
 		UserType:    userTypeOf(auth),
 		UserID:      userIDOf(auth),
+	})
+	if err != nil {
+		core.Fail(c, err)
+		return
+	}
+	core.OK(c, view)
+}
+
+// DesignVoice 音色设计：根据文字描述生成定制音色。
+func (h *Handler) DesignVoice(c *gin.Context) {
+	var in struct {
+		Name        string `json:"name"`
+		Prompt      string `json:"prompt"`
+		PreviewText string `json:"previewText"`
+		Language    string `json:"language"`
+		ProviderKey string `json:"providerKey"`
+		Model       string `json:"model"`
+		Scene       string `json:"scene"`
+		RequestID   string `json:"requestId"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		core.Fail(c, core.BadRequest("请求参数格式不正确"))
+		return
+	}
+	if strings.TrimSpace(in.RequestID) == "" {
+		in.RequestID = requestID(c)
+	}
+	auth := core.AuthFrom(c.Request.Context())
+	view, err := h.svc.DesignVoice(c.Request.Context(), VoiceDesignInput{
+		Name: in.Name, Prompt: in.Prompt, PreviewText: in.PreviewText, Language: in.Language,
+		ProviderKey: in.ProviderKey, Model: in.Model, Scene: in.Scene,
+		RequestID: in.RequestID, UserType: userTypeOf(auth), UserID: userIDOf(auth),
 	})
 	if err != nil {
 		core.Fail(c, err)

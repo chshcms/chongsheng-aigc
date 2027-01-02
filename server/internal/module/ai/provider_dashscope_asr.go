@@ -442,6 +442,13 @@ func (d *dashscopeASR) transcribeSync(ctx context.Context, model string, req Tra
 			Sentence  sentenceItem   `json:"sentence"`
 			Sentences []sentenceItem `json:"sentences"`
 		} `json:"output"`
+		// qwen-audio-4-asr 在响应顶层返回 sentence / text / usage。
+		Text      string         `json:"text"`
+		Sentence  sentenceItem   `json:"sentence"`
+		Sentences []sentenceItem `json:"sentences"`
+		Usage     struct {
+			Duration float64 `json:"duration"`
+		} `json:"usage"`
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	}
@@ -449,17 +456,27 @@ func (d *dashscopeASR) transcribeSync(ctx context.Context, model string, req Tra
 		return nil, fmt.Errorf("解析百炼语音识别结果失败：%w", err)
 	}
 	sentences := out.Output.Sentences
+	if len(sentences) == 0 {
+		sentences = out.Sentences
+	}
 	if len(sentences) == 0 && strings.TrimSpace(out.Output.Sentence.Text) != "" {
 		sentences = []sentenceItem{out.Output.Sentence}
 	}
-	result := &TranscriptionResult{Text: strings.TrimSpace(out.Output.Text)}
+	if len(sentences) == 0 && strings.TrimSpace(out.Sentence.Text) != "" {
+		sentences = []sentenceItem{out.Sentence}
+	}
+	text := strings.TrimSpace(out.Output.Text)
+	if text == "" {
+		text = strings.TrimSpace(out.Text)
+	}
+	result := &TranscriptionResult{Text: text}
 	for _, s := range sentences {
-		text := strings.TrimSpace(s.Text)
+		itemText := strings.TrimSpace(s.Text)
 		start, end := s.BeginTime/1000, s.EndTime/1000
-		if text == "" || end <= start {
+		if itemText == "" || end <= start {
 			continue
 		}
-		result.Segments = append(result.Segments, TranscriptionSegment{Start: start, End: end, Text: text})
+		result.Segments = append(result.Segments, TranscriptionSegment{Start: start, End: end, Text: itemText})
 	}
 	if result.Text == "" && len(result.Segments) > 0 {
 		parts := make([]string, 0, len(result.Segments))
@@ -475,7 +492,9 @@ func (d *dashscopeASR) transcribeSync(ctx context.Context, model string, req Tra
 		}
 		return nil, fmt.Errorf("百炼未返回转写文本：%s", msg)
 	}
-	if len(result.Segments) > 0 {
+	if out.Usage.Duration > 0 {
+		result.Duration = out.Usage.Duration
+	} else if len(result.Segments) > 0 {
 		result.Duration = result.Segments[len(result.Segments)-1].End
 	}
 	return result, nil

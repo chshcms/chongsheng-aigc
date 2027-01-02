@@ -196,8 +196,9 @@ func (d *dashscopeVideo) generateAllInOne(ctx context.Context, model string, req
 	}
 	resolution, ratio := videoResolutionAndRatio(req.Size)
 	params := map[string]any{"resolution": resolution, "ratio": ratio, "duration": duration}
-	// 音频开关仅万相 3.0 支持，HappyWan 未声明该参数。
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "wan3") {
+	// 音频开关：万相 3.0 与 HappyWan 均支持有声视频。
+	lowerModel := strings.ToLower(strings.TrimSpace(model))
+	if strings.HasPrefix(lowerModel, "wan3") || strings.Contains(lowerModel, "happywan") {
 		params["audio"] = true
 	}
 	for k, v := range d.params {
@@ -235,7 +236,9 @@ func videoResolutionAndRatio(size string) (string, string) {
 		longest = h
 	}
 	resolution := "480P"
-	if longest >= 1920 {
+	if longest >= 3840 {
+		resolution = "4K"
+	} else if longest >= 1920 {
 		resolution = "1080P"
 	} else if longest >= 1280 {
 		resolution = "720P"

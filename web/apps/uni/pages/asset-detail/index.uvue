@@ -111,7 +111,7 @@
       <!-- 创作内容 -->
       <view v-if="content != ''" class="card">
         <text class="card-title">{{ tr('创作内容') }}</text>
-        <scroll-view scroll-y class="content-scroll">
+        <scroll-view direction="vertical" class="content-scroll">
           <text class="content-text">{{ content }}</text>
         </scroll-view>
       </view>

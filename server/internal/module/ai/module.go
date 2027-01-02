@@ -542,13 +542,67 @@ func (m *Module) Migrations() []core.Migration {
 				return database.CreateIndexIfNotExists(db, "ai_generation_task", "uk_ai_task_tenant_cap_req", "tenant_id, capability, request_id", true)
 			},
 		},
+		{
+			Module:  "ai",
+			Version: 40,
+			Name:    "vidu_s3_digital_human",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 新增 Vidu S3 数字人厂商（离线版单图 + 音频/文本驱动），补充目录与已有实例模型。
+				return forceSeedCatalog(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 41,
+			Name:    "dashscope_liveportrait_digital_human",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 阿里云百炼接入灵动人像 LivePortrait：数字人与实时数字人分段口播模型。
+				return forceSeedCatalog(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 42,
+			Name:    "dashscope_liveportrait_key_capabilities",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 既有百炼密钥若已包含媒体生成类能力，自动补齐数字人与实时数字人能力，免去手工重勾。
+				return enableDashscopeDigitalHumanKeys(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 43,
+			Name:    "dashscope_liveportrait_not_default",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// LivePortrait 作为新增可选项，不改变各站点原有默认数字人模型。
+				return clearLivePortraitDefault(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 44,
+			Name:    "dashscope_happyshrimp_music",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 阿里云百炼接入 HappyShrimp 2.0 音乐生成模型。
+				return forceSeedCatalog(ctx, db)
+			},
+		},
+		{
+			Module:  "ai",
+			Version: 45,
+			Name:    "dashscope_latest_models",
+			Up: func(ctx context.Context, db *gorm.DB) error {
+				// 阿里云百炼 2026 年末最新模型目录：Qwen 文本/图像/视频/语音识别/向量等。
+				return forceSeedCatalog(ctx, db)
+			},
+		},
 	}
 }
 
 // pruneCapabilities 目录中宣告但上游没有可用接口的能力，按厂商清理。
 var pruneCapabilities = map[string][]string{
 	"volcengine": {CapRerank, CapModerate, CapMusic},
-	"dashscope":  {CapModerate, CapDigitalHuman},
+	"dashscope":  {CapModerate},
 	"likeadmin":  {CapASR, CapTTS, CapImage, CapVideo, CapMusic},
 }
 
@@ -738,6 +792,123 @@ func seedCatalog(db *gorm.DB) error {
 			"catalog_version":   catalogVersion,
 			"updated_at":        now,
 		}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// clearLivePortraitDefault 将百炼 LivePortrait 模型的默认标记移除，保持存量站点原有默认数字人模型不变。
+func clearLivePortraitDefault(ctx context.Context, db *gorm.DB) error {
+	pdb := db.WithContext(core.WithPlatform(ctx))
+	targets := map[string]bool{"liveportrait": true, "liveportrait-realtime": true}
+	var cats []ProviderCatalog
+	if err := pdb.Where("provider_key = ?", "dashscope").Find(&cats).Error; err != nil {
+		return err
+	}
+	for _, cat := range cats {
+		spec := map[string]any{}
+		if strings.TrimSpace(cat.SpecsJSON) != "" {
+			_ = json.Unmarshal([]byte(cat.SpecsJSON), &spec)
+		}
+		models, _ := spec["models"].([]any)
+		changed := false
+		for _, raw := range models {
+			m, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			key, _ := m["key"].(string)
+			if targets[key] {
+				if def, _ := m["default"].(bool); def {
+					m["default"] = false
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			continue
+		}
+		raw, err := json.Marshal(spec)
+		if err != nil {
+			return err
+		}
+		if err := pdb.Model(&ProviderCatalog{}).Where("id = ?", cat.ID).UpdateColumn("specs_json", string(raw)).Error; err != nil {
+			return err
+		}
+	}
+	var insts []ProviderInstance
+	if err := pdb.Where("provider_key = ?", "dashscope").Find(&insts).Error; err != nil {
+		return err
+	}
+	for _, inst := range insts {
+		var models []map[string]any
+		if strings.TrimSpace(inst.ModelsJSON) != "" {
+			_ = json.Unmarshal([]byte(inst.ModelsJSON), &models)
+		}
+		changed := false
+		for _, m := range models {
+			key, _ := m["key"].(string)
+			if targets[key] {
+				if def, _ := m["default"].(bool); def {
+					m["default"] = false
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			continue
+		}
+		raw, err := json.Marshal(models)
+		if err != nil {
+			return err
+		}
+		if err := pdb.Model(&ProviderInstance{}).Where("id = ?", inst.ID).UpdateColumn("models_json", string(raw)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// enableDashscopeDigitalHumanKeys 为既有百炼密钥条目补齐数字人能力：仅处理已启用且已授权媒体生成类能力、但能力列表非空的密钥。
+func enableDashscopeDigitalHumanKeys(ctx context.Context, db *gorm.DB) error {
+	pdb := db.WithContext(core.WithPlatform(ctx))
+	var rows []ProviderInstance
+	if err := pdb.Where("provider_key = ?", "dashscope").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		entries := decodeKeyEntries(row.APIKeysJSON)
+		if len(entries) == 0 {
+			continue
+		}
+		changed := false
+		for i := range entries {
+			entry := &entries[i]
+			if !entry.Enabled || len(entry.Capabilities) == 0 {
+				continue
+			}
+			hasMedia := contains(entry.Capabilities, CapVideo) || contains(entry.Capabilities, CapImage) || contains(entry.Capabilities, CapTTS) || contains(entry.Capabilities, CapAudio)
+			if !hasMedia {
+				continue
+			}
+			if !contains(entry.Capabilities, CapDigitalHuman) {
+				entry.Capabilities = append(entry.Capabilities, CapDigitalHuman)
+				changed = true
+			}
+			if !contains(entry.Capabilities, CapRealtimeDigitalHuman) {
+				entry.Capabilities = append(entry.Capabilities, CapRealtimeDigitalHuman)
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		raw, err := json.Marshal(entries)
+		if err != nil {
+			return err
+		}
+		if err := pdb.Model(&ProviderInstance{}).Where("id = ?", row.ID).UpdateColumn("api_keys_json", string(raw)).Error; err != nil {
 			return err
 		}
 	}
@@ -1057,6 +1228,7 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudienceAny, http.MethodPost, "/ai/digital-human/realtime/sessions", h.CreateRealtimeAvatarSession)
 	r.Add(core.AudienceAny, http.MethodGet, "/ai/digital-human/realtime/sessions/:id/events", h.StreamRealtimeAvatarEvents)
 	r.Add(core.AudienceAny, http.MethodPost, "/ai/digital-human/realtime/sessions/:id/utterances", h.SubmitRealtimeAvatarUtterance)
+	r.Add(core.AudienceAny, http.MethodPost, "/ai/digital-human/realtime/sessions/:id/interrupt", h.InterruptRealtimeAvatarSession)
 	r.Add(core.AudienceAny, http.MethodDelete, "/ai/digital-human/realtime/sessions/:id", h.CloseRealtimeAvatarSession)
 	r.Add(core.AudienceAny, http.MethodGet, "/ai/tasks/:id", h.GetTask)
 	r.Add(core.AudienceAny, http.MethodPost, "/ai/tasks/:id/cancel", h.CancelTask)
@@ -1071,6 +1243,7 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/digital-human/realtime/sessions", h.CreateRealtimeAvatarSession)
 	r.Add(core.AudienceClient, http.MethodGet, "/ai/digital-human/realtime/sessions/:id/events", h.StreamRealtimeAvatarEvents)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/digital-human/realtime/sessions/:id/utterances", h.SubmitRealtimeAvatarUtterance)
+	r.Add(core.AudienceClient, http.MethodPost, "/ai/digital-human/realtime/sessions/:id/interrupt", h.InterruptRealtimeAvatarSession)
 	r.Add(core.AudienceClient, http.MethodDelete, "/ai/digital-human/realtime/sessions/:id", h.CloseRealtimeAvatarSession)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/audio/speech", h.GenerateSpeech)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/audio/speech/preview", h.PreviewSpeech)
@@ -1081,6 +1254,7 @@ func (m *Module) RegisterRoutes(r *core.RouteRegistrar) {
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/moderations", h.Moderations)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/audio/generations", h.GenerateAudio)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/voices/clone", h.CloneVoice)
+	r.Add(core.AudienceClient, http.MethodPost, "/ai/voices/design", h.DesignVoice)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/auto", h.AutoCreate)
 	r.Add(core.AudienceClient, http.MethodPost, "/ai/auto/stream", h.AutoStream)
 	r.Add(core.AudienceClient, http.MethodGet, "/ai/tasks", h.ListTasks)

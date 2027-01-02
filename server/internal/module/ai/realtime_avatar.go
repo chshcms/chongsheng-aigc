@@ -50,6 +50,9 @@ type RealtimeAvatarSession struct {
 	UserID      string
 	CreatedAt   time.Time
 	lastActive  time.Time
+	// Streaming 为 true 时走厂商实时流式链路（如 Vidu 组件版：WS 推 PCM + ARTC 实时视频）。
+	Streaming bool
+	stream    *viduRealtimeStream
 
 	mu     sync.Mutex
 	seq    int64
@@ -136,15 +139,20 @@ func (m *avatarSessionManager) remove(id string) {
 // closeAvatarSessionChannels 标记会话关闭、停止跟踪协程并断开全部事件订阅。
 func closeAvatarSessionChannels(sess *RealtimeAvatarSession) {
 	sess.mu.Lock()
-	defer sess.mu.Unlock()
 	if sess.closed {
+		sess.mu.Unlock()
 		return
 	}
 	sess.closed = true
+	stream := sess.stream
 	close(sess.done)
 	for ch := range sess.subs {
 		close(ch)
 		delete(sess.subs, ch)
+	}
+	sess.mu.Unlock()
+	if stream != nil {
+		stream.Hangup()
 	}
 }
 
@@ -163,15 +171,17 @@ type RealtimeAvatarSessionInput struct {
 
 // RealtimeAvatarSessionView 创建会话返回视图。
 type RealtimeAvatarSessionView struct {
-	ID             string `json:"id"`
-	Provider       string `json:"provider"`
-	Model          string `json:"model"`
-	Mode           string `json:"mode"`
-	Scene          string `json:"scene"`
-	CreatedAt      string `json:"createdAt"`
-	TTLSeconds     int    `json:"ttlSeconds"`
-	EventsPath     string `json:"eventsPath"`
-	UtterancesPath string `json:"utterancesPath"`
+	ID             string             `json:"id"`
+	Provider       string             `json:"provider"`
+	Model          string             `json:"model"`
+	Mode           string             `json:"mode"`
+	Scene          string             `json:"scene"`
+	CreatedAt      string             `json:"createdAt"`
+	TTLSeconds     int                `json:"ttlSeconds"`
+	EventsPath     string             `json:"eventsPath"`
+	UtterancesPath string             `json:"utterancesPath"`
+	Streaming      bool               `json:"streaming,omitempty"`
+	RTC            *RealtimeAvatarRTC `json:"rtc,omitempty"`
 }
 
 // CreateRealtimeAvatarSession 创建实时数字人会话，校验形象与厂商可用性。
@@ -208,6 +218,16 @@ func (s *Service) CreateRealtimeAvatarSession(ctx context.Context, in RealtimeAv
 		subs:        map[chan RealtimeAvatarEvent]struct{}{},
 		done:        make(chan struct{}),
 	}
+	var viewRTC *RealtimeAvatarRTC
+	if isViduRealtimeStreaming(rp) {
+		stream, rtc, err := s.openViduRealtimeSession(ctx, sess, rp)
+		if err != nil {
+			return nil, err
+		}
+		sess.Streaming = true
+		sess.stream = stream
+		viewRTC = rtc
+	}
 	s.avatarSessions.put(sess)
 	return &RealtimeAvatarSessionView{
 		ID:             sess.ID,
@@ -219,6 +239,8 @@ func (s *Service) CreateRealtimeAvatarSession(ctx context.Context, in RealtimeAv
 		TTLSeconds:     int(avatarSessionTTL.Seconds()),
 		EventsPath:     "/digital-human/realtime/sessions/" + sess.ID + "/events",
 		UtterancesPath: "/digital-human/realtime/sessions/" + sess.ID + "/utterances",
+		Streaming:      sess.Streaming,
+		RTC:            viewRTC,
 	}, nil
 }
 
@@ -241,11 +263,15 @@ func (s *Service) getRealtimeAvatarSession(id string, auth *core.AuthContext) (*
 
 // RealtimeAvatarUtteranceInput 提交一句话术/音频入参。
 type RealtimeAvatarUtteranceInput struct {
-	Text      string
-	Audio     string
-	Mode      string
-	Voice     string
-	RequestID string
+	Text  string
+	Audio string
+	// PCM 为 24kHz 单声道 s16le 的 base64 音频，供实时流式数字人直接推流。
+	PCM string
+	// ActionText 为数字人动作描述（Vidu type=9）；为空时按讲解文本自动生成动作引导。
+	ActionText string
+	Mode       string
+	Voice      string
+	RequestID  string
 }
 
 // RealtimeAvatarUtteranceView 提交后的分段视图。
@@ -273,7 +299,7 @@ func (s *Service) SubmitRealtimeAvatarUtterance(ctx context.Context, sessionID s
 		return nil, core.AITaskStatus("实时数字人会话已关闭")
 	}
 	text := in.Text
-	if text == "" && in.Audio == "" {
+	if text == "" && in.Audio == "" && in.PCM == "" {
 		return nil, core.BadRequest("请提供讲解文本或驱动音频")
 	}
 	mode := in.Mode
@@ -289,6 +315,9 @@ func (s *Service) SubmitRealtimeAvatarUtterance(ctx context.Context, sessionID s
 		requestID = core.NewID()
 	}
 	segmentID := core.NewID()
+	if sess.Streaming {
+		return s.submitRealtimeAvatarStreamUtterance(ctx, sess, in, normalizeDigitalHumanMode(mode), requestID, segmentID)
+	}
 	view, _, err := s.createDigitalHumanTask(ctx, CreateDigitalHumanInput{
 		Prompt:      text,
 		Image:       sess.Image,
@@ -404,12 +433,14 @@ func (s *Service) CloseRealtimeAvatarSession(ctx context.Context, id string) err
 
 // RealtimeAvatarSessionMeta 会话订阅前返回的元信息。
 type RealtimeAvatarSessionMeta struct {
-	SessionID  string `json:"sessionId"`
-	Provider   string `json:"provider"`
-	Model      string `json:"model"`
-	Mode       string `json:"mode"`
-	CreatedAt  string `json:"createdAt"`
-	ReplayFrom int64  `json:"replayFrom"`
+	SessionID  string             `json:"sessionId"`
+	Provider   string             `json:"provider"`
+	Model      string             `json:"model"`
+	Mode       string             `json:"mode"`
+	CreatedAt  string             `json:"createdAt"`
+	ReplayFrom int64              `json:"replayFrom"`
+	Streaming  bool               `json:"streaming,omitempty"`
+	RTC        *RealtimeAvatarRTC `json:"rtc,omitempty"`
 }
 
 // SubscribeRealtimeAvatarSessionEvents 获取历史事件快照并订阅后续事件。

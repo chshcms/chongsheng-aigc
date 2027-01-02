@@ -16,10 +16,20 @@ function stop() {
   playingVoice.value = ''
 }
 
-async function play(
-  voice: string,
-  options: { text: string; providerKey?: string; model?: string },
-) {
+export interface VoicePreviewOptions {
+  text: string
+  providerKey?: string
+  model?: string
+  speed?: number
+  pitch?: number
+  instructions?: string[]
+  dialect?: string
+  emotion?: string
+  role?: string
+  tone?: string
+}
+
+async function play(voice: string, options: VoicePreviewOptions) {
   if (!voice) return
   // 再次点击正在播放的音色即停止。
   if (playingVoice.value === voice) {
@@ -27,7 +37,11 @@ async function play(
     return
   }
   stop()
-  const key = `${options.providerKey || ''}::${options.model || ''}::${voice}`
+  const expressionKey = JSON.stringify([
+    options.dialect || '', options.emotion || '', options.role || '', options.tone || '',
+    options.speed || 0, options.pitch || 0, options.instructions || [],
+  ])
+  const key = `${options.providerKey || ''}::${options.model || ''}::${voice}::${expressionKey}`
   let url = cache.get(key) || ''
   if (!url) {
     loadingVoice.value = voice
@@ -38,6 +52,13 @@ async function play(
         voice,
         ...(options.providerKey ? { providerKey: options.providerKey } : {}),
         ...(options.model ? { model: options.model } : {}),
+        ...(options.speed ? { speed: options.speed } : {}),
+        ...(options.pitch ? { pitch: options.pitch } : {}),
+        ...(options.instructions?.length ? { instructions: options.instructions } : {}),
+        ...(options.dialect ? { dialect: options.dialect } : {}),
+        ...(options.emotion ? { emotion: options.emotion } : {}),
+        ...(options.role ? { role: options.role } : {}),
+        ...(options.tone ? { tone: options.tone } : {}),
       })
       url = result.url || ''
       if (url) cache.set(key, url)

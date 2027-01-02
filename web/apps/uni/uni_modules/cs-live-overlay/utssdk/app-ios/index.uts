@@ -1,17 +1,247 @@
-// iOS 占位实现：当前原生后台播报与 USB 声卡路由仅 Android 需要。
-export function canDrawLiveOverlay(): boolean { return false }
-export function requestLiveOverlayPermission(): void {}
-export function setLiveOverlayActionHandler(_handler: ((action: string) => void) | null): void {}
-export function hasLiveOverlay(): boolean { return false }
-export function showLiveOverlay(_options: any): boolean { return false }
-export function updateLiveOverlay(_options: any): void {}
-export function hideLiveOverlay(): void {}
-export function openDouyinApp(): boolean { return false }
-export function setUsbAudioRoute(_enable: boolean): boolean { return false }
-export function getUsbAudioStatus(): any {
-  return { usbOutput: false, usbInput: false, usbOutputName: '', usbInputName: '', routed: false, forced: false }
+// 崇胜智播 iOS 原生能力：后台语音播放、USB 声卡音频会话、抖音跳转与 App 内悬浮信息层。
+// 说明：iOS 系统不允许跨应用任意悬浮窗，这里的悬浮层显示在当前 App 窗口内。
+import { UTSiOS } from "DCloudUTSFoundation"
+import { DispatchQueue } from "Dispatch"
+import { URL } from "Foundation"
+import { CGRect } from "CoreGraphics"
+import { UIApplication, UIView, UILabel, UIFont } from "UIKit"
+import { AVAudioSession, AVPlayer } from "AVFoundation"
+
+let overlayPanel: UIView | null = null
+let overlayLabel: UILabel | null = null
+let overlayWanted: boolean = false
+let overlayActionHandler: ((action: string) => void) | null = null
+
+let usbRouteForced: boolean = false
+let livePlayer: AVPlayer | null = null
+
+function optString(options: UTSJSONObject | null, key: string, fallback: string): string {
+  if (options == null) return fallback
+  const value = options.getString(key)
+  if (value == null || value == '') return fallback
+  return value
 }
-export function isUsbAudioRouted(): boolean { return false }
-export function playLiveAudio(_filePath: string, _forceUsb: boolean): boolean { return false }
-export function isLiveAudioPlaying(): boolean { return false }
-export function stopLiveAudio(): void {}
+
+function buildOverlayText(options: UTSJSONObject): string {
+  const title = optString(options, 'title', '崇胜智播 · 直播助理')
+  const status = optString(options, 'status', '准备中')
+  const nowText = optString(options, 'nowText', '等待播报…')
+  const comments = optString(options, 'commentsText', '暂无评论')
+  return title + '\n' + status + '\n\n' + nowText + '\n\n' + comments
+}
+
+function emitOverlayAction(action: string) {
+  const handler = overlayActionHandler
+  if (handler != null) {
+    handler(action)
+  }
+}
+
+function usbPortName(isInput: boolean): string {
+  const session = AVAudioSession.sharedInstance()
+  const route = session.currentRoute
+  if (isInput) {
+    const inputs = route.inputs
+    for (let i = 0; i < inputs.length; i++) {
+      const port = inputs[i]
+      if (port.portType == AVAudioSession.Port.usbAudio) return '' + port.portName
+    }
+    return ''
+  }
+  const outputs = route.outputs
+  for (let i = 0; i < outputs.length; i++) {
+    const port = outputs[i]
+    if (port.portType == AVAudioSession.Port.usbAudio) return '' + port.portName
+  }
+  return ''
+}
+
+function preferUsbInput() {
+  try {
+    const session = AVAudioSession.sharedInstance()
+    const inputs = session.availableInputs
+    if (inputs != null) {
+      const inputList = inputs!
+      for (let i = 0; i < inputList.length; i++) {
+        const port = inputList[i]
+        if (port.portType == AVAudioSession.Port.usbAudio) {
+          UTSiOS.try(session.setPreferredInput(port), "?")
+          break
+        }
+      }
+    }
+  } catch (_e) {
+    // 忽略不支持输入选择或未插入 USB 输入设备的情况
+  }
+}
+
+// iOS 无需悬浮窗系统权限，App 内浮层可直接显示。
+export function canDrawLiveOverlay(): boolean {
+  return true
+}
+
+export function requestLiveOverlayPermission(): void {}
+
+// 注册浮层按钮回调，保留与 Android 相同接口。
+export function setLiveOverlayActionHandler(handler: ((action: string) => void) | null): void {
+  overlayActionHandler = handler
+}
+
+export function hasLiveOverlay(): boolean {
+  return overlayWanted
+}
+
+export function showLiveOverlay(options: UTSJSONObject): boolean {
+  overlayWanted = true
+  const text = buildOverlayText(options)
+  DispatchQueue.main.async(execute = (): void => {
+    if (!overlayWanted) return
+    const vc = UTSiOS.getCurrentViewController()
+    if (vc == null) return
+    if (overlayPanel != null) {
+      if (overlayLabel != null) overlayLabel!.text = text
+      return
+    }
+    const panel = new UIView(frame = CGRect(x = 12.0, y = 110.0, width = 300.0, height = 196.0))
+    panel.backgroundColor = UTSiOS.colorWithString('rgba(11, 18, 32, 0.92)')
+    panel.layer.cornerRadius = 16.0
+    panel.layer.masksToBounds = true
+    panel.isUserInteractionEnabled = false
+    const label = new UILabel(frame = CGRect(x = 14.0, y = 12.0, width = 272.0, height = 172.0))
+    label.text = text
+    label.textColor = UTSiOS.colorWithString('#FFFFFF')
+    label.font = UIFont.systemFont(ofSize = 12.0)
+    label.numberOfLines = 0
+    panel.addSubview(label)
+    vc.view.addSubview(panel)
+    overlayPanel = panel
+    overlayLabel = label
+  })
+  return true
+}
+
+export function updateLiveOverlay(options: UTSJSONObject): void {
+  const text = buildOverlayText(options)
+  DispatchQueue.main.async(execute = (): void => {
+    if (!overlayWanted) return
+    if (overlayLabel != null) overlayLabel!.text = text
+  })
+}
+
+export function hideLiveOverlay(): void {
+  overlayWanted = false
+  DispatchQueue.main.async(execute = (): void => {
+    const panel = overlayPanel
+    overlayPanel = null
+    overlayLabel = null
+    if (panel != null) {
+      panel!.removeFromSuperview()
+    }
+  })
+}
+
+// 尝试通过 URL Scheme 打开抖音客户端。
+export function openDouyinApp(): boolean {
+  const schemes = ['snssdk1128://', 'douyin://', 'snssdk1128a://']
+  for (let i = 0; i < schemes.length; i++) {
+    const uri = new URL(string = schemes[i])
+    if (uri != null) {
+      const url = uri!
+      if (UIApplication.shared.canOpenURL(url)) {
+        DispatchQueue.main.async(execute = (): void => {
+          UIApplication.shared.openURL(url)
+        })
+        return true
+      }
+    }
+  }
+  return false
+}
+
+// 将音频会话切到支持 USB 声卡的 playAndRecord；iOS 不能强制指定输出端口，但可优先 USB 输入并检测当前路由。
+export function setUsbAudioRoute(enable: boolean): boolean {
+  try {
+    const session = AVAudioSession.sharedInstance()
+    if (enable) {
+      UTSiOS.try(session.setCategory(AVAudioSession.Category.playAndRecord), "?")
+      UTSiOS.try(session.setActive(true), "?")
+      preferUsbInput()
+      const outName = usbPortName(false)
+      if (outName == '') {
+        usbRouteForced = false
+        return false
+      }
+      usbRouteForced = true
+      return true
+    }
+    usbRouteForced = false
+    UTSiOS.try(session.setActive(false), "?")
+    return true
+  } catch (_e) {
+    usbRouteForced = false
+    return false
+  }
+}
+
+export function getUsbAudioStatus(): any {
+  const outName = usbPortName(false)
+  const inName = usbPortName(true)
+  return {
+    usbOutput: outName != '',
+    usbInput: inName != '',
+    usbOutputName: outName,
+    usbInputName: inName,
+    routed: usbRouteForced,
+    forced: usbRouteForced,
+  } as UTSJSONObject
+}
+
+export function isUsbAudioRouted(): boolean {
+  return usbRouteForced
+}
+
+// 原生 AVPlayer 播放，支持倍速与后台音频；forceUsb 时使用支持 USB 的音频会话。
+export function playLiveAudio(filePath: string, forceUsb: boolean, rate?: number): boolean {
+  stopLiveAudio()
+  let source = filePath
+  if (source.startsWith('file://')) source = source.substring(7)
+  if (source == '') return false
+  try {
+    const session = AVAudioSession.sharedInstance()
+    if (forceUsb) {
+      UTSiOS.try(session.setCategory(AVAudioSession.Category.playAndRecord), "?")
+      UTSiOS.try(session.setActive(true), "?")
+      preferUsbInput()
+    } else {
+      UTSiOS.try(session.setCategory(AVAudioSession.Category.playback), "?")
+      UTSiOS.try(session.setActive(true), "?")
+    }
+    const uri: URL | null = new URL(fileURLWithPath = source)
+    if (uri == null) return false
+    const player = new AVPlayer(url = uri!)
+    const speed = rate != null ? rate : 1
+    player.play()
+    if (speed > 0.5 && speed < 2.5 && Math.abs(speed - 1) > 0.01) {
+      player.rate = speed.toFloat()
+    }
+    livePlayer = player
+    return true
+  } catch (_e) {
+    stopLiveAudio()
+    return false
+  }
+}
+
+export function isLiveAudioPlaying(): boolean {
+  const player = livePlayer
+  if (player == null) return false
+  return player!.rate > 0.0
+}
+
+export function stopLiveAudio(): void {
+  const player = livePlayer
+  livePlayer = null
+  if (player != null) {
+    player!.pause()
+  }
+}
